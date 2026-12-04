@@ -2,7 +2,7 @@ import ast
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from file_manager import read_source_code
+from file_manager import read_source_code, SourceEncodingError
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,10 @@ class DependencyGraph:
     cycles: list[list[str]] = field(default_factory=list)
     dynamic_imports: list[str] = field(default_factory=list)
     parse_errors: list[str] = field(default_factory=list)
+    unreadable_files: list[str] = field(default_factory=list)
+
+    # Modules without code (e.g. an empty __init__.py) need no tests.
+    empty_modules: set[str] = field(default_factory=set)
 
     def module_for_path(self, relative_path):
         for module_name, path in self.modules.items():
@@ -43,7 +47,7 @@ class DependencyGraph:
     def untested_modules(self):
         return sorted(
             module for module in self.modules
-            if not self.tests_for[module]
+            if not self.tests_for[module] and module not in self.empty_modules
         )
 
 # ---------------------------------------------------------------------
@@ -299,8 +303,23 @@ def find_cycles(imports):
 
     return sorted(cycles)
 
+def is_empty_module(tree):
+    body = tree.body
+
+    # A module docstring alone is still an empty module.
+    if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant):
+        body = body[1:]
+
+    return not body
+
 def parse_project_file(project_root, relative_path, graph):
-    source_code = read_source_code(Path(project_root) / relative_path)
+    try:
+        source_code = read_source_code(Path(project_root) / relative_path)
+    except SourceEncodingError as error:
+        logger.warning("Cannot read %s: %s", relative_path, error)
+        graph.unreadable_files.append(relative_path)
+        graph.parse_errors.append(relative_path)
+        return None
 
     try:
         return ast.parse(source_code)
@@ -358,6 +377,9 @@ def build_dependency_graph(project_root, project_files):
 
         module_name = get_module_name(relative_path, import_roots) or ""
         package_name = get_package_name(module_name, relative_path)
+
+        if module_name in graph.modules and is_empty_module(tree):
+            graph.empty_modules.add(module_name)
 
         imported_modules, used_names, has_dynamic_import = collect_file_imports(
             tree,

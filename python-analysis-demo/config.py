@@ -191,6 +191,32 @@ def read_project_settings(project_root):
 
     return accepted
 
+# A project may lower these limits but never raise them above the
+# user's own settings: a cloned repository should not be able to make
+# a run longer or more expensive than the user allows.
+CAPPED_PROJECT_SETTINGS = (
+    "max_attempts",
+    "max_files_per_run",
+    "test_timeout",
+    "project_test_timeout"
+)
+
+def cap_project_settings(project_settings, config):
+    capped = dict(project_settings)
+
+    for key in CAPPED_PROJECT_SETTINGS:
+        if key in capped and key in config and capped[key] > config[key]:
+            logger.warning(
+                "Project setting %s=%s is above the user limit %s; using %s.",
+                key,
+                capped[key],
+                config[key],
+                config[key]
+            )
+            capped[key] = config[key]
+
+    return capped
+
 def get_config(project_root=None):
     config = read_json_settings(ENGINE_ROOT / "config.json")
 
@@ -200,6 +226,9 @@ def get_config(project_root=None):
         config = merge_settings(config, read_json_settings(user_config))
 
     if project_root is not None:
-        config = merge_settings(config, read_project_settings(project_root))
+        config = merge_settings(
+            config,
+            cap_project_settings(read_project_settings(project_root), config)
+        )
 
     return config

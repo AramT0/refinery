@@ -3,6 +3,24 @@ import math
 
 logger = logging.getLogger(__name__)
 
+# Older SonarQube versions and some rules report only the legacy
+# "severity" field instead of "impacts".
+LEGACY_SEVERITIES = {
+    "BLOCKER": "BLOCKER",
+    "CRITICAL": "HIGH",
+    "MAJOR": "MEDIUM",
+    "MINOR": "LOW",
+    "INFO": "INFO"
+}
+
+def get_impacts(issue):
+    impacts = issue.get("impacts") or []
+
+    if not impacts and issue.get("severity") in LEGACY_SEVERITIES:
+        impacts = [{"severity": LEGACY_SEVERITIES[issue["severity"]]}]
+
+    return impacts
+
 def analyze_issues(issues):
     severity_counts = {
         "BLOCKER": 0,
@@ -13,7 +31,7 @@ def analyze_issues(issues):
     }
     issue_reports = []
     for issue in issues: 
-        impacts = issue.get("impacts", [])                                                       
+        impacts = get_impacts(issue)                                                       
         report = {
             "rule": issue["rule"],
             "message": issue["message"],
@@ -23,7 +41,12 @@ def analyze_issues(issues):
         }   
         issue_reports.append(report)
         for impact in impacts:
-            severity = impact["severity"]
+            severity = impact.get("severity")
+
+            if severity not in severity_counts:
+                logger.warning("Unknown severity ignored: %s (%s)", severity, issue.get("rule"))
+                continue
+
             severity_counts[severity] += 1
 
     logger.debug("Severity counts: %s", severity_counts)

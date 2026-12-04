@@ -117,3 +117,22 @@ def test_sonar_host_from_environment(monkeypatch):
     monkeypatch.setenv("SONAR_HOST_URL", "http://sonar.local:9000/")
 
     assert get_sonar_properties()["sonar.host.url"] == "http://sonar.local:9000"
+
+
+def test_project_cannot_raise_user_limits(tmp_path):
+    import json
+    from config import get_config
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".code-quality.json").write_text(
+        json.dumps({"max_attempts": 50, "test_timeout": 5}),
+        encoding="utf-8"
+    )
+
+    base = get_config()
+    config = get_config(project)
+
+    # Raising is capped at the user's value; lowering is allowed.
+    assert config["max_attempts"] == base["max_attempts"]
+    assert config["test_timeout"] == 5

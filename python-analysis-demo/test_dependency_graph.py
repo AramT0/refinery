@@ -79,12 +79,13 @@ def test_tests_for_modules(tmp_path):
     graph = create_project(tmp_path, SHOP_PROJECT)
 
     assert graph.tests_for["shop.cart"] == {"tests/test_cart.py"}
+    # The empty shop/__init__.py has no code to test.
     assert graph.untested_modules() == [
         "main",
-        "shop",
         "shop.checkout",
         "shop.pricing"
     ]
+    assert "shop" in graph.empty_modules
 
 def test_test_files_are_not_modules(tmp_path):
     graph = create_project(tmp_path, SHOP_PROJECT)
@@ -252,3 +253,16 @@ def test_public_api_in_top_level_blocks():
         "C": "variable",
         "helper": "helper(x)"
     }
+
+
+def test_unreadable_file_reported(tmp_path):
+    from project_scanner import discover_project_files
+    from dependency_graph import build_dependency_graph
+
+    (tmp_path / "good.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "bad.py").write_bytes(b"name = '\xe7'\n")
+
+    graph = build_dependency_graph(tmp_path, discover_project_files(tmp_path))
+
+    assert graph.unreadable_files == ["bad.py"]
+    assert "bad.py" in graph.parse_errors

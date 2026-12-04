@@ -70,6 +70,7 @@ def create_project_report(file_reports, graph, threshold, unscored_issue_count):
             "untested_files": to_paths(graph.untested_modules()),
             "dynamic_imports": graph.dynamic_imports,
             "parse_errors": graph.parse_errors,
+            "unreadable_files": graph.unreadable_files,
             "duplicate_modules": graph.duplicate_modules,
             "unnamed_files": graph.unnamed_files
         }
@@ -134,25 +135,7 @@ def write_report_file(target_dir, report, score):
         ensure_ascii=False
     )
 
-    for existing_report in sorted(target_dir.glob("*.json")):
-
-        if not existing_report.is_file():
-            continue
-
-        existing_content = existing_report.read_text(
-            encoding="utf-8"
-        )
-
-        if existing_content == report_content:
-
-            logger.info(
-                "Existing report reused: %s",
-                existing_report
-            )
-
-            return str(existing_report)
-
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M")
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     report_name = f"score_{score}.{timestamp}"
 

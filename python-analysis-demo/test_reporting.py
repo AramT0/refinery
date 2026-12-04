@@ -96,13 +96,15 @@ def test_duplicate_report(tmp_path):
             "reports"
         )
 
-    assert first_path == second_path
+    # Every run gets its own report file, so the returned path always
+    # belongs to this run.
+    assert first_path != second_path
 
     reports = list(
         (tmp_path / "reports").rglob("*.json")
     )
 
-    assert len(reports) == 1
+    assert len(reports) == 2
 
 def test_different_report_content(tmp_path):
 
@@ -174,9 +176,9 @@ def test_report_name_collision(tmp_path):
                 )
             )
 
-    assert first_path.name == "score_98.20261202_1030.json"
+    assert first_path.name == "score_98.20261202_103000.json"
 
-    assert second_path.name == "score_98.20261202_1030_1.json"
+    assert second_path.name == "score_98.20261202_103000_1.json"
 
     assert first_path.exists()
     assert second_path.exists()

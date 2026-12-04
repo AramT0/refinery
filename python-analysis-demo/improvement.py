@@ -128,11 +128,13 @@ def apply_and_analyze(
         restore_backup(backup_path, source_file_path)
         raise
 
-    if new_report["score"] < report["score"]:
+    # The penalty is compared because the score stops at 0, where a
+    # worse file would still look equal.
+    if new_report["total_penalty"] > report["total_penalty"]:
         logger.warning(
-            "Quality score decreased from %s to %s. Rolling back.",
-            report["score"],
-            new_report["score"]
+            "Quality penalty increased from %s to %s. Rolling back.",
+            report["total_penalty"],
+            new_report["total_penalty"]
         )
 
         restore_backup(backup_path, source_file_path)
@@ -412,6 +414,12 @@ def improve_file(
     find_claude()
     config = prepare_sandbox(project_root, get_config(project_root))
 
+    if is_too_large(source_file_path, config):
+        raise ValueError(
+            f"File is larger than max_file_size_kb ({config.get('max_file_size_kb', DEFAULT_MAX_FILE_SIZE_KB)} KB): "
+            f"{source_file_path}. Raise the limit in the user settings to improve it."
+        )
+
     source_code = read_source_code(source_file_path)
 
     test_origin = (
@@ -517,7 +525,13 @@ def build_file_context(project_root, relative_path, graph, max_chars):
 
     return context
 
-def select_target_files(report, graph, config):
+DEFAULT_MAX_FILE_SIZE_KB = 512
+
+def is_too_large(file_path, config):
+    # Very large files do not fit an LLM answer and are slow to review.
+    return os.path.getsize(file_path) > config.get("max_file_size_kb", DEFAULT_MAX_FILE_SIZE_KB) * 1024
+
+def select_target_files(report, graph, config, project_root=None):
     """
     Chooses the failing files to improve in this attempt, lowest score
     first. Returns (targets, skipped); skipped explains why a failing
@@ -537,6 +551,8 @@ def select_target_files(report, graph, config):
             skipped[path] = "parse_error"
         elif graph.module_for_path(path) is None:
             skipped[path] = "no_module_name"
+        elif project_root is not None and is_too_large(resolve_project_path(project_root, path), config):
+            skipped[path] = "file_too_large"
         elif len(targets) >= config["max_files_per_run"]:
             skipped[path] = "max_files_per_run"
         else:
@@ -1002,7 +1018,7 @@ def improve_project(project_root, project_key):
         return create_project_result(status, config, initial_report, report, details)
 
     while not report["passed"] and details["attempt"] < config["max_attempts"]:
-        targets, details["skipped"] = select_target_files(report, graph, config)
+        targets, details["skipped"] = select_target_files(report, graph, config, project_root)
 
         targets = prepare_attempt_targets(
             project_root,

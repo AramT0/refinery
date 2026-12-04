@@ -449,3 +449,20 @@ def test_improve_project_max_attempts(tmp_path):
     assert mock_llm.call_count == 4
     assert {item["reason"] for item in result["rejected_candidates"]} == {"unchanged"}
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+
+
+def test_large_file_skipped(tmp_path):
+    project_root = tmp_path
+    _, graph = create_project(project_root)
+
+    (project_root / "shop/cart.py").write_text("x = 1\n" * 400, encoding="utf-8")
+
+    targets, skipped = select_target_files(
+        create_report(INITIAL_SCORES),
+        graph,
+        {**CONFIG, "max_file_size_kb": 1},
+        project_root
+    )
+
+    assert skipped["shop/cart.py"] == "file_too_large"
+    assert "shop/cart.py" not in targets

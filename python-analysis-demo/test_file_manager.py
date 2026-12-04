@@ -1,3 +1,4 @@
+import os
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -330,3 +331,69 @@ def test_write_project_files_requires_existing_files(tmp_path):
 
     # Nothing is written when one of the files is missing.
     assert (tmp_path / "shop/cart.py").read_text(encoding="utf-8") == "def total():\n    return 1\n"
+
+
+# ---------------------------------------------------------------------
+# Encodings
+# ---------------------------------------------------------------------
+
+def test_bom_file_keeps_its_bom(tmp_path):
+    from file_manager import read_source_code, replace_file
+
+    path = tmp_path / "bom.py"
+    path.write_bytes(b"\xef\xbb\xbfx = '\xc3\xa7'\r\n")
+
+    assert read_source_code(path) == "x = '\u00e7'\r\n"
+
+    replace_file(path, content="y = '\u00e7'\r\n")
+
+    assert path.read_bytes() == b"\xef\xbb\xbfy = '\xc3\xa7'\r\n"
+
+def test_coding_declaration_is_used(tmp_path):
+    from file_manager import read_source_code, replace_file
+
+    path = tmp_path / "latin.py"
+    path.write_bytes(b"# -*- coding: latin-1 -*-\nname = '\xe7'\n")
+
+    assert read_source_code(path) == "# -*- coding: latin-1 -*-\nname = '\u00e7'\n"
+
+    replace_file(path, content="# -*- coding: latin-1 -*-\nname = '\u00e7a'\n")
+
+    assert path.read_bytes() == b"# -*- coding: latin-1 -*-\nname = '\xe7a'\n"
+
+def test_undecodable_file_raises_clear_error(tmp_path):
+    from file_manager import read_source_code, SourceEncodingError
+
+    path = tmp_path / "broken.py"
+    path.write_bytes(b"name = '\xe7'\n")
+
+    with pytest.raises(SourceEncodingError, match="Save it as UTF-8"):
+        read_source_code(path)
+
+def test_unencodable_change_writes_nothing(tmp_path):
+    from file_manager import write_project_files, SourceEncodingError
+
+    (tmp_path / "a.py").write_text("a = 1\n", encoding="utf-8")
+    latin = tmp_path / "b.py"
+    latin.write_bytes(b"# coding: latin-1\nb = 1\n")
+
+    with pytest.raises(SourceEncodingError):
+        write_project_files(tmp_path, {
+            "a.py": "a = 2\n",
+            "b.py": "# coding: latin-1\nb = '\u4e2d'\n"
+        })
+
+    # The first file is not written either.
+    assert (tmp_path / "a.py").read_text(encoding="utf-8") == "a = 1\n"
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_replace_file_keeps_mode(tmp_path):
+    from file_manager import replace_file
+
+    path = tmp_path / "script.py"
+    path.write_text("x = 1\n", encoding="utf-8")
+    os.chmod(path, 0o755)
+
+    replace_file(path, content="x = 2\n")
+
+    assert os.stat(path).st_mode & 0o777 == 0o755

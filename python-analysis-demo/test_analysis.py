@@ -135,7 +135,7 @@ def test_project_report_saved_and_reused(tmp_path):
     first_report, _ = run_with_issues(tmp_path, [])
     second_report, _ = run_with_issues(tmp_path, [])
 
-    assert first_report["report_path"] == second_report["report_path"]
+    assert first_report["report_path"] != second_report["report_path"]
     assert "_project" in first_report["report_path"]
 
     with open(first_report["report_path"], encoding="utf-8") as file:

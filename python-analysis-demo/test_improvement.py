@@ -198,9 +198,9 @@ def test_quality_score_rollback(tmp_path, monkeypatch):
     properties = {}
     config = {}
 
-    report = {"score": 98}
-    degraded_report = {"score": 94}
-    restored_report = {"score": 98}
+    report = {"score": 98, "total_penalty": 2}
+    degraded_report = {"score": 94, "total_penalty": 6}
+    restored_report = {"score": 98, "total_penalty": 2}
 
     with patch(
         "improvement.run_analysis",

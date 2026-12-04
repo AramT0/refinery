@@ -1,5 +1,8 @@
+import io
 import os
 import json
+import codecs
+import tokenize
 import uuid
 import shutil
 import logging
@@ -15,17 +18,70 @@ BACKUP_DIR = "backups"
 MANIFEST_NAME = "manifest.json"
 SINGLE_FILE_BACKUP_FOLDER = "files"
 
-def read_source_code(source_file_path):
-    # newline="" keeps the original line endings (LF or CRLF),
-    # so the hash reflects the exact file content on disk.
-    with open(source_file_path, "r", encoding="utf-8", newline="") as file:
-        source_code = file.read()
-        return source_code
+class SourceEncodingError(ValueError):
+    pass
 
-def write_source_code(source_file_path, source_code):
-    # newline="" prevents Windows from converting LF to CRLF.
-    with open(source_file_path, "w", encoding="utf-8", newline="") as file:
-        file.write(source_code)
+def detect_encoding(raw_bytes):
+    """
+    Python's own rules: a UTF-8 BOM gives "utf-8-sig", a coding
+    declaration in the first two lines gives its encoding, and
+    everything else is UTF-8.
+    """
+
+    try:
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(raw_bytes).readline)
+    except SyntaxError as error:
+        raise SourceEncodingError(f"Unknown source encoding: {error}") from error
+
+    return encoding
+
+def read_source_code(source_file_path):
+    # Decoding the bytes directly keeps the original line endings
+    # (LF or CRLF), so the hash reflects the exact file content on disk.
+    raw_bytes = Path(source_file_path).read_bytes()
+
+    try:
+        encoding = detect_encoding(raw_bytes)
+        return raw_bytes.decode(encoding)
+    except (SourceEncodingError, UnicodeDecodeError) as error:
+        raise SourceEncodingError(
+            f"File cannot be read: {source_file_path} ({error}). "
+            "Save it as UTF-8 or declare its encoding (# -*- coding: ... -*-)."
+        ) from error
+
+def choose_encoding(source_code, existing_path=None):
+    """
+    The encoding a file is written back with: the coding declaration of
+    the new code if it has one, otherwise UTF-8, keeping the BOM when the
+    existing file has one.
+    """
+
+    encoding = detect_encoding(source_code.encode("utf-8"))
+
+    if encoding == "utf-8" and existing_path is not None and Path(existing_path).is_file():
+        with open(existing_path, "rb") as file:
+            if file.read(len(codecs.BOM_UTF8)) == codecs.BOM_UTF8:
+                encoding = "utf-8-sig"
+
+    return encoding
+
+def encode_source_code(source_code, encoding, file_path):
+    try:
+        return source_code.encode(encoding)
+    except UnicodeEncodeError as error:
+        raise SourceEncodingError(
+            f"The new code has characters that {encoding} cannot store: {file_path}"
+        ) from error
+
+def write_source_code(source_file_path, source_code, encoding=None):
+    encoding = encoding or choose_encoding(source_code, source_file_path)
+
+    # Encoded before the file is opened, so an encoding error never
+    # leaves an empty file behind.
+    data = encode_source_code(source_code, encoding, source_file_path)
+
+    with open(source_file_path, "wb") as file:
+        file.write(data)
 
     logger.debug(
         "Source code written to: %s",
@@ -231,7 +287,16 @@ def replace_file(file_path, content=None, source_path=None):
         if source_path is not None:
             shutil.copy2(source_path, temporary_path)
         else:
-            write_source_code(temporary_path, content)
+            write_source_code(
+                temporary_path,
+                content,
+                choose_encoding(content, file_path)
+            )
+
+            # Keeps permissions such as the executable bit of a script.
+            # (On Windows the mode is only the read-only flag.)
+            if os.name != "nt" and file_path.exists():
+                shutil.copymode(file_path, temporary_path)
 
         os.replace(temporary_path, file_path)
     finally:
@@ -287,11 +352,17 @@ def write_project_files(project_root, contents):
         if not resolve_project_path(project_root, relative_path).is_file():
             raise FileNotFoundError(f"Project file not found: {relative_path}")
 
+    prepared = {}
+
+    # Every file is prepared first, so an encoding problem in one file
+    # stops the run before any file is written.
     for relative_path, content in sorted(contents.items()):
         file_path = resolve_project_path(project_root, relative_path)
-
         content = match_line_endings(content, read_source_code(file_path))
+        encode_source_code(content, choose_encoding(content, file_path), file_path)
+        prepared[file_path] = content
 
+    for file_path, content in prepared.items():
         replace_file(file_path, content=content)
 
     logger.info("Project files written: %s", sorted(contents))

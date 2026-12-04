@@ -30,5 +30,6 @@
     "project_test_timeout": 120,
     "log_level": "DEBUG",
     "install_project_dependencies": true,
-    "max_parallel_llm_calls": 4
+    "max_parallel_llm_calls": 4,
+    "max_file_size_kb": 512
 }
