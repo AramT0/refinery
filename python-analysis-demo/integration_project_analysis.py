@@ -67,7 +67,10 @@ async def test_project_analysis():
             print("Dependency graph:", report["dependency_graph"])
             print("Report:", report["report_path"])
 
-            assert report["file_count"] == 4
+            assert report["file_count"] == 6
+
+            # The empty shop/__init__.py is not listed as untested.
+            assert report["dependency_graph"]["untested_files"] == ["shop/receipt.py"]
 
             print("\nProject analysis integration test passed.")
 

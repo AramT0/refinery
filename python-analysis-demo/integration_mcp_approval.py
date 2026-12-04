@@ -12,6 +12,7 @@ from config import get_config, get_sonar_properties
 from logger_config import setup_logging
 from analysis import run_analysis
 
+from review_token import create_file_review_id
 from file_manager import (
     read_source_code,
     calculate_code_hash,
@@ -45,8 +46,11 @@ async def test_real_approval():
     original_code = read_source_code(source_file_path)
     original_hash = calculate_code_hash(original_code)
 
+    # The checkout may use LF or CRLF line endings (git autocrlf).
+    line_ending = "\r\n" if "\r\n" in original_code else "\n"
+
     proposed_code = original_code.replace(
-        "    unused_var = 90\n",
+        "    unused_var = 90" + line_ending,
         ""
     )
 
@@ -84,16 +88,39 @@ async def test_real_approval():
 
                 await session.initialize()
 
+                arguments = {
+                    "proposed_code": proposed_code,
+                    "generated_tests": generated_tests,
+                    "original_code_hash": original_hash,
+                    "source_file_path": source_file_path,
+                    "project_key": project_key,
+                    "project_root": str(project_root)
+                }
+
+                # This script builds the proposal itself, so it signs it
+                # the way improve_code would (same data folder and key).
+                review_id = create_file_review_id(
+                    proposed_code,
+                    generated_tests,
+                    original_hash,
+                    source_file_path,
+                    project_key,
+                    str(project_root)
+                )
+
+                # A payload that differs from the reviewed one is refused.
+                tampered = await session.call_tool(
+                    "apply_approved_code",
+                    arguments={**arguments, "proposed_code": proposed_code + "\n# extra\n", "review_id": review_id}
+                )
+
+                assert '"review_mismatch"' in tampered.content[0].text, tampered.content
+                assert read_source_code(source_file_path) == original_code
+                print("Tampered payload refused: review_mismatch")
+
                 result = await session.call_tool(
                     "apply_approved_code",
-                    arguments={
-                        "proposed_code": proposed_code,
-                        "generated_tests": generated_tests,
-                        "original_code_hash": original_hash,
-                        "source_file_path": source_file_path,
-                        "project_key": project_key,
-                        "project_root": str(project_root)
-                    }
+                    arguments={**arguments, "review_id": review_id}
                 )
 
                 assert not result.is_error, result.content

@@ -77,7 +77,8 @@ async def test_project_review():
                         "changes": improvement["changes"],
                         "generated_tests": improvement["generated_tests"],
                         "project_key": improvement["project_key"],
-                        "project_root": improvement["project_root"]
+                        "project_root": improvement["project_root"],
+                        "review_id": improvement["review_id"]
                     }
                 )
             )
