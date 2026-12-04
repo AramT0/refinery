@@ -285,3 +285,27 @@ def test_tests_reach_modules_through_packages(tmp_path):
 
     # A module the package does not import is still untested.
     assert graph.untested_modules() == ["lib.unused"]
+
+
+def test_excluded_files_keep_names_protected(tmp_path):
+    from project_scanner import discover_project_files
+    from dependency_graph import build_dependency_graph
+
+    files = {
+        "shop/__init__.py": "",
+        "shop/cart.py": "def total():\n    return 1\n",
+        "scripts/report.py": "from shop.cart import total\n\nprint(total())\n"
+    }
+
+    for path, content in files.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(content, encoding="utf-8")
+
+    project_files = discover_project_files(tmp_path, exclude_patterns=["scripts"])
+    graph = build_dependency_graph(tmp_path, project_files)
+
+    assert graph.excluded_files == ["scripts/report.py"]
+    assert graph.module_for_path("scripts/report.py") is None
+
+    # The excluded script still uses total(), so removing it is an API break.
+    assert "total" in graph.used_names["shop.cart"]

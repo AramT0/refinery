@@ -1,4 +1,5 @@
 import os
+import fnmatch
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,9 +29,13 @@ class ProjectFiles:
     source_files: list[str] = field(default_factory=list)
     test_files: list[str] = field(default_factory=list)
 
+    # Source files matched by the "exclude" setting: not scored and never
+    # changed, but still copied into the sandbox and read for imports.
+    excluded_files: list[str] = field(default_factory=list)
+
     @property
     def all_files(self):
-        return sorted(self.source_files + self.test_files)
+        return sorted(self.source_files + self.test_files + self.excluded_files)
 
 def is_excluded_directory(directory_path):
     name = directory_path.name
@@ -64,7 +69,29 @@ def is_test_file(relative_path):
 
     return False
 
-def discover_project_files(project_root, max_project_files=200):
+def is_excluded_file(relative_path, exclude_patterns):
+    """
+    exclude_patterns are glob patterns on paths relative to the project
+    root, e.g. "typing_tests/*", "*/migrations/*" or "docs/conf.py".
+    A plain folder name such as "docs" excludes everything in it.
+    "*" also matches "/", so "docs/*" covers nested folders too.
+    """
+
+    for pattern in exclude_patterns:
+        pattern = pattern.strip().rstrip("/")
+
+        if not pattern:
+            continue
+
+        if fnmatch.fnmatchcase(relative_path, pattern):
+            return True
+
+        if relative_path.startswith(pattern + "/"):
+            return True
+
+    return False
+
+def discover_project_files(project_root, max_project_files=200, exclude_patterns=()):
     root_path = Path(project_root).resolve()
 
     project_files = ProjectFiles()
@@ -86,15 +113,21 @@ def discover_project_files(project_root, max_project_files=200):
 
             relative_path = file_path.relative_to(root_path).as_posix()
 
+            # Test files are never excluded: they keep checking changes.
             if is_test_file(relative_path):
                 project_files.test_files.append(relative_path)
+            elif is_excluded_file(relative_path, exclude_patterns):
+                project_files.excluded_files.append(relative_path)
             else:
                 project_files.source_files.append(relative_path)
 
     project_files.source_files.sort()
     project_files.test_files.sort()
+    project_files.excluded_files.sort()
 
-    total_files = len(project_files.all_files)
+    # Excluded files do not count towards the limit; excluding folders is
+    # the way to analyze a large repository.
+    total_files = len(project_files.source_files) + len(project_files.test_files)
 
     if total_files > max_project_files:
         raise ProjectTooLargeError(
@@ -103,9 +136,10 @@ def discover_project_files(project_root, max_project_files=200):
         )
 
     logger.info(
-        "Project files discovered. Source files: %s | Test files: %s",
+        "Project files discovered. Source files: %s | Test files: %s | Excluded: %s",
         len(project_files.source_files),
-        len(project_files.test_files)
+        len(project_files.test_files),
+        len(project_files.excluded_files)
     )
 
     return project_files

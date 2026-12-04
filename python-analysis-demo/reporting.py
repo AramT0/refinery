@@ -71,6 +71,7 @@ def create_project_report(file_reports, graph, threshold, unscored_issue_count):
             "dynamic_imports": graph.dynamic_imports,
             "parse_errors": graph.parse_errors,
             "unreadable_files": graph.unreadable_files,
+            "excluded_files": graph.excluded_files,
             "duplicate_modules": graph.duplicate_modules,
             "unnamed_files": graph.unnamed_files
         }

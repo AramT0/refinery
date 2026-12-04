@@ -78,3 +78,58 @@ def test_project_file_limit(tmp_path):
 ])
 def test_is_test_file(relative_path, expected):
     assert is_test_file(relative_path) is expected
+
+
+# ---------------------------------------------------------------------
+# Exclude patterns
+# ---------------------------------------------------------------------
+
+def make_files(root, paths):
+    for path in paths:
+        file_path = root / path
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_text("x = 1\n", encoding="utf-8")
+
+def test_exclude_patterns(tmp_path):
+    from project_scanner import discover_project_files
+
+    make_files(tmp_path, [
+        "src/lib/core.py",
+        "typing_tests/mypy.py",
+        "docs/conf.py",
+        "docs/ext/helper.py",
+        "app/migrations/0001.py",
+        "tests/test_core.py",
+        "typing_tests/test_types.py"
+    ])
+
+    files = discover_project_files(
+        tmp_path,
+        exclude_patterns=["typing_tests/*", "docs", "*/migrations/*"]
+    )
+
+    assert files.source_files == ["src/lib/core.py"]
+    assert files.excluded_files == [
+        "app/migrations/0001.py",
+        "docs/conf.py",
+        "docs/ext/helper.py",
+        "typing_tests/mypy.py"
+    ]
+
+    # Test files are never excluded, so they keep checking changes.
+    assert files.test_files == ["tests/test_core.py", "typing_tests/test_types.py"]
+
+    # Excluded files still reach the sandbox copy.
+    assert "docs/conf.py" in files.all_files
+
+def test_excluded_files_do_not_count_towards_limit(tmp_path):
+    from project_scanner import discover_project_files, ProjectTooLargeError
+
+    make_files(tmp_path, ["app.py"] + [f"vendor/m{i}.py" for i in range(5)])
+
+    with pytest.raises(ProjectTooLargeError):
+        discover_project_files(tmp_path, max_project_files=3)
+
+    files = discover_project_files(tmp_path, max_project_files=3, exclude_patterns=["vendor"])
+
+    assert files.source_files == ["app.py"]

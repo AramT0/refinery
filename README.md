@@ -176,7 +176,7 @@ Settings are read in three layers; later layers override earlier ones:
 
 1. **Engine defaults:** `python-analysis-demo/config.json` and `python-analysis-demo/sonar-project.properties`
 2. **Your settings:** `config.json` and `sonar-project.properties` in the data folder. Only the keys you set are changed. `SONAR_HOST_URL` in the environment overrides `sonar.host.url`.
-3. **Project settings:** `.code-quality.json` in a project's root. Because a project's files are not trusted, it may only set `threshold`, `severity_weights`, `max_attempts`, `max_files_per_run`, `test_timeout` and `project_test_timeout`, and the limits can only be lowered below your own values, never raised.
+3. **Project settings:** `.code-quality.json` in a project's root. Because a project's files are not trusted, it may only set `threshold`, `severity_weights`, `max_attempts`, `max_files_per_run`, `test_timeout`, `project_test_timeout` and `exclude`. Limits can only be lowered below your own values, never raised, and a project's `exclude` patterns are added to yours.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -184,7 +184,8 @@ Settings are read in three layers; later layers override earlier ones:
 | `severity_weights` | 20 / 10 / 5 / 2 / 0 | Points lost per issue severity |
 | `max_attempts` | 3 | Improvement attempts per run |
 | `max_files_per_run` | 10 | Failing files improved per attempt |
-| `max_project_files` | 200 | Larger projects are refused |
+| `max_project_files` | 200 | Larger projects are refused (excluded files do not count) |
+| `exclude` | [] | Source files that are not scored or changed, as glob patterns on project-relative paths |
 | `max_file_size_kb` | 512 | Larger files are not improved |
 | `max_context_chars` | 8000 | Size of the linked-file context sent to Claude |
 | `max_parallel_llm_calls` | 4 | Claude calls at the same time |
@@ -195,6 +196,21 @@ Settings are read in three layers; later layers override earlier ones:
 | `allow_known_test_failures` | true | Accept tests that already fail before any change, as long as no new test fails |
 | `sandbox` | | Docker image name and memory, CPU, process and build-time limits |
 | `log_level` | DEBUG | Logs go to stderr |
+
+### Excluding files
+
+Some folders hold code that should not be scored or changed, such as type-checker fixtures, documentation configuration or generated code. List them in `exclude`, for example in the project's `.code-quality.json`:
+
+```json
+{
+    "exclude": ["typing_tests", "docs", "*/migrations/*"]
+}
+```
+
+- A plain folder name excludes everything in it. `*` matches any characters, including `/`.
+- Excluded files are not scanned, scored or changed, and they do not count towards `max_project_files`.
+- They are still copied into the test sandbox, and the names they use from other files stay protected, so a change cannot break them.
+- Test files are never excluded: they keep checking every change.
 
 Example `config.json` in the data folder:
 

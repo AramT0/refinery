@@ -102,7 +102,8 @@ def scan_project(project_root, config):
 
     project_files = discover_project_files(
         project_root,
-        config["max_project_files"]
+        config["max_project_files"],
+        config.get("exclude", [])
     )
 
     if not project_files.source_files:

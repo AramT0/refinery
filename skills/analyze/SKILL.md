@@ -146,6 +146,7 @@ Report the following information:
 - For each failing file: its issues with line numbers, the files it imports, and the files that import it
 - Files without tests (dependency_graph.untested_files)
 - Import cycles, when any
+- Excluded files (dependency_graph.excluded_files) when any, explaining that they are not scored because of the exclude setting
 - Files with syntax errors, unreadable files (unreadable_files: not UTF-8 and without a coding declaration), dynamic imports, duplicate module names, or files without a module name, when any
 - unscored_issue_count when it is greater than zero, explaining that these issues are in test files (or other files that are not scored) and do not lower the score
 - The report file path

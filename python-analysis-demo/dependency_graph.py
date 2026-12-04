@@ -33,6 +33,7 @@ class DependencyGraph:
     dynamic_imports: list[str] = field(default_factory=list)
     parse_errors: list[str] = field(default_factory=list)
     unreadable_files: list[str] = field(default_factory=list)
+    excluded_files: list[str] = field(default_factory=list)
 
     # Modules without code (e.g. an empty __init__.py) need no tests.
     empty_modules: set[str] = field(default_factory=set)
@@ -367,6 +368,7 @@ def add_package_tests(graph):
 
 def build_dependency_graph(project_root, project_files):
     graph = DependencyGraph()
+    graph.excluded_files = list(getattr(project_files, "excluded_files", []))
 
     import_roots = get_import_roots(project_root)
 
@@ -427,6 +429,11 @@ def build_dependency_graph(project_root, project_files):
             graph.used_names[imported_module].update(
                 used_names.get(imported_module, set())
             )
+
+        # Excluded files are not modules of the graph, but the names they
+        # use stay protected (recorded above), so a change cannot break them.
+        if relative_path in graph.excluded_files:
+            continue
 
         if relative_path in project_files.test_files:
             for imported_module in imported_modules:

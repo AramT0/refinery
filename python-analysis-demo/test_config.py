@@ -136,3 +136,38 @@ def test_project_cannot_raise_user_limits(tmp_path):
     # Raising is capped at the user's value; lowering is allowed.
     assert config["max_attempts"] == base["max_attempts"]
     assert config["test_timeout"] == 5
+
+
+def test_exclude_from_user_and_project(tmp_path, monkeypatch):
+    import json
+    from config import get_config, get_data_dir
+
+    get_data_dir().mkdir(parents=True, exist_ok=True)
+    (get_data_dir() / "config.json").write_text(json.dumps({"exclude": ["docs"]}), encoding="utf-8")
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".code-quality.json").write_text(json.dumps({"exclude": ["typing_tests/*"]}), encoding="utf-8")
+
+    # A project adds its patterns to the user's.
+    assert get_config(project)["exclude"] == ["docs", "typing_tests/*"]
+
+@pytest.mark.parametrize("patterns", [
+    "docs",
+    [1],
+    ["/etc/*"],
+    ["C:/x/*"],
+    ["../other/*"],
+    ["docs/../../x"],
+    [""]
+])
+def test_invalid_exclude_rejected(tmp_path, patterns):
+    import json
+    from config import get_config, SetupError
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".code-quality.json").write_text(json.dumps({"exclude": patterns}), encoding="utf-8")
+
+    with pytest.raises(SetupError):
+        get_config(project)

@@ -39,7 +39,9 @@ PROJECT_SETTINGS = {
     "max_files_per_run": int,
     "severity_weights": dict,
     "test_timeout": int,
-    "project_test_timeout": int
+    "project_test_timeout": int,
+    # Excluding files only narrows what is scored and changed.
+    "exclude": list
 }
 
 SEVERITIES = {"BLOCKER", "HIGH", "MEDIUM", "LOW", "INFO"}
@@ -162,7 +164,21 @@ def is_valid_project_setting(key, value):
             and all(isinstance(weight, int) and not isinstance(weight, bool) and weight >= 0 for weight in value.values())
         )
 
+    if key == "exclude":
+        return is_valid_exclude(value)
+
     return isinstance(value, expected_type)
+
+def is_valid_exclude(value):
+    # Relative glob patterns only, e.g. "typing_tests/*".
+    return isinstance(value, list) and all(
+        isinstance(pattern, str)
+        and pattern.strip()
+        and not pattern.startswith(("/", "\\"))
+        and ":" not in pattern
+        and ".." not in pattern.replace("\\", "/").split("/")
+        for pattern in value
+    )
 
 def read_project_settings(project_root):
     settings_path = Path(project_root) / PROJECT_CONFIG_NAME
@@ -225,10 +241,16 @@ def get_config(project_root=None):
     if user_config.is_file():
         config = merge_settings(config, read_json_settings(user_config))
 
+    if not is_valid_exclude(config.get("exclude", [])):
+        raise SetupError("exclude must be a list of relative path patterns, e.g. [\"docs/*\"].")
+
     if project_root is not None:
-        config = merge_settings(
-            config,
-            cap_project_settings(read_project_settings(project_root), config)
-        )
+        project_settings = cap_project_settings(read_project_settings(project_root), config)
+
+        # A project's patterns are added to the user's, not swapped for them.
+        if "exclude" in project_settings:
+            project_settings["exclude"] = config.get("exclude", []) + project_settings["exclude"]
+
+        config = merge_settings(config, project_settings)
 
     return config

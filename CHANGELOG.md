@@ -31,6 +31,7 @@ Release preparation: the engine is meant to be installed by other people now.
 ### Files
 - **Encodings.** Files are read with Python's encoding rules (BOM, coding declaration) and written back in the same encoding. Unreadable files are reported instead of stopping the run.
 - **Large files.** Files over `max_file_size_kb` (512) are not improved.
+- **`exclude` setting.** Glob patterns for source files that are not scored or changed (for example type-checker fixtures or docs). Excluded files still reach the sandbox and keep their names protected; test files are never excluded.
 - **File mode** is kept when a file is replaced (POSIX).
 
 ### Tools and workflow
