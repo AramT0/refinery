@@ -102,6 +102,13 @@ Analyze Python code using the code-quality MCP server and present the analysis r
 - Do not fabricate scores, issues, or analysis results.
 - Use the returned report as the source of truth.
 
+## Setup Problems
+
+- When a tool returns an error about the setup (for example a missing SONAR_TOKEN, SonarQube not reachable or rejecting the token, Docker not installed or not running, Claude Code not found or not signed in), present the error message as returned; it says how to fix the problem.
+- Call check_setup to show the state of every requirement when the cause is unclear or the user asks. check_setup does not change anything.
+- When a tool reports that another run is already working on the project, tell the user to wait for it to finish. Do not retry automatically.
+- Do not try to fix the setup yourself by editing configuration or .env files, unless the user asks you to.
+
 ## Workflow
 
 1. Select file mode or project mode.
@@ -139,7 +146,7 @@ Report the following information:
 - For each failing file: its issues with line numbers, the files it imports, and the files that import it
 - Files without tests (dependency_graph.untested_files)
 - Import cycles, when any
-- Files with syntax errors, dynamic imports, duplicate module names, or files without a module name, when any
+- Files with syntax errors, unreadable files (unreadable_files: not UTF-8 and without a coding declaration), dynamic imports, duplicate module names, or files without a module name, when any
 - unscored_issue_count when it is greater than zero, explaining that these issues could not be matched to a project source file
 - The report file path
 

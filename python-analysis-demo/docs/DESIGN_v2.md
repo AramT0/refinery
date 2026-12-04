@@ -317,3 +317,19 @@ Her aşama ayrı commit olur. Her aşamanın sonunda unit testler çalıştırı
   - İçi boş `__init__.py` dosyaları "testsiz" listesinde görünüyor.
   - İçeriği aynı olan rapor yeniden yazılmadığı için dönen rapor yolu eski bir zaman damgası taşıyabiliyor.
 
+
+## 9. Stage 2.7 notes (release preparation)
+
+Written in English from here on. The full list of changes is in `CHANGELOG.md`; this section records the design decisions.
+
+- **Data folder instead of the engine folder.** An installed engine may live in a read-only place, and several checkouts may share one user. Everything the engine writes goes to `CODE_QUALITY_HOME` or the OS data folder. Old `backups/` and `reports/` in the engine folder are not migrated.
+- **Settings trust levels.** Engine defaults < user files in the data folder < project `.code-quality.json`. A project is untrusted input (it may be a cloned repository), so it can only set scoring keys and lower limits. Anything that runs or installs code stays with the user.
+- **Scanner isolation.** pysonar reads `pyproject.toml [tool.sonar]`, `sonar-project.properties` and `.coveragerc` from its base directory, including the Java path. The scan therefore runs on a temporary copy that holds only the `.py` files, with `--toml-path` pointing at an empty `pyproject.toml`.
+- **Dependency images.** The sandbox has no network, so project dependencies are installed while building a cached image `python-test-sandbox-deps:<hash of the requirement lines>`. Only that build has network access.
+- **Two test runs per check.** The project's suite runs as configured (its `testpaths` and `addopts` are respected). Generated tests run separately with `addopts` cleared and explicit paths, and must collect at least one test (exit code 5 fails). Without this, a project's `testpaths` could silently skip the generated tests.
+- **Review ids.** The approval payload passes through the conversation. An HMAC over a canonical form of the payload (key in `<data>/review.key`) makes the apply tools refuse anything that is not the reviewed proposal. This protects against drift in transit, not against someone who can read the data folder.
+- **Errors for the user.** The MCP library only passes `ToolError` messages to the client. Setup, validation, lock and backup errors are converted to `ToolError`; any other exception stays generic, so internals do not leak.
+- **Long runs.** Claude Code stops a tool call after 30 minutes without a response or progress notification. The workflows report their steps, and a heartbeat repeats the last step every 5 minutes.
+- **Encodings.** Python's own rules (`tokenize.detect_encoding`) decide how a file is read; it is written back in the same encoding, keeping a BOM. Changes are encoded before any file is written, so an encoding problem in one file stops the run before the first write.
+- **Folder name.** `python-analysis-demo` is kept for now. Renaming it would break existing virtual environments and every user's MCP registration path, and packaging (plugin or pip) will restructure the folder anyway.
+- **Verification.** The unit tests run on Windows and on Linux (Python 3.12 container, non-root user); `.github/workflows/tests.yml` runs them on Windows, Linux and macOS. End-to-end runs with SonarQube, Docker and Claude were done on Windows.

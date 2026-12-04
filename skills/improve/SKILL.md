@@ -1,6 +1,6 @@
 ---
 name: improve
-description: Improve Python code quality using the code-quality MCP server, for a single file or a whole project whose files are changed together. Use when the user requests code quality improvement, project or directory improvement, automatic issue fixing, SonarQube issue resolution, or quality score improvement.
+description: Improve Python code quality using the code-quality MCP server, for a single file or a whole project whose files are changed together, and undo applied changes from backups. Use when the user requests code quality improvement, project or directory improvement, automatic issue fixing, SonarQube issue resolution, quality score improvement, or undoing or restoring changes the engine made.
 ---
 
 # Code Quality Improvement
@@ -226,7 +226,7 @@ Improve the quality of Python code using the code-quality MCP server while prese
 
 ### Approval Payload
 
-- Preserve the exact approval payload returned by improve_code.
+- Preserve the exact approval payload returned by improve_code, including review_id.
 - Verify that all required approval fields are present.
 - Do not reconstruct, modify, or regenerate approval payload values.
 - Do not calculate a replacement original_code_hash.
@@ -243,6 +243,7 @@ Improve the quality of Python code using the code-quality MCP server while prese
   - source_file_path
   - project_key
   - project_root
+  - review_id
 - Do not pass additional or unsupported arguments.
 - Call apply_approved_code only once for the approved proposal.
 - Wait for the engine response.
@@ -256,6 +257,7 @@ Improve the quality of Python code using the code-quality MCP server while prese
 - Report the initial score, final score, and threshold status when available.
 - If the engine returns source_changed, invalidate the previous proposal.
 - Do not reuse the previous approval after a source change.
+- If the engine returns review_mismatch, explain that the values passed were not exactly the reviewed proposal, so nothing was applied. Do not try to rebuild the payload; a new improve_code run and a new review are needed.
 - If validation fails, report the failure without modifying the proposal.
 - If the engine rolls back the changes, report the rollback.
 - If a new improvement is requested, obtain a new proposal and repeat the review process.
@@ -272,7 +274,7 @@ Improve the quality of Python code using the code-quality MCP server while prese
 - The engine selects the failing files, finds or generates their tests, and retries on its own. Do not list or pass files.
 - Do not call analyze_project before improve_project.
 - Call improve_project once per improvement request.
-- Wait for the engine response before taking further action. A project run can take several minutes.
+- Wait for the engine response before taking further action. A project run can take several minutes; the engine reports its progress while it works.
 - If the tool returns an error, explain the error to the user.
 - If the MCP server is unavailable, inform the user.
 - Do not automatically retry failed or interrupted MCP calls.
@@ -302,7 +304,7 @@ Improve the quality of Python code using the code-quality MCP server while prese
 - Inform the user that at least one proposed change relies on tests that the engine generated, so explicit approval is required.
 - Explain that the proposed changes in this change set have not been applied.
 - If any file has changed set to true, explain that those files were already improved automatically in an earlier attempt, using the project's existing tests, and are not part of this review.
-- Preserve the review payload returned by the engine: changes, generated_tests, project_key, and project_root.
+- Preserve the review payload returned by the engine: changes, generated_tests, project_key, project_root, and review_id.
 - Follow the User Approval (project mode) section.
 
 #### max_attempts_reached
@@ -318,6 +320,7 @@ Improve the quality of Python code using the code-quality MCP server while prese
   - parse_error: the file has a syntax error and must be fixed by hand first.
   - no_module_name: the file cannot be imported by name, so its tests cannot be checked.
   - max_files_per_run: the per-run file limit was reached; another run can continue.
+  - file_too_large: the file is larger than the max_file_size_kb setting.
   - test_generation_failed: the engine could not generate passing tests for the file.
 - Report the changed files when any.
 
@@ -376,8 +379,8 @@ Improve the quality of Python code using the code-quality MCP server while prese
 
 #### Approval Payload
 
-- Pass changes, generated_tests, project_key, and project_root exactly as improve_project returned them.
-- Do not reconstruct, edit, reorder, filter, or regenerate any value, including proposed_code, original_hash, and test code.
+- Pass changes, generated_tests, project_key, project_root, and review_id exactly as improve_project returned them.
+- Do not reconstruct, edit, reorder, filter, or regenerate any value, including proposed_code, original_hash, test code, and review_id.
 - If any of these fields is missing or unavailable, do not call apply_approved_changes, and inform the user that the review payload is incomplete.
 
 #### Approved Changes Application
@@ -395,6 +398,7 @@ Improve the quality of Python code using the code-quality MCP server while prese
 - On completed: report the initial and final project scores, whether the project passed, the changed files, the files that still fail, the backup path, and the report path.
 - On rolled_back: explain that the changes were applied, made the result worse, and were restored from backup.
 - On source_changed: explain that files changed after the review; invalidate the previous change set and approval.
+- On review_mismatch: explain that the change set passed was not exactly the reviewed one, so nothing was written. A new improve_project run and a new review are needed.
 - On invalid_payload: explain that the review payload was not accepted, give the reason, and confirm nothing was written.
 - On invalid_tests or baseline_failed: explain that the generated tests are no longer valid or no longer pass on the current code, and confirm nothing was written.
 - On invalid_proposal or candidate_failed: explain that the change set no longer passes the engine's checks, give the reason, and confirm nothing was written.
@@ -417,6 +421,24 @@ Report the following information when available:
 - Distinguish operation status, quality threshold status, and whether files were changed.
 - Do not claim that specific issues were resolved unless supported by the engine response.
 - Do not expose hash values or the raw review payload unless the user asks.
+
+## Undoing Changes
+
+- Use this section when the user asks to undo, revert, or restore changes that the engine applied.
+- Call list_backups with the project key to list the backups, newest first. It does not change anything.
+- Present the backups: backup_id, kind (project change set or single file), time, score, and files.
+- Ask the user which backup to restore, unless the request clearly names one (for example "undo the last change"). Then confirm the choice: name the backup and the files it will overwrite, and ask for explicit confirmation.
+- Call restore_backup with project_root, project_key, and the chosen backup_id only after explicit confirmation.
+- Report the restored files and the safety_backup_id. Explain that the files as they were before the restore were backed up under safety_backup_id, so the restore can be undone too.
+- Do not restore files manually, and do not restore more than one backup per confirmation.
+- If no backups are listed, tell the user. Suggest git (for example git diff and git checkout) when the project is a git repository.
+
+## Setup Problems
+
+- When a tool returns an error about the setup (for example a missing SONAR_TOKEN, SonarQube not reachable or rejecting the token, Docker not installed or not running, Claude Code not found or not signed in), present the error message as returned; it says how to fix the problem.
+- Call check_setup to show the state of every requirement when the cause is unclear or the user asks. check_setup does not change anything.
+- When a tool reports that another run is already working on the project, tell the user to wait for it to finish. Do not retry automatically.
+- Do not try to fix the setup yourself by editing configuration or .env files, unless the user asks you to.
 
 ## Output
 
