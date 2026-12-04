@@ -1,5 +1,11 @@
+import functools
+import inspect
 import logging
-from mcp.server.mcpserver import MCPServer
+import anyio.from_thread
+import anyio.lowlevel
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from progress import progress_reporter
 from logger_config import setup_logging
 from analysis import run_analysis, run_project_analysis
 from improvement import improve_file, improve_project as run_project_improvement
@@ -14,7 +20,9 @@ from config import (
     SetupError
 )
 from setup_check import check_setup as run_setup_check
+from run_lock import project_lock, ProjectBusyError
 from backups import (
+    BackupError,
     list_backups as find_backups,
     restore_backup as restore_from_backup
 )
@@ -29,12 +37,63 @@ logger = logging.getLogger(__name__)
 
 mcp = MCPServer("Python Code Analyzer")
 
+# Errors whose message tells the user what to do. The MCP library hides
+# the message of any other exception, so these are passed on as ToolError.
+USER_ERRORS = (SetupError, ProjectBusyError, BackupError, ValueError, FileNotFoundError)
+
+def user_errors(function):
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except USER_ERRORS as error:
+            logger.warning("Tool %s failed: %s", function.__name__, error)
+            raise ToolError(str(error)) from error
+
+    return wrapper
+
+def locked(operation):
+    """
+    Runs a tool while holding the project's run lock, so two runs never
+    work on the same project at the same time, and sends the workflow's
+    progress messages to the client while it runs.
+    """
+
+    def decorator(function):
+        signature = inspect.signature(function)
+
+        @functools.wraps(function)
+        def wrapper(*args, **kwargs):
+            arguments = signature.bind(*args, **kwargs).arguments
+            ctx = arguments.get("ctx")
+
+            with project_lock(arguments["project_root"], operation):
+                if ctx is None:
+                    return function(*args, **kwargs)
+
+                # Tools run in a worker thread; progress notifications are
+                # sent on the server's event loop.
+                token = anyio.from_thread.run_sync(anyio.lowlevel.current_token)
+
+                def send(step, message):
+                    anyio.from_thread.run(ctx.report_progress, step, None, message, token=token)
+
+                with progress_reporter(send):
+                    return function(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
 
 @mcp.tool()
+@user_errors
+@locked("analysis")
 def analyze_code(
     source_file_path: str,
     project_key: str,
-    project_root: str
+    project_root: str,
+    ctx: Context | None = None
 ) -> dict:
     """
     Analyze a Python source file using SonarQube.
@@ -73,11 +132,14 @@ def analyze_code(
     return report
 
 @mcp.tool()
+@user_errors
+@locked("improvement")
 def improve_code(
     source_file_path: str,
     project_key: str,
     project_root: str,
-    test_file_path: str | None = None
+    test_file_path: str | None = None,
+    ctx: Context | None = None
 ) -> dict:
     """
     Improve a Python source file using SonarQube and LLM.
@@ -128,13 +190,16 @@ def improve_code(
 
 
 @mcp.tool()
+@user_errors
+@locked("approval")
 def apply_approved_code(
     proposed_code: str,
     generated_tests: str,
     original_code_hash: str,
     source_file_path: str,
     project_key: str,
-    project_root: str
+    project_root: str,
+    ctx: Context | None = None
 ) -> dict:
     """
     Apply reviewed source code using approved tests.
@@ -182,9 +247,12 @@ def apply_approved_code(
 
 
 @mcp.tool()
+@user_errors
+@locked("analysis")
 def analyze_project(
     project_root: str,
-    project_key: str
+    project_key: str,
+    ctx: Context | None = None
 ) -> dict:
     """
     Analyze all Python files of a project as one connected codebase.
@@ -221,9 +289,12 @@ def analyze_project(
 
 
 @mcp.tool()
+@user_errors
+@locked("improvement")
 def improve_project(
     project_root: str,
-    project_key: str
+    project_key: str,
+    ctx: Context | None = None
 ) -> dict:
     """
     Improve all failing Python files of a project as one connected codebase.
@@ -259,11 +330,14 @@ def improve_project(
 
 
 @mcp.tool()
+@user_errors
+@locked("approval")
 def apply_approved_changes(
     changes: list[dict],
     generated_tests: list[dict],
     project_key: str,
-    project_root: str
+    project_root: str,
+    ctx: Context | None = None
 ) -> dict:
     """
     Apply a reviewed project change set using the approved generated tests.
@@ -302,6 +376,7 @@ def apply_approved_changes(
 
 
 @mcp.tool()
+@user_errors
 def list_backups(project_key: str) -> dict:
     """
     List the backups the engine made for a project before changing files,
@@ -322,10 +397,13 @@ def list_backups(project_key: str) -> dict:
 
 
 @mcp.tool()
+@user_errors
+@locked("restore")
 def restore_backup(
     project_root: str,
     project_key: str,
-    backup_id: str
+    backup_id: str,
+    ctx: Context | None = None
 ) -> dict:
     """
     Restore files of a project from a backup made by the engine.
@@ -351,6 +429,7 @@ def restore_backup(
 
 
 @mcp.tool()
+@user_errors
 def check_setup(include_claude_sign_in: bool = True) -> dict:
     """
     Check that everything the engine needs is installed and working:

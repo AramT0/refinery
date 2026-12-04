@@ -94,6 +94,7 @@ def run_scan(project_root, sources, tests=None, task_url="http://localhost:9000/
     seen = {}
 
     with (
+        patch("sonar.sonar_get"),
         patch("sonar.Path.is_file", return_value=True),
         patch("sonar.subprocess.run", side_effect=fake_scanner(task_url, seen)) as mock_run
     ):
@@ -171,6 +172,7 @@ def test_stale_task_file_not_reused(project, data_dir):
         return MagicMock(returncode=0, stderr="")
 
     with (
+        patch("sonar.sonar_get"),
         patch("sonar.Path.is_file", return_value=True),
         patch("sonar.subprocess.run", side_effect=scanner_writes_nothing),
         pytest.raises(FileNotFoundError)
@@ -207,6 +209,7 @@ def test_scanner_failure_explained(project, monkeypatch):
     error = subprocess.CalledProcessError(1, ["pysonar"], output="", stderr="ERROR: token squ_secret123 invalid")
 
     with (
+        patch("sonar.sonar_get"),
         patch("sonar.Path.is_file", return_value=True),
         patch("sonar.subprocess.run", side_effect=error),
         pytest.raises(SetupError) as raised
@@ -215,3 +218,13 @@ def test_scanner_failure_explained(project, monkeypatch):
 
     assert "SonarScanner failed" in str(raised.value)
     assert "squ_secret123" not in str(raised.value)
+
+def test_scan_stops_when_sonarqube_unreachable(project):
+    with (
+        patch("sonar.requests.get", side_effect=requests.exceptions.ConnectionError("refused")),
+        patch("sonar.subprocess.run") as mock_run,
+        pytest.raises(SetupError, match="not reachable")
+    ):
+        run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
+
+    mock_run.assert_not_called()

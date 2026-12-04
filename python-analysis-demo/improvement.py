@@ -5,6 +5,8 @@ application with rollback.
 """
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from progress import report_progress
 import os
 import subprocess
 import tempfile
@@ -714,6 +716,8 @@ def apply_project_changes(
     status: completed, rolled_back or source_changed.
     """
 
+    report_progress(f"Applying {len(candidates)} change(s) and analyzing the project again.")
+
     changed_files = find_changed_files(
         project_root,
         {path: manifest[path] for path in candidates}
@@ -838,6 +842,22 @@ def create_review_payload(project_root, project_key, candidates, manifest, gener
         "project_root": str(project_root)
     }
 
+def run_parallel(function, items, max_workers):
+    """
+    Calls function for every item, up to max_workers at a time, and
+    returns the results in the order of items. LLM calls spend most of
+    their time waiting, so a few at once make a project run much faster.
+    The first exception raised by a call is raised again here.
+    """
+
+    items = list(items)
+
+    if max_workers <= 1 or len(items) <= 1:
+        return [function(item) for item in items]
+
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(items))) as executor:
+        return list(executor.map(function, items))
+
 def prepare_attempt_targets(project_root, project_files, graph, targets, config, details, generated_tests):
     """
     Generates tests for untested targets once per run. Targets whose
@@ -848,19 +868,28 @@ def prepare_attempt_targets(project_root, project_files, graph, targets, config,
     ready_targets = []
 
     for path in targets:
-        origin = get_test_origin(path, graph)
-        details["test_origins"][path] = origin
+        details["test_origins"][path] = get_test_origin(path, graph)
 
-        # Test generation is tried once per file and run; a failure
-        # is remembered as None so it is not repeated in every attempt.
-        if path not in generated_tests and origin == "generated":
-            generated_tests[path] = generate_project_tests(
-                project_root,
-                project_files,
-                path,
-                graph,
-                config
-            )
+    # Test generation is tried once per file and run; a failure
+    # is remembered as None so it is not repeated in every attempt.
+    new_paths = [
+        path for path in targets
+        if details["test_origins"][path] == "generated" and path not in generated_tests
+    ]
+
+    if new_paths:
+        report_progress(f"Generating tests for {len(new_paths)} file(s) without tests: {', '.join(new_paths)}")
+
+        results = run_parallel(
+            lambda path: generate_project_tests(project_root, project_files, path, graph, config),
+            new_paths,
+            config.get("max_parallel_llm_calls", 1)
+        )
+
+        generated_tests.update(zip(new_paths, results))
+
+    for path in targets:
+        origin = details["test_origins"][path]
 
         if origin == "generated" and generated_tests[path] is None:
             details["skipped"][path] = "test_generation_failed"
@@ -884,10 +913,12 @@ def improve_project(project_root, project_key):
     properties = get_sonar_properties()
     # Setup problems are reported before any test or scan runs.
     find_claude()
+    report_progress("Preparing the test sandbox.")
     config = prepare_sandbox(project_root, get_config(project_root))
 
     project_files, graph = scan_project(project_root, config)
 
+    report_progress("Running the project's tests on the current code.")
     baseline_passed = run_project_tests(
         project_root,
         project_files,
@@ -902,6 +933,7 @@ def improve_project(project_root, project_key):
 
     start_manifest = create_manifest(project_root, project_files.source_files)
 
+    report_progress("Analyzing the project with SonarQube.")
     initial_report = run_project_analysis(
         project_root,
         project_key,
@@ -968,15 +1000,18 @@ def improve_project(project_root, project_key):
         manifest = create_manifest(project_root, targets)
         candidates = {}
 
-        for path in targets:
-            candidate_code, reason = create_candidate(
-                project_root,
-                path,
-                report,
-                graph,
-                config
-            )
+        report_progress(
+            f"Attempt {details['attempt']}/{config['max_attempts']}: "
+            f"asking Claude to fix {len(targets)} file(s)."
+        )
 
+        proposals = run_parallel(
+            lambda path: create_candidate(project_root, path, report, graph, config),
+            targets,
+            config.get("max_parallel_llm_calls", 1)
+        )
+
+        for path, (candidate_code, reason) in zip(targets, proposals):
             if reason is not None:
                 details["rejected"].append({"path": path, "reason": reason})
             else:
@@ -987,6 +1022,7 @@ def improve_project(project_root, project_key):
         )
 
         if candidates:
+            report_progress(f"Testing {len(candidates)} proposed change(s) in the sandbox.")
             candidates = select_passing_candidates(
                 project_root,
                 project_files,

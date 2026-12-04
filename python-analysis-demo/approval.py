@@ -5,6 +5,7 @@ a single file proposal (v1.0) or a project change set (v2.0).
 
 import os
 import logging
+from progress import report_progress
 import tempfile
 from pathlib import Path
 from sandbox_image import prepare_sandbox
@@ -204,6 +205,7 @@ def apply_approved_changes(changes, generated_tests, project_key, project_root):
     config = prepare_sandbox(project_root, get_config(project_root))
     properties = get_sonar_properties()
 
+    report_progress("Checking the approved change set again.")
     project_files, graph = scan_project(project_root, config)
 
     problem = find_payload_problem(changes, generated_tests, project_files)

@@ -29,5 +29,6 @@
     "max_context_chars": 8000,
     "project_test_timeout": 120,
     "log_level": "DEBUG",
-    "install_project_dependencies": true
+    "install_project_dependencies": true,
+    "max_parallel_llm_calls": 4
 }

@@ -4,6 +4,7 @@ This module never modifies source files.
 """
 
 import logging
+from progress import report_progress
 from project_scanner import discover_project_files
 from dependency_graph import build_dependency_graph
 from scoring import analyze_issues, calculate_score, score_file
@@ -172,6 +173,7 @@ def run_project_analysis(
 
     base_url = properties["sonar.host.url"]
 
+    report_progress(f"Running the SonarQube scanner on {len(project_files.source_files)} source file(s).")
     task_url = run_sonar_scan(
         project_files.source_files,
         project_key,

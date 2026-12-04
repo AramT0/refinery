@@ -74,6 +74,9 @@ def run_sonar_scan(
 
     logger.info("Starting SonarScanner analysis.")
 
+    # A clear "not reachable" message beats the scanner's own error output.
+    sonar_get(f"{base_url}/api/system/status", {}, 10)
+
     scanner_name = "pysonar.exe" if os.name == "nt" else "pysonar"
 
     scanner_path = Path(sys.executable).parent / scanner_name

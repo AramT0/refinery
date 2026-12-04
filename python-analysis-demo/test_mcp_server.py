@@ -1,5 +1,6 @@
 from unittest.mock import patch
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp_server import analyze_code, improve_code, apply_approved_code
 
 
@@ -66,7 +67,7 @@ def test_analyze_code_invalid_project_key(tmp_path):
     with patch("mcp_server.run_analysis") as mock_analysis:
 
         with pytest.raises(
-            ValueError,
+            ToolError,
             match="Invalid project key format."
         ):
             analyze_code(
@@ -91,7 +92,7 @@ def test_analyze_code_outside_project(tmp_path):
     with patch("mcp_server.run_analysis") as mock_analysis:
 
         with pytest.raises(
-            ValueError,
+            ToolError,
             match="File is outside the project directory"
         ):
             analyze_code(
@@ -278,7 +279,7 @@ def test_analyze_project_invalid_key(tmp_path):
 
     with patch("mcp_server.run_project_analysis") as mock_analysis:
 
-        with pytest.raises(ValueError, match="Invalid project key format."):
+        with pytest.raises(ToolError, match="Invalid project key format."):
             analyze_project(
                 project_root=str(tmp_path.resolve()),
                 project_key="invalid key"
@@ -339,7 +340,7 @@ def test_apply_approved_changes_invalid_key(tmp_path):
 
     with (
         patch("mcp_server.apply_changes") as mock_apply,
-        pytest.raises(ValueError)
+        pytest.raises(ToolError)
     ):
         apply_approved_changes(
             changes=[],
@@ -365,7 +366,7 @@ def test_tools_report_missing_token(tmp_path, monkeypatch):
     monkeypatch.delenv("SONAR_TOKEN", raising=False)
     monkeypatch.setattr("config.get_env_files", lambda: [])
 
-    with pytest.raises(SetupError, match="SONAR_TOKEN is not configured"):
+    with pytest.raises(ToolError, match="SONAR_TOKEN is not configured"):
         analyze_project(project_root=str(tmp_path.resolve()), project_key="shop")
 
 def test_backup_tools(tmp_path):
@@ -380,3 +381,15 @@ def test_backup_tools(tmp_path):
         assert restore_backup(project_root=str(tmp_path.resolve()), project_key="shop", backup_id="score_80.x") == {"status": "restored"}
 
     mock_restore.assert_called_once_with(str(tmp_path.resolve()), "shop", "score_80.x")
+
+
+def test_unexpected_errors_stay_generic(tmp_path):
+    # Only errors meant for the user keep their message; a crash does not
+    # pass internal details on to the client.
+    from mcp_server import analyze_project
+
+    with (
+        patch("mcp_server.run_project_analysis", side_effect=KeyError("internal detail")),
+        pytest.raises(KeyError)
+    ):
+        analyze_project(project_root=str(tmp_path.resolve()), project_key="shop")
