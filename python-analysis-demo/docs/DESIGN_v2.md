@@ -192,6 +192,15 @@ Uygulama kuralı:
 - Değişen dosyaların **hepsi** `existing` ise, değişiklikler doğrulandıktan sonra otomatik uygulanır (v1.0 ile aynı).
 - **En az bir** dosya `generated` ise sonuç `review_required` olur ve hiçbir dosya yazılmaz. Hepsi ya da hiçbiri ilkesi gereği onay tüm değişiklik setini kapsar.
 
+### 4.9.1 Aşama 2.4 uygulaması (mevcut testlerle)
+
+- **Dosya seçimi:** Her denemede yalnızca başarısız dosyalar seçilir; en düşük skorlu dosya önce gelir ve en fazla `max_files_per_run` dosya alınır.
+- **Atlanan dosyalar:** Sözdizimi hatası olan (`parse_error`), import adı olmayan (`no_module_name`) ve testi olmayan (`untested_file`) dosyalar atlanır. Testsiz dosyalar Aşama 2.5'te üretilen testler ve kullanıcı onayıyla ele alınacak.
+- **Yeni durum `no_eligible_files`:** Kalan başarısız dosyaların hiçbiri otomatik iyileştirilemiyorsa bu durum döner. O ana kadar uygulanmış değişiklikler korunur ve `files[].changed` alanında görünür.
+- **Aday reddi nedenleri:** `llm_failed`, `invalid_syntax`, `unchanged`, `api_break: ...`, `tests_failed`, `tests_failed_in_combination`.
+- **Proje yeniden taranır:** Her uygulamadan sonra bağımlılık grafiği yeniden oluşturulur, çünkü kaldırılan bir import grafiği değiştirebilir.
+- **Gerçek uçtan uca sonuç:** `external-multi-project` örneğinde 85 → 100. Tek denemede 4 dosya birlikte uygulandı, geri alma olmadı. Toplam süre ~71 saniye; bunun ~27 saniyesi 4 sıralı LLM çağrısı, ~40 saniyesi iki SonarQube analizi, ~2 saniyesi sandbox.
+
 ### 4.10 Yeni MCP araçları — `mcp_server.py`
 
 ```python

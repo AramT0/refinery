@@ -1,0 +1,384 @@
+import subprocess
+from unittest.mock import patch
+import pytest
+from analysis import scan_project
+from file_manager import create_manifest
+from improvement import (
+    build_file_context,
+    select_target_files,
+    create_candidate,
+    select_passing_candidates,
+    apply_project_changes,
+    improve_project
+)
+
+CONFIG = {
+    "threshold": 96,
+    "max_attempts": 2,
+    "max_files_per_run": 10,
+    "max_context_chars": 8000,
+    "max_project_files": 200,
+    "llm_timeout": 120,
+    "project_test_timeout": 120,
+    "sandbox": {},
+    "report_dir": "reports"
+}
+
+PRICING = (
+    "RATE = 0.1\n\n"
+    "def apply_discount(price, rate):\n"
+    "    unused = 1\n"
+    "    return price * (1 - rate)\n"
+)
+
+PRICING_FIXED = (
+    "RATE = 0.1\n\n"
+    "def apply_discount(price, rate):\n"
+    "    return price * (1 - rate)\n"
+)
+
+CART = (
+    "from shop.pricing import apply_discount\n\n"
+    "def total(prices):\n"
+    "    count = len(prices)\n"
+    "    return sum(apply_discount(p, 0.1) for p in prices)\n"
+)
+
+CART_FIXED = (
+    "from shop.pricing import apply_discount\n\n"
+    "def total(prices):\n"
+    "    return sum(apply_discount(p, 0.1) for p in prices)\n"
+)
+
+PROJECT_FILES = {
+    "shop/__init__.py": "",
+    "shop/pricing.py": PRICING,
+    "shop/cart.py": CART,
+    "shop/report.py": "def summary():\n    unused = 1\n    return 'ok'\n",
+    "tests/test_cart.py": "from shop.cart import total\n\ndef test_total():\n    assert total([10]) == 9\n",
+    "tests/test_pricing.py": "from shop.pricing import apply_discount\n"
+}
+
+def create_project(root):
+    for relative_path, content in PROJECT_FILES.items():
+        file_path = root / relative_path
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_text(content, encoding="utf-8", newline="")
+
+    return scan_project(root, CONFIG)
+
+def create_report(scores, penalty=None):
+    files = {
+        path: {
+            "score": score,
+            "passed": score >= 96,
+            "issues": [{"rule": "python:S1481", "line": 4}] if score < 100 else []
+        }
+        for path, score in scores.items()
+    }
+
+    return {
+        "project_score": min(scores.values()),
+        "passed": all(file["passed"] for file in files.values()),
+        "total_penalty": penalty if penalty is not None else sum(100 - s for s in scores.values()),
+        "failed_files": sorted(path for path, file in files.items() if not file["passed"]),
+        "files": files,
+        "report_path": "report.json"
+    }
+
+INITIAL_SCORES = {
+    "shop/__init__.py": 100,
+    "shop/pricing.py": 90,
+    "shop/cart.py": 80,
+    "shop/report.py": 90
+}
+
+FIXED_SCORES = {
+    "shop/__init__.py": 100,
+    "shop/pricing.py": 100,
+    "shop/cart.py": 100,
+    "shop/report.py": 90
+}
+
+# ---------------------------------------------------------------------
+# Target selection and context
+# ---------------------------------------------------------------------
+
+def test_targets_sorted_and_untested_skipped(tmp_path):
+    _, graph = create_project(tmp_path)
+
+    targets, skipped = select_target_files(create_report(INITIAL_SCORES), graph, CONFIG)
+
+    assert targets == ["shop/cart.py", "shop/pricing.py"]
+    assert skipped == {"shop/report.py": "untested_file"}
+
+def test_max_files_per_run(tmp_path):
+    _, graph = create_project(tmp_path)
+
+    targets, skipped = select_target_files(
+        create_report(INITIAL_SCORES),
+        graph,
+        {**CONFIG, "max_files_per_run": 1}
+    )
+
+    assert targets == ["shop/cart.py"]
+    assert skipped["shop/pricing.py"] == "max_files_per_run"
+
+def test_file_context(tmp_path):
+    _, graph = create_project(tmp_path)
+
+    cart_context = build_file_context(tmp_path, "shop/cart.py", graph, 8000)
+    pricing_context = build_file_context(tmp_path, "shop/pricing.py", graph, 8000)
+
+    assert "shop/pricing.py: RATE; apply_discount(price, rate)" in cart_context
+    assert "Names used by other files (keep them and their signatures): total" in cart_context
+    assert "Files that use this file: shop/cart.py, tests/test_pricing.py" in pricing_context
+    assert "apply_discount" in pricing_context
+
+def test_context_truncated(tmp_path):
+    _, graph = create_project(tmp_path)
+
+    context = build_file_context(tmp_path, "shop/cart.py", graph, 20)
+
+    assert context.endswith("[context truncated]")
+
+# ---------------------------------------------------------------------
+# Candidates
+# ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("llm_response, expected_reason", [
+    (PRICING_FIXED, None),
+    (PRICING, "unchanged"),
+    ("def apply_discount(price, rate)\n", "invalid_syntax"),
+    ("RATE = 0.1\n\ndef discount(price, rate):\n    return price\n", "api_break: removed: apply_discount"),
+])
+def test_candidate_checks(tmp_path, llm_response, expected_reason):
+    _, graph = create_project(tmp_path)
+
+    with patch("improvement.call_llm", return_value=llm_response):
+        candidate, reason = create_candidate(
+            tmp_path, "shop/pricing.py", create_report(INITIAL_SCORES), graph, CONFIG
+        )
+
+    assert reason == expected_reason
+    assert (candidate is None) == (expected_reason is not None)
+
+def test_candidate_llm_failure(tmp_path):
+    _, graph = create_project(tmp_path)
+
+    with patch(
+        "improvement.call_llm",
+        side_effect=subprocess.TimeoutExpired(cmd="claude", timeout=120)
+    ):
+        candidate, reason = create_candidate(
+            tmp_path, "shop/pricing.py", create_report(INITIAL_SCORES), graph, CONFIG
+        )
+
+    assert candidate is None
+    assert reason == "llm_failed"
+
+def test_all_candidates_pass_together(tmp_path):
+    project_files, _ = create_project(tmp_path)
+    candidates = {"shop/cart.py": CART_FIXED, "shop/pricing.py": PRICING_FIXED}
+    rejected = []
+
+    with patch("improvement.run_project_tests", return_value=True) as mock_tests:
+        passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, rejected)
+
+    assert passing == candidates
+    assert mock_tests.call_count == 1
+    assert rejected == []
+
+def test_failing_candidate_dropped(tmp_path):
+    project_files, _ = create_project(tmp_path)
+    candidates = {"shop/cart.py": CART_FIXED, "shop/pricing.py": "broken"}
+    rejected = []
+
+    def tests_pass(project_root, files, overrides, timeout, sandbox):
+        return overrides.get("shop/pricing.py") != "broken"
+
+    with patch("improvement.run_project_tests", side_effect=tests_pass):
+        passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, rejected)
+
+    assert passing == {"shop/cart.py": CART_FIXED}
+    assert rejected == [{"path": "shop/pricing.py", "reason": "tests_failed"}]
+
+def test_candidates_failing_only_in_combination(tmp_path):
+    project_files, _ = create_project(tmp_path)
+    candidates = {"shop/cart.py": CART_FIXED, "shop/pricing.py": PRICING_FIXED}
+    rejected = []
+
+    def tests_pass(project_root, files, overrides, timeout, sandbox):
+        return len(overrides) == 1
+
+    with patch("improvement.run_project_tests", side_effect=tests_pass):
+        passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, rejected)
+
+    assert passing == {}
+    assert {item["reason"] for item in rejected} == {"tests_failed_in_combination"}
+
+# ---------------------------------------------------------------------
+# Applying changes
+# ---------------------------------------------------------------------
+
+def apply(tmp_path, candidates, manifest, analysis_results):
+    with (
+        patch("file_manager.ENGINE_ROOT", tmp_path / "engine"),
+        patch("improvement.run_project_analysis", side_effect=analysis_results) as mock_analysis
+    ):
+        result = apply_project_changes(
+            tmp_path / "project",
+            "shop",
+            candidates,
+            manifest,
+            create_report(INITIAL_SCORES),
+            {},
+            CONFIG
+        )
+
+    return result, mock_analysis
+
+def test_changes_applied_together(tmp_path):
+    project_root = tmp_path / "project"
+    create_project(project_root)
+    candidates = {"shop/cart.py": CART_FIXED, "shop/pricing.py": PRICING_FIXED}
+    manifest = create_manifest(project_root, candidates)
+
+    (status, report, backup_path), _ = apply(
+        tmp_path, candidates, manifest, [create_report(FIXED_SCORES)]
+    )
+
+    assert status == "completed"
+    assert report["files"]["shop/cart.py"]["score"] == 100
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART_FIXED
+    assert (project_root / "shop/pricing.py").read_text(encoding="utf-8") == PRICING_FIXED
+    assert "score_80." in backup_path
+
+def test_all_changes_rolled_back_when_penalty_increases(tmp_path):
+    project_root = tmp_path / "project"
+    create_project(project_root)
+    candidates = {"shop/cart.py": CART_FIXED, "shop/pricing.py": PRICING_FIXED}
+    manifest = create_manifest(project_root, candidates)
+
+    worse_report = create_report(FIXED_SCORES, penalty=999)
+    restored_report = create_report(INITIAL_SCORES)
+
+    (status, report, _), mock_analysis = apply(
+        tmp_path, candidates, manifest, [worse_report, restored_report]
+    )
+
+    assert status == "rolled_back"
+    assert report == restored_report
+    assert mock_analysis.call_count == 2
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+    assert (project_root / "shop/pricing.py").read_text(encoding="utf-8") == PRICING
+
+def test_all_changes_rolled_back_on_error(tmp_path):
+    project_root = tmp_path / "project"
+    create_project(project_root)
+    candidates = {"shop/cart.py": CART_FIXED, "shop/pricing.py": PRICING_FIXED}
+    manifest = create_manifest(project_root, candidates)
+
+    with pytest.raises(RuntimeError, match="Sonar down"):
+        apply(tmp_path, candidates, manifest, RuntimeError("Sonar down"))
+
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+    assert (project_root / "shop/pricing.py").read_text(encoding="utf-8") == PRICING
+
+def test_nothing_applied_when_one_source_changed(tmp_path):
+    project_root = tmp_path / "project"
+    create_project(project_root)
+    candidates = {"shop/cart.py": CART_FIXED, "shop/pricing.py": PRICING_FIXED}
+    manifest = create_manifest(project_root, candidates)
+
+    (project_root / "shop/pricing.py").write_text("# edited by the user\n", encoding="utf-8")
+
+    (status, _, backup_path), mock_analysis = apply(tmp_path, candidates, manifest, [])
+
+    assert status == "source_changed"
+    assert backup_path is None
+    mock_analysis.assert_not_called()
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+
+# ---------------------------------------------------------------------
+# Whole workflow
+# ---------------------------------------------------------------------
+
+def run_improve_project(tmp_path, llm_responses, analysis_results, tests_pass=True):
+    project_root = tmp_path / "project"
+    create_project(project_root)
+
+    with (
+        patch("improvement.get_config", return_value=CONFIG),
+        patch("improvement.get_sonar_properties", return_value={}),
+        patch("file_manager.ENGINE_ROOT", tmp_path / "engine"),
+        patch("improvement.run_project_tests", return_value=tests_pass),
+        patch("improvement.run_project_analysis", side_effect=analysis_results),
+        patch("improvement.call_llm", side_effect=llm_responses) as mock_llm
+    ):
+        result = improve_project(str(project_root), "shop")
+
+    return result, mock_llm, project_root
+
+def test_improve_project_completed(tmp_path):
+    # report.py stays failing because it has no tests.
+    result, mock_llm, project_root = run_improve_project(
+        tmp_path,
+        [CART_FIXED, PRICING_FIXED],
+        [create_report(INITIAL_SCORES), create_report(FIXED_SCORES)]
+    )
+
+    assert result["status"] == "no_eligible_files"
+    assert result["attempts"] == 1
+    assert mock_llm.call_count == 2
+
+    files = {file["path"]: file for file in result["files"]}
+    assert files["shop/cart.py"]["changed"] is True
+    assert files["shop/cart.py"]["final_score"] == 100
+    assert files["shop/report.py"]["changed"] is False
+    assert files["shop/report.py"]["skipped_reason"] == "untested_file"
+    assert len(result["backup_paths"]) == 1
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART_FIXED
+
+def test_improve_project_passes(tmp_path):
+    passing_scores = {**FIXED_SCORES, "shop/report.py": 100}
+
+    result, _, _ = run_improve_project(
+        tmp_path,
+        [CART_FIXED, PRICING_FIXED],
+        [create_report(INITIAL_SCORES), create_report(passing_scores)]
+    )
+
+    assert result["status"] == "completed"
+    assert result["passed"] is True
+    assert result["initial_project_score"] == 80
+    assert result["final_project_score"] == 100
+
+def test_improve_project_already_passed(tmp_path):
+    passing_scores = {path: 100 for path in INITIAL_SCORES}
+
+    result, mock_llm, _ = run_improve_project(tmp_path, [], [create_report(passing_scores)])
+
+    assert result["status"] == "already_passed"
+    mock_llm.assert_not_called()
+
+def test_improve_project_baseline_failed(tmp_path):
+    result, mock_llm, _ = run_improve_project(tmp_path, [], [], tests_pass=False)
+
+    assert result["status"] == "baseline_failed"
+    assert result["files"] == []
+    mock_llm.assert_not_called()
+
+def test_improve_project_max_attempts(tmp_path):
+    # The LLM keeps returning unchanged code, so nothing is applied.
+    result, mock_llm, project_root = run_improve_project(
+        tmp_path,
+        [CART, PRICING, CART, PRICING],
+        [create_report(INITIAL_SCORES)]
+    )
+
+    assert result["status"] == "max_attempts_reached"
+    assert result["attempts"] == 2
+    assert mock_llm.call_count == 4
+    assert {item["reason"] for item in result["rejected_candidates"]} == {"unchanged"}
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART

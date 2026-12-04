@@ -285,3 +285,25 @@ def test_analyze_project_invalid_key(tmp_path):
             )
 
         mock_analysis.assert_not_called()
+
+
+def test_improve_project_tool(tmp_path):
+    from mcp_server import improve_project
+
+    expected_result = {"status": "completed"}
+
+    with patch(
+        "mcp_server.run_project_improvement",
+        return_value=expected_result
+    ) as mock_improvement:
+        result = improve_project(
+            project_root=str(tmp_path.resolve()),
+            project_key="mcp-project-improvement"
+        )
+
+    assert result == expected_result
+
+    mock_improvement.assert_called_once_with(
+        str(tmp_path.resolve()),
+        "mcp-project-improvement"
+    )

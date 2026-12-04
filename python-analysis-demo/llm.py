@@ -51,6 +51,38 @@ def create_fix_prompt(source_code, report):
 
     return prompt
 
+def create_project_fix_prompt(file_path, source_code, issues, context):
+    """
+    Prompt for one file of a project. context (see
+    improvement.build_file_context) describes the project modules this
+    file uses and the names other files use from it.
+    """
+
+    issues_json = json.dumps(issues, indent=4)
+
+    prompt = (
+        f"File to fix: {file_path}\n"
+        "<source_code>\n"
+        f"{source_code}\n"
+        "</source_code>\n\n"
+        "Code quality report for this file:\n"
+        "<quality_report>\n"
+        f"{issues_json}\n"
+        "</quality_report>\n\n"
+        "Project context:\n"
+        "<project_context>\n"
+        f"{context}\n"
+        "</project_context>\n\n"
+        "Fix this file's issues without changing its functionality.\n"
+        "Other project files depend on this file: keep every name listed as "
+        "used by other files, with exactly the same signature.\n"
+        "Do not apply any unnecessary changes to the source code.\n"
+        "Return only the complete corrected source code of this file.\n"
+        "Do not include explanations or Markdown code fences."
+    )
+
+    return prompt
+
 def create_test_prompt(source_code, source_file_path):
     module_name = Path(source_file_path).stem
 

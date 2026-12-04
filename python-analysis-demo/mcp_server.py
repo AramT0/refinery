@@ -2,7 +2,7 @@ import logging
 from mcp.server.mcpserver import MCPServer
 from logger_config import setup_logging
 from analysis import run_analysis, run_project_analysis
-from improvement import improve_file
+from improvement import improve_file, improve_project as run_project_improvement
 from approval import apply_approved_code as apply_code
 from config import (
     get_config,
@@ -196,6 +196,41 @@ def analyze_project(
         project_key,
         properties,
         config
+    )
+
+
+@mcp.tool()
+def improve_project(
+    project_root: str,
+    project_key: str
+) -> dict:
+    """
+    Improve all failing Python files of a project as one connected codebase.
+
+    Files are fixed by the LLM with context about the files they import
+    and the names other files use from them. Candidates that remove or
+    change names used by other files are rejected. The project's full
+    test suite must pass with all changes together. The changes of one
+    attempt are applied together or not at all, and are rolled back
+    when the project's total penalty increases.
+
+    Only files covered by existing tests are changed automatically.
+    May modify source files of the project.
+
+    Args:
+        project_root: Absolute path to the project directory.
+        project_key: SonarQube project identifier.
+    """
+
+    logger.info("Project improvement tool requested.")
+
+    project_key = validate_project_key(project_key)
+
+    root_path = validate_project_root(project_root)
+
+    return run_project_improvement(
+        str(root_path),
+        project_key
     )
 
 

@@ -33,6 +33,13 @@ class DependencyGraph:
     dynamic_imports: list[str] = field(default_factory=list)
     parse_errors: list[str] = field(default_factory=list)
 
+    def module_for_path(self, relative_path):
+        for module_name, path in self.modules.items():
+            if path == relative_path:
+                return module_name
+
+        return None
+
     def untested_modules(self):
         return sorted(
             module for module in self.modules
