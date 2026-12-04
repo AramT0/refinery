@@ -3,8 +3,11 @@ import logging
 from pathlib import Path
 from datetime import datetime
 from config import ENGINE_ROOT
+from scoring import calculate_project_score
 
 logger = logging.getLogger(__name__)
+
+PROJECT_REPORT_FOLDER = "_project"
 
 def create_report(issues, score, total_penalty, severity_counts, issue_reports, threshold):
     final_report = {
@@ -17,6 +20,60 @@ def create_report(issues, score, total_penalty, severity_counts, issue_reports, 
         "issues": issue_reports
     } 
     return final_report
+
+def create_project_report(file_reports, graph, threshold, unscored_issue_count):
+    """
+    file_reports: relative source path → file report (see scoring.score_file).
+    graph: DependencyGraph of the project.
+    Paths are used everywhere in the report because users know their
+    files by path, not by module name.
+    """
+
+    project_score, project_passed = calculate_project_score(file_reports)
+
+    module_paths = graph.modules
+    path_modules = {path: module for module, path in module_paths.items()}
+
+    def to_paths(module_names):
+        return sorted(module_paths[name] for name in module_names)
+
+    files = {}
+
+    for path, file_report in sorted(file_reports.items()):
+        module_name = path_modules.get(path)
+
+        files[path] = {
+            **file_report,
+            "module": module_name,
+            "imports": to_paths(graph.imports[module_name]) if module_name else [],
+            "imported_by": to_paths(graph.dependents[module_name]) if module_name else [],
+            "tests": sorted(graph.tests_for[module_name]) if module_name else [],
+            "parse_error": path in graph.parse_errors
+        }
+
+    return {
+        "project_score": project_score,
+        "threshold": threshold,
+        "passed": project_passed,
+        "total_penalty": sum(report["total_penalty"] for report in file_reports.values()),
+        "total_issues": sum(report["total_issues"] for report in file_reports.values()),
+        "file_count": len(file_reports),
+        "failed_files": sorted(
+            path for path, report in file_reports.items()
+            if not report["passed"]
+        ),
+        "unscored_issue_count": unscored_issue_count,
+        "files": files,
+        "dependency_graph": {
+            "import_edges": sum(len(targets) for targets in graph.imports.values()),
+            "cycles": [to_paths(cycle) for cycle in graph.cycles],
+            "untested_files": to_paths(graph.untested_modules()),
+            "dynamic_imports": graph.dynamic_imports,
+            "parse_errors": graph.parse_errors,
+            "duplicate_modules": graph.duplicate_modules,
+            "unnamed_files": graph.unnamed_files
+        }
+    }
 
 def save_report(
     final_report,
@@ -43,10 +100,35 @@ def save_report(
         / relative_path
     )
 
+    return write_report_file(
+        target_dir,
+        final_report,
+        final_report["score"]
+    )
+
+def save_project_report(project_report, project_key, report_dir):
+    # Project reports are stored next to the single file reports:
+    # reports/<project_folder>/_project/score_<n>.<timestamp>.json
+    project_folder = get_project_folder_name(project_key)
+
+    target_dir = (
+        ENGINE_ROOT
+        / report_dir
+        / project_folder
+        / PROJECT_REPORT_FOLDER
+    )
+
+    return write_report_file(
+        target_dir,
+        project_report,
+        project_report["project_score"]
+    )
+
+def write_report_file(target_dir, report, score):
     target_dir.mkdir(parents=True, exist_ok=True)
 
     report_content = json.dumps(
-        final_report,
+        report,
         indent=4,
         sort_keys=True,
         ensure_ascii=False
@@ -69,8 +151,6 @@ def save_report(
             )
 
             return str(existing_report)
-
-    score = final_report["score"]
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M")
 

@@ -97,12 +97,14 @@ find_api_breaks(original_code, candidate_code, used_names) -> list[str]
 - `run_sonar_scan` yeni `test_paths` parametresi alır. Kaynaklar `--sonar-sources`, testler `--sonar-tests` ile verilir (virgülle ayrılmış göreli yollar). Böylece test dosyaları kaynak kuralıyla cezalandırılmaz.
 - `get_sonar_issues` sayfalama yapar (`ps=500`, `p=1..n`), tüm issue'ları toplar.
 - Her issue'nun `component` alanı (`project_key:shop/cart.py`) dosya yoluna çevrilir.
-- v1.0 tek dosya çağrısı aynı fonksiyonları değişmeden kullanır (`test_paths=None`).
+- v1.0 tek dosya çağrısı aynı fonksiyonları değişmeden kullanır (`tests=None`).
+- **Uyarı:** Aynı `project_key` ile önce proje, sonra tek dosya analizi yapılırsa SonarQube projenin içeriğini son taramayla değiştirir. Analiz sonuçları doğru kalır, ancak SonarQube arayüzündeki geçmiş karışık görünür. Proje ve tek dosya analizleri için farklı key kullanmak önerilir.
+- Sözdizimi hatası olan dosyalar SonarQube tarafından analiz edilemez ve issue'suz görünür. Bu yüzden skorları 100 olsa da `passed: false` ve `parse_error: true` olarak işaretlenir.
 
 ### 4.4 Puanlama — `scoring.py` (genişletilir)
 
 - **Dosya skoru:** v1.0 formülü aynen kullanılır, yani `100 - ceza` (en düşük 0).
-- **Proje skoru:** Kaynak dosya skorlarının ortalaması, tam sayıya yuvarlanmış.
+- **Proje skoru:** Kaynak dosya skorlarının ortalaması, aşağı yuvarlanmış. Böylece herhangi bir dosyada sorun varsa proje skoru 100 görünmez (100, 100, 100, 98 → 99,5 → 99).
 - **Proje geçti mi:** Tüm kaynak dosyalar eşiğin üzerindeyse geçer. Ortalama, tek bir kötü dosyayı gizleyebileceği için tek başına yeterli sayılmaz.
 - **Geri alma kriteri:** Projenin **toplam cezası** artarsa geri alınır. Bu, v1.0'daki "skor düştü" kuralının proje karşılığıdır.
 

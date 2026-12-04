@@ -243,3 +243,45 @@ def test_apply_approved_code_success(tmp_path):
             project_key=project_key,
             project_root=project_root
         )
+
+def test_analyze_project_success(tmp_path):
+    from mcp_server import analyze_project
+
+    project_root = str(tmp_path.resolve())
+    expected_report = {"project_score": 100, "passed": True}
+
+    with (
+        patch("mcp_server.get_config", return_value={}),
+        patch("mcp_server.get_sonar_properties", return_value={}),
+        patch(
+            "mcp_server.run_project_analysis",
+            return_value=expected_report
+        ) as mock_analysis
+    ):
+        result = analyze_project(
+            project_root=project_root,
+            project_key="mcp-project-test"
+        )
+
+    assert result == expected_report
+
+    mock_analysis.assert_called_once_with(
+        project_root,
+        "mcp-project-test",
+        {},
+        {}
+    )
+
+
+def test_analyze_project_invalid_key(tmp_path):
+    from mcp_server import analyze_project
+
+    with patch("mcp_server.run_project_analysis") as mock_analysis:
+
+        with pytest.raises(ValueError, match="Invalid project key format."):
+            analyze_project(
+                project_root=str(tmp_path.resolve()),
+                project_key="invalid key"
+            )
+
+        mock_analysis.assert_not_called()

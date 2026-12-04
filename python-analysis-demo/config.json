@@ -23,5 +23,9 @@
         "tmpfs_size": "64m",
         "cleanup_timeout": 10
     },
+    "max_project_files": 200,
+    "max_files_per_run": 10,
+    "max_context_chars": 8000,
+    "project_test_timeout": 120,
     "log_level": "DEBUG"
 }

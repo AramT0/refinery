@@ -8,12 +8,29 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+ISSUES_PAGE_SIZE = 500
+MAX_ISSUES = 10000
+
+def join_scanner_paths(paths):
+    # SonarScanner accepts several paths separated by commas.
+    if isinstance(paths, str):
+        return paths
+
+    return ",".join(paths)
+
 def run_sonar_scan(
-    source_file_path: str,
+    sources,
     project_key: str,
     project_root: str,
-    base_url: str
+    base_url: str,
+    tests=None
 ):
+    """
+    sources: one path (v1.0) or a list of paths relative to project_root (v2.0).
+    tests: optional list of test file paths. Test files are analyzed with
+    test rules, so they are not reported as source code issues.
+    """
+
     logger.info("Starting SonarScanner analysis.")
 
     scanner_name = "pysonar.exe" if os.name == "nt" else "pysonar"
@@ -27,15 +44,20 @@ def run_sonar_scan(
 
     logger.debug("SonarScanner executable: %s", scanner_path)
 
+    command = [
+        str(scanner_path),
+        "--sonar-project-key", project_key,
+        "--sonar-sources", join_scanner_paths(sources),
+        "--sonar-project-base-dir", project_root,
+        "--sonar-host-url", base_url
+    ]
+
+    if tests:
+        command += ["--sonar-tests", join_scanner_paths(tests)]
+
     try:
         result = subprocess.run(
-            [
-                str(scanner_path),
-                "--sonar-project-key", project_key,
-                "--sonar-sources", source_file_path,
-                "--sonar-project-base-dir", project_root,
-                "--sonar-host-url", base_url
-            ],
+            command,
             capture_output=True,
             text=True,
             check=True
@@ -103,22 +125,61 @@ def get_sonar_issues(base_url, project_key, api_timeout):
     logger.info("Retrieving SonarQube issues for project: %s", project_key)
     url = f"{base_url}/api/issues/search"
 
-    params = {
-        "componentKeys": project_key,
-        "resolved": "false"
-    }
-              
     token = os.getenv("SONAR_TOKEN")
     headers = {"Authorization": f"Bearer {token}"}
-    try:
-        response = requests.get(url, params=params, headers=headers, timeout=api_timeout)
-        logger.debug("API response status code: %s", response.status_code)
-        response.raise_for_status()
-    except requests.exceptions.RequestException as error:
-        logger.error("Failed to retrieve SonarQube issues: %s", error)
-        raise
-        
-    data = response.json()
-    issues = data["issues"]
+
+    issues = []
+    page = 1
+
+    # The API returns at most ISSUES_PAGE_SIZE issues per request,
+    # so the pages are requested until all issues are collected.
+    while True:
+        params = {
+            "componentKeys": project_key,
+            "resolved": "false",
+            "ps": ISSUES_PAGE_SIZE,
+            "p": page
+        }
+
+        try:
+            response = requests.get(url, params=params, headers=headers, timeout=api_timeout)
+            logger.debug("API response status code: %s", response.status_code)
+            response.raise_for_status()
+        except requests.exceptions.RequestException as error:
+            logger.error("Failed to retrieve SonarQube issues: %s", error)
+            raise
+
+        data = response.json()
+        page_issues = data["issues"]
+        issues.extend(page_issues)
+
+        total = data.get("paging", {}).get("total", len(issues))
+
+        if not page_issues or len(issues) >= total:
+            break
+
+        # SonarQube does not return results beyond the first 10,000 issues.
+        if page * ISSUES_PAGE_SIZE >= MAX_ISSUES:
+            logger.warning(
+                "Issue limit reached. Retrieved %s of %s issues.",
+                len(issues),
+                total
+            )
+            break
+
+        page += 1
+
     logger.info("Retrieved %s SonarQube issues.", len(issues))
     return issues
+
+def get_issue_file_path(issue, project_key):
+    # A component key looks like "project_key:shop/cart.py".
+    # The project key itself may contain ":", so the known prefix is removed
+    # instead of splitting on the first ":".
+    component = issue.get("component", "")
+    prefix = f"{project_key}:"
+
+    if not component.startswith(prefix):
+        return None
+
+    return component[len(prefix):]

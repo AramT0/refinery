@@ -2,6 +2,7 @@ import logging
 from mcp.server.mcpserver import MCPServer
 from logger_config import setup_logging
 from workflow import run_analysis
+from project_workflow import run_project_analysis
 from main import main
 from approval import apply_approved_code as apply_code
 from config import (
@@ -158,6 +159,42 @@ def apply_approved_code(
         source_file_path=str(source_path),
         project_key=project_key,
         project_root=str(root_path)
+    )
+
+
+@mcp.tool()
+def analyze_project(
+    project_root: str,
+    project_key: str
+) -> dict:
+    """
+    Analyze all Python files of a project as one connected codebase.
+
+    Discovers source and test files, builds the import dependency graph
+    and analyzes every source file with SonarQube in a single run.
+    Returns the project score, a score per file, the files each file
+    imports and is imported by, and dependency graph findings.
+    Does not modify any file.
+
+    Args:
+        project_root: Absolute path to the project directory.
+        project_key: SonarQube project identifier.
+    """
+
+    logger.info("Project analysis tool requested.")
+
+    project_key = validate_project_key(project_key)
+
+    root_path = validate_project_root(project_root)
+
+    properties = get_sonar_properties()
+    config = get_config()
+
+    return run_project_analysis(
+        str(root_path),
+        project_key,
+        properties,
+        config
     )
 
 
