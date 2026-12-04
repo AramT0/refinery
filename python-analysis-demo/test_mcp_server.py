@@ -367,3 +367,16 @@ def test_tools_report_missing_token(tmp_path, monkeypatch):
 
     with pytest.raises(SetupError, match="SONAR_TOKEN is not configured"):
         analyze_project(project_root=str(tmp_path.resolve()), project_key="shop")
+
+def test_backup_tools(tmp_path):
+    from mcp_server import list_backups, restore_backup
+
+    with patch("mcp_server.find_backups", return_value=[]) as mock_list:
+        assert list_backups(project_key="shop") == {"project_key": "shop", "backups": []}
+
+    mock_list.assert_called_once_with("shop")
+
+    with patch("mcp_server.restore_from_backup", return_value={"status": "restored"}) as mock_restore:
+        assert restore_backup(project_root=str(tmp_path.resolve()), project_key="shop", backup_id="score_80.x") == {"status": "restored"}
+
+    mock_restore.assert_called_once_with(str(tmp_path.resolve()), "shop", "score_80.x")

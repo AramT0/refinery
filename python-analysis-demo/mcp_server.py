@@ -14,6 +14,10 @@ from config import (
     SetupError
 )
 from setup_check import check_setup as run_setup_check
+from backups import (
+    list_backups as find_backups,
+    restore_backup as restore_from_backup
+)
 from validation import (
     validate_project_key,
     validate_project_root,
@@ -295,6 +299,55 @@ def apply_approved_changes(
         project_key=project_key,
         project_root=str(root_path)
     )
+
+
+@mcp.tool()
+def list_backups(project_key: str) -> dict:
+    """
+    List the backups the engine made for a project before changing files,
+    newest first. Each backup has a backup_id, its kind ("project" for a
+    whole change set, "file" for a single file), the time it was made,
+    the score at that time and the files it contains.
+    Does not modify any file.
+
+    Args:
+        project_key: SonarQube project identifier used when the files were changed.
+    """
+
+    logger.info("List backups tool requested.")
+
+    project_key = validate_project_key(project_key)
+
+    return {"project_key": project_key, "backups": find_backups(project_key)}
+
+
+@mcp.tool()
+def restore_backup(
+    project_root: str,
+    project_key: str,
+    backup_id: str
+) -> dict:
+    """
+    Restore files of a project from a backup made by the engine.
+
+    Call this tool only after the user explicitly asked to restore and
+    confirmed the backup and files shown from list_backups.
+    This tool modifies project files. The current state of those files
+    is backed up first; the returned safety_backup_id restores it.
+
+    Args:
+        project_root: Absolute path to the project directory.
+        project_key: SonarQube project identifier.
+        backup_id: A backup_id returned by list_backups.
+    """
+
+    logger.info("Restore backup tool requested.")
+
+    project_key = validate_project_key(project_key)
+
+    root_path = validate_project_root(project_root)
+
+    return restore_from_backup(str(root_path), project_key, backup_id)
 
 
 @mcp.tool()
