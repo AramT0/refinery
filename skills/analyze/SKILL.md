@@ -147,7 +147,7 @@ Report the following information:
 - Files without tests (dependency_graph.untested_files)
 - Import cycles, when any
 - Files with syntax errors, unreadable files (unreadable_files: not UTF-8 and without a coding declaration), dynamic imports, duplicate module names, or files without a module name, when any
-- unscored_issue_count when it is greater than zero, explaining that these issues could not be matched to a project source file
+- unscored_issue_count when it is greater than zero, explaining that these issues are in test files (or other files that are not scored) and do not lower the score
 - The report file path
 
 - Keep the output readable for large projects: summarize passing files in the table and give details only for failing files, unless the user asks for more.

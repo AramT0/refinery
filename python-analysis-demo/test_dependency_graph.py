@@ -266,3 +266,22 @@ def test_unreadable_file_reported(tmp_path):
 
     assert graph.unreadable_files == ["bad.py"]
     assert "bad.py" in graph.parse_errors
+
+
+def test_tests_reach_modules_through_packages(tmp_path):
+    # attrs-style layout: tests import the package, the code lives in
+    # private modules that the package's __init__.py re-exports.
+    graph = create_project(tmp_path, {
+        "lib/__init__.py": "from ._funcs import asdict\nfrom .inner import helper\n",
+        "lib/_funcs.py": "def asdict(x):\n    return {}\n",
+        "lib/inner/__init__.py": "from ._impl import helper\n",
+        "lib/inner/_impl.py": "def helper():\n    return 1\n",
+        "lib/unused.py": "def other():\n    return 2\n",
+        "tests/test_lib.py": "import lib\n\ndef test_asdict():\n    assert lib.asdict(1) == {}\n"
+    })
+
+    assert graph.tests_for["lib._funcs"] == {"tests/test_lib.py"}
+    assert graph.tests_for["lib.inner._impl"] == {"tests/test_lib.py"}
+
+    # A module the package does not import is still untested.
+    assert graph.untested_modules() == ["lib.unused"]

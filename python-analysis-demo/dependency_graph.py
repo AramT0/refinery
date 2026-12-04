@@ -333,6 +333,38 @@ def parse_project_file(project_root, relative_path, graph):
         graph.parse_errors.append(relative_path)
         return None
 
+def add_package_tests(graph):
+    """
+    Libraries are usually tested through their package, for example
+    "import attr; attr.asdict(...)", while the code lives in a private
+    module (attr/_funcs.py) that __init__.py re-exports. A test that
+    imports a package therefore also tests the modules the package's
+    __init__.py imports, also through nested packages. Only __init__.py
+    files pass tests on; ordinary modules do not, or almost every module
+    would count as tested.
+    """
+
+    packages = [
+        module for module, path in graph.modules.items()
+        if path.endswith("__init__.py")
+    ]
+
+    changed = True
+
+    while changed:
+        changed = False
+
+        for package in packages:
+            tests = graph.tests_for[package]
+
+            if not tests:
+                continue
+
+            for imported_module in graph.imports.get(package, set()):
+                if not tests <= graph.tests_for[imported_module]:
+                    graph.tests_for[imported_module] |= tests
+                    changed = True
+
 def build_dependency_graph(project_root, project_files):
     graph = DependencyGraph()
 
@@ -405,6 +437,8 @@ def build_dependency_graph(project_root, project_files):
 
         for imported_module in imported_modules:
             graph.dependents[imported_module].add(module_name)
+
+    add_package_tests(graph)
 
     graph.cycles = find_cycles(graph.imports)
 
