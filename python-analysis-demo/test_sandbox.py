@@ -1,6 +1,7 @@
 import subprocess
 from unittest.mock import patch, MagicMock
 import pytest
+from pathlib import Path
 from sandbox import run_sandbox_tests, copy_project, run_project_tests, get_python_path
 from project_scanner import discover_project_files
 
@@ -65,7 +66,9 @@ def create_project(root):
         "shop/__init__.py": "",
         "shop/cart.py": "def total():\n    return 1\n",
         "tests/test_cart.py": "from shop.cart import total\n\ndef test_total():\n    assert total() == 1\n",
-        "README.md": "not copied",
+        "README.md": "data file",
+        "tests/data/sample.csv": "a,b\n1,2\n",
+        ".env": "SECRET=1\n",
         "pyproject.toml": "[tool.pytest.ini_options]\npythonpath = ['.']\n"
     }
 
@@ -96,7 +99,10 @@ def test_copy_project_with_overrides(tmp_path):
     assert (target_dir / "tests/test_cart.py").is_file()
     assert (target_dir / "tests_generated/test_extra.py").is_file()
     assert (target_dir / "pyproject.toml").is_file()
-    assert not (target_dir / "README.md").exists()
+    # Data files come along; hidden files such as .env never do.
+    assert (target_dir / "README.md").is_file()
+    assert (target_dir / "tests/data/sample.csv").is_file()
+    assert not (target_dir / ".env").exists()
 
     # The real project is never modified.
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == "def total():\n    return 1\n"
@@ -138,3 +144,105 @@ def test_override_outside_sandbox_rejected(tmp_path):
         copy_project(project_root, project_files, {"../escape.py": "x = 1\n"}, target_dir)
 
     assert not (tmp_path / "escape.py").exists()
+
+
+def run_project_with_results(project_root, project_files, overrides, results):
+    cleanup_result = MagicMock(returncode=0, stderr="")
+    side_effect = []
+
+    for code in results:
+        side_effect += [MagicMock(returncode=code, stdout="", stderr=""), cleanup_result]
+
+    with patch("sandbox.subprocess.run", side_effect=side_effect) as mock_run:
+        passed = run_project_tests(project_root, project_files, overrides, 120, SANDBOX_CONFIG)
+
+    commands = [call.args[0] for call in mock_run.call_args_list if "run" in call.args[0]]
+
+    return passed, commands
+
+def test_generated_tests_run_separately(tmp_path):
+    project_root = tmp_path / "project"
+    project_files = create_project(project_root)
+    overrides = {"tests_generated/test_shop_cart.py": "def test_x():\n    pass\n"}
+
+    passed, commands = run_project_with_results(project_root, project_files, overrides, [0, 0])
+
+    assert passed is True
+    assert len(commands) == 2
+    assert "--ignore" in commands[0] and "tests_generated" in commands[0]
+    assert "addopts=" in commands[1]
+    assert "tests_generated/test_shop_cart.py" in commands[1]
+
+def test_generated_tests_must_collect(tmp_path):
+    # Exit 5 (nothing collected) is fine for the project's own suite,
+    # but generated tests that collect nothing are a failure.
+    project_root = tmp_path / "project"
+    project_files = create_project(project_root)
+    overrides = {"tests_generated/test_shop_cart.py": "x = 1\n"}
+
+    passed, commands = run_project_with_results(project_root, project_files, overrides, [5, 5])
+
+    assert passed is False
+    assert len(commands) == 2
+
+def test_project_without_tests_skips_suite(tmp_path):
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    (project_root / "app.py").write_text("x = 1\n", encoding="utf-8")
+    project_files = discover_project_files(project_root)
+
+    with patch("sandbox.subprocess.run") as mock_run:
+        assert run_project_tests(project_root, project_files, {}, 120, SANDBOX_CONFIG) is True
+
+    mock_run.assert_not_called()
+
+def test_large_data_files_not_copied(tmp_path):
+    import sandbox
+
+    project_root = tmp_path / "project"
+    target_dir = tmp_path / "sandbox"
+    target_dir.mkdir()
+    project_files = create_project(project_root)
+    (project_root / "big.bin").write_bytes(b"0" * 2048)
+
+    with patch.object(sandbox, "MAX_DATA_FILE_BYTES", 1024):
+        copy_project(project_root, project_files, {}, target_dir)
+
+    assert not (target_dir / "big.bin").exists()
+    assert (target_dir / "README.md").is_file()
+
+def test_single_file_in_project_copy(tmp_path):
+    # v1 with a project root: the whole project is copied and the
+    # source file's folder is on the path for "from cart import ...".
+    project_root = tmp_path / "project"
+    create_project(project_root)
+    generated_test = tmp_path / "outside" / "test_cart.py"
+    generated_test.parent.mkdir()
+    generated_test.write_text("from cart import total\n\ndef test_t():\n    assert total() == 2\n", encoding="utf-8")
+
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        if "run" in command and not seen:
+            mount = next(part for part in command if part.startswith("type=bind,source="))
+            copy_root = Path(mount.split("source=")[1].split(",target=")[0])
+            seen["command"] = command
+            seen["cart"] = (copy_root / "shop/cart.py").read_text(encoding="utf-8")
+            seen["test"] = (copy_root / "tests_generated/test_cart.py").is_file()
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    with patch("sandbox.subprocess.run", side_effect=fake_run):
+        passed = run_sandbox_tests(
+            "def total():\n    return 2\n",
+            str(project_root / "shop/cart.py"),
+            str(generated_test),
+            30,
+            SANDBOX_CONFIG,
+            project_root=str(project_root)
+        )
+
+    assert passed is True
+    assert seen["cart"] == "def total():\n    return 2\n"
+    assert seen["test"] is True
+    assert any(part.startswith("PYTHONPATH=/app/shop") for part in seen["command"])
+    assert "addopts=" in seen["command"]

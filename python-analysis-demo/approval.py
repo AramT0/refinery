@@ -75,7 +75,8 @@ def apply_approved_code(
             source_code,
             source_file_path,
             test_file_path,
-            config
+            config,
+            project_root
         ):
             return {
                 "status": "baseline_failed",
@@ -86,7 +87,8 @@ def apply_approved_code(
             proposed_code,
             source_file_path,
             test_file_path,
-            config
+            config,
+            project_root
         )
 
         if validation_status != "validated":

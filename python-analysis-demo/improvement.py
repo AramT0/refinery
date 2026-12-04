@@ -21,7 +21,7 @@ from llm import (
     find_claude
 )
 from validation import validate_code, validate_test_code
-from sandbox import run_sandbox_tests, run_project_tests
+from sandbox import run_sandbox_tests, run_project_tests, GENERATED_TESTS_DIR
 from analysis import run_analysis, run_project_analysis, scan_project
 from dependency_graph import extract_public_api, find_api_breaks
 from file_manager import (
@@ -52,10 +52,17 @@ LLM_ERRORS = (
 # Validation and application steps
 # ---------------------------------------------------------------------
 
-def run_baseline_tests(source_code, source_file_path, test_file_path, config):
-    return run_sandbox_tests(source_code, source_file_path, test_file_path, config["test_timeout"], config["sandbox"])
+def run_baseline_tests(source_code, source_file_path, test_file_path, config, project_root=None):
+    return run_sandbox_tests(
+        source_code,
+        source_file_path,
+        test_file_path,
+        config["test_timeout"],
+        config["sandbox"],
+        project_root
+    )
 
-def validate_candidate(proposed_code, source_file_path, test_file_path, config):
+def validate_candidate(proposed_code, source_file_path, test_file_path, config, project_root=None):
     if not validate_code(proposed_code):
         return "invalid_code"
 
@@ -64,7 +71,8 @@ def validate_candidate(proposed_code, source_file_path, test_file_path, config):
         source_file_path,
         test_file_path,
         config["test_timeout"],
-        config["sandbox"]
+        config["sandbox"],
+        project_root
     )
 
     if not candidate_passed:
@@ -241,7 +249,8 @@ def run_improvement(
         source_code,
         source_file_path,
         test_file_path,
-        config
+        config,
+        project_root
     )
 
     if not baseline_passed:
@@ -295,7 +304,8 @@ def run_improvement(
             corrected_code,
             source_file_path,
             test_file_path,
-            config
+            config,
+            project_root
         )
 
         if validation_status != "validated":
@@ -435,7 +445,6 @@ def improve_file(
 # Project improvement (v2.0)
 # ---------------------------------------------------------------------
 
-GENERATED_TESTS_DIR = "tests_generated"
 
 def read_project_file(project_root, relative_path):
     return read_source_code(resolve_project_path(project_root, relative_path))

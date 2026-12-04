@@ -172,7 +172,8 @@ def add(a, b):
             "example.py",
             "test_example.py",
             config["test_timeout"],
-            config["sandbox"]
+            config["sandbox"],
+            None
         )
 
 def test_quality_score_rollback(tmp_path, monkeypatch):
