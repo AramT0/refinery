@@ -41,71 +41,51 @@ The engine calls the `claude` command itself to generate fixes and tests. **Ever
 
 ## Setup
 
-The commands below use PowerShell on Windows. On Linux and macOS use the same commands with `python3.12`, `.venv/bin/python` and `/` paths.
+The engine is a Claude Code plugin. The plugin brings the MCP server and the two Skills; SonarQube and Docker run on your machine.
 
 ### 1. Start SonarQube
 
-Create a `.env` file in the repository root:
+Download [`compose.yaml`](compose.yaml) from this repository into an empty folder, and create a `.env` file next to it:
 
 ```
 SONAR_DB_PASSWORD=<choose a database password>
 ```
 
-`.env` is in `.gitignore`. Never commit it.
-
 ```powershell
 docker compose up -d
 ```
 
-SonarQube runs on <http://localhost:9000> and is only reachable from your machine.
+SonarQube runs on <http://localhost:9000> and is only reachable from your machine. Sign in (the first login is `admin` / `admin`, and you will be asked to change the password), then create a token under **My Account → Security** with permission to run analyses.
 
-### 2. Create a SonarQube token
+### 2. Install the plugin
 
-Sign in at <http://localhost:9000>. The first login is `admin` / `admin`, and you will be asked to change the password. Then create a token under **My Account → Security** with permission to run analyses.
-
-Put it in the engine's `.env`. The engine reads, in this order (the first value wins, and real environment variables win over all files):
-
-1. the file named by `CODE_QUALITY_ENV`
-2. `.env` in the [data folder](#data-folder), for example `%LOCALAPPDATA%\code-quality\.env`
-3. `.env` in the repository root (a source checkout)
+In Claude Code:
 
 ```
-SONAR_TOKEN=<your token>
+/plugin marketplace add <owner>/<repo>
+/plugin install code-quality@code-quality-marketplace
 ```
 
-### 3. Install the engine
+Replace `<owner>/<repo>` with the GitHub repository that holds this marketplace. During the install, Claude Code asks for the plugin settings:
 
-```powershell
-cd python-analysis-demo
-py -3.12 -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-```
+| Setting | Value |
+|---|---|
+| SonarQube token | The token from step 1. It is kept in your system's secure credential store. |
+| SonarQube URL | `http://localhost:9000`, unless your server runs elsewhere |
 
-The sandbox image `python-test-sandbox` is built automatically the first time it is needed. To build it yourself:
+To change them later, run `/plugin`, open **code-quality** and choose **Configure**.
 
-```powershell
-docker build -t python-test-sandbox -f Dockerfile.test .
-```
+### 3. First start
 
-### 4. Register the MCP server with Claude Code
+The plugin needs Python 3.12 or newer on your `PATH` (as `python3.12`, `python3`, `python` or `py`). At the start of the first session, it creates its own Python environment in the plugin's data folder and installs its dependencies. This takes about half a minute, once.
 
-Use absolute paths:
+The MCP server cannot start before that environment exists, so in that very first session its tools are missing: run `/mcp` and reconnect **plugin:code-quality:engine**, or start a new session. Claude also tells you this when it happens.
 
-```powershell
-claude mcp add code-quality --scope user -- C:\path\to\python-analysis-demo\.venv\Scripts\python.exe C:\path\to\python-analysis-demo\mcp_server.py
-```
+If Python is installed under another name, set `CODE_QUALITY_PYTHON` to its full path before starting Claude Code.
 
-### 5. Install the Skills
+The test sandbox image is built automatically the first time it is needed.
 
-Copy `skills/analyze` and `skills/improve` into `~/.claude/skills/`:
-
-```powershell
-Copy-Item -Recurse -Force skills\analyze, skills\improve "$HOME\.claude\skills\"
-```
-
-Restart Claude Code, or reconnect the `code-quality` server, so the tools and Skills are loaded.
-
-### 6. Check the setup
+### 4. Check the setup
 
 Ask Claude Code: *"Check the code-quality setup."* It calls `check_setup`, which tests Python, the data folder, the token, SonarQube, the scanner, Docker and Claude Code, and says how to fix anything that is missing.
 
@@ -114,10 +94,10 @@ Ask Claude Code: *"Check the code-quality setup."* It calls `check_setup`, which
 Ask Claude Code in plain language, or call the Skills directly:
 
 ```
-/analyze shop/cart.py
-/analyze this project
-/improve shop/cart.py
-/improve the whole project
+/code-quality:analyze shop/cart.py
+/code-quality:analyze this project
+/code-quality:improve shop/cart.py
+/code-quality:improve the whole project
 ```
 
 The Skills pick file mode or project mode from your request. They ask when the project root, the project key, or the target is unclear.
@@ -174,7 +154,7 @@ Set `CODE_QUALITY_HOME` to use another folder.
 
 Settings are read in three layers; later layers override earlier ones:
 
-1. **Engine defaults:** `python-analysis-demo/config.json` and `python-analysis-demo/sonar-project.properties`
+1. **Engine defaults:** `config.json` and `sonar-project.properties` in the plugin's `engine` folder
 2. **Your settings:** `config.json` and `sonar-project.properties` in the data folder. Only the keys you set are changed. `SONAR_HOST_URL` in the environment overrides `sonar.host.url`.
 3. **Project settings:** `.code-quality.json` in a project's root. Because a project's files are not trusted, it may only set `threshold`, `severity_weights`, `max_attempts`, `max_files_per_run`, `test_timeout`, `project_test_timeout` and `exclude`. Limits can only be lowered below your own values, never raised, and a project's `exclude` patterns are added to yours.
 
@@ -241,9 +221,11 @@ Start with `check_setup`. It names the failing part and the fix.
 
 | Problem | Fix |
 |---|---|
-| `SONAR_TOKEN is not configured` | Create a token in SonarQube (My Account → Security) and put it in the data folder's `.env`. |
-| `SonarQube is not reachable` | Start it with `docker compose up -d` and wait until <http://localhost:9000> shows the login page. For another server, set `SONAR_HOST_URL`. |
+| `SONAR_TOKEN is not configured` | Create a token in SonarQube (My Account → Security) and enter it in the plugin settings (`/plugin` → code-quality → Configure). |
+| `SonarQube is not reachable` | Start it with `docker compose up -d` and wait until <http://localhost:9000> shows the login page. For another server, change the SonarQube URL in the plugin settings. |
 | `SonarQube rejected the token` | The token was revoked or mistyped. Create a new one. |
+| The code-quality tools are missing in the first session | The plugin was still installing its Python environment. Run `/mcp` and reconnect plugin:code-quality:engine, or start a new session. |
+| `Python 3.12 or newer was not found` | Install Python 3.12+, or set `CODE_QUALITY_PYTHON` to the full path of a Python 3.12+ executable, then start a new session. |
 | `Docker is not running` | Start Docker Desktop (or the Docker service) and try again. |
 | `Claude Code is not signed in` | Run `claude` in a terminal and sign in. If `claude` is not on the PATH of the MCP server, set `CLAUDE_PATH` to its full path. |
 | `baseline_failed` | Read `failed_tests` and `test_output` in the result. Tests that need services or the network cannot pass in the sandbox. Tests that simply fail before any change are accepted as known failures (`known_test_failures`). |
@@ -264,13 +246,18 @@ Logs go to stderr. In Claude Code they are in the MCP server log (`claude --debu
 
 ## Development
 
+Work from a clone of this repository:
+
 ```powershell
-cd python-analysis-demo
+cd plugins\code-quality\engine
+py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python -m pytest -q
 ```
 
-The unit tests mock SonarQube, Claude and Docker, and run in a few seconds. Each test gets its own data folder.
+The unit tests mock SonarQube, Claude and Docker, and run in a few seconds. Each test gets its own data folder. A source checkout also reads `SONAR_TOKEN` from a `.env` file in the repository root.
+
+To try the plugin from your clone without installing it, start Claude Code with `claude --plugin-dir plugins/code-quality`, and run `/reload-plugins` after changes. `claude plugin validate plugins/code-quality` checks the plugin.
 
 The `integration_*.py` scripts run against the real SonarQube, Claude CLI and Docker, and are run by hand. Some of them modify the sample project `external-multi-project`. Restore it afterwards with:
 
@@ -281,32 +268,36 @@ git checkout -- external-multi-project
 ### Repository layout
 
 ```
-compose.yaml                 SonarQube + PostgreSQL
-skills/                      Claude Code Skills (analyze, improve)
-external-multi-project/      Sample project with known issues, used by the integration scripts
-.github/workflows/tests.yml  Unit tests on Windows, Linux and macOS
-python-analysis-demo/
-  mcp_server.py              MCP tools
-  analysis.py                Single-file and project analysis
-  improvement.py             Improvement workflows
-  approval.py                Applying reviewed proposals
-  review_token.py            Review ids for approvals
-  backups.py                 Listing and restoring backups
-  project_scanner.py         Finding source and test files
-  dependency_graph.py        Imports, dependents, tests, cycles, public API
-  sonar.py                   SonarQube scanner and API
-  scoring.py                 Scores
-  reporting.py               Reports
-  llm.py                     Prompts and the inner Claude call
-  sandbox.py                 Docker test runs
-  sandbox_image.py           Sandbox images with project dependencies
-  setup_check.py             check_setup
-  run_lock.py                One run per project
-  progress.py                Progress notifications
-  file_manager.py            Reading, writing, encodings, backups, manifests
-  validation.py              Input and generated-code checks
-  config.py / config.json    Settings and the data folder
-  docs/DESIGN_v2.md          Design notes
+.claude-plugin/marketplace.json   The marketplace that lists the plugin
+compose.yaml                      SonarQube + PostgreSQL
+external-multi-project/           Sample project with known issues, used by the integration scripts
+.github/workflows/tests.yml       Unit tests on Windows, Linux and macOS
+plugins/code-quality/             The plugin
+  .claude-plugin/plugin.json      Name, version, settings (SonarQube token and URL)
+  .mcp.json                       The MCP server
+  hooks/                          SessionStart hook that prepares the Python environment
+  skills/                         The analyze and improve Skills
+  engine/
+    bootstrap.py                  Creates the server's Python environment
+    mcp_server.py                 MCP tools
+    analysis.py                   Single-file and project analysis
+    improvement.py                Improvement workflows
+    approval.py                   Applying reviewed proposals
+    review_token.py               Review ids for approvals
+    backups.py                    Listing and restoring backups
+    project_scanner.py            Finding source and test files
+    dependency_graph.py           Imports, dependents, tests, cycles, public API
+    sonar.py                      SonarQube scanner and API
+    scoring.py / reporting.py     Scores and reports
+    llm.py                        Prompts and the inner Claude call
+    sandbox.py                    Docker test runs
+    sandbox_image.py              Sandbox images with project dependencies
+    setup_check.py                check_setup
+    run_lock.py / progress.py     One run per project, progress notifications
+    file_manager.py               Reading, writing, encodings, backups, manifests
+    validation.py                 Input and generated-code checks
+    config.py / config.json       Settings and the data folder
+    docs/DESIGN_v2.md             Design notes
 ```
 
 ## License

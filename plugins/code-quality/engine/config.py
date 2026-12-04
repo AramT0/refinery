@@ -80,12 +80,27 @@ def get_env_files():
 
     files.append(get_data_dir() / ".env")
 
-    # A source checkout keeps .env next to the engine folder.
-    files.append(ENGINE_ROOT.parent / ".env")
+    # A source checkout keeps .env in the repository root
+    # (<repo>/plugins/code-quality/engine).
+    files.append(ENGINE_ROOT.parents[2] / ".env")
 
     return files
 
+# Variables the plugin passes from its settings. An option the user left
+# empty arrives as an empty string (or, in some versions, as the
+# unreplaced "${user_config...}" text); both mean "not set".
+PLUGIN_VARIABLES = ("SONAR_TOKEN", "SONAR_HOST_URL", "CLAUDE_PATH", "CODE_QUALITY_HOME")
+
+def clear_unset_variables():
+    for name in PLUGIN_VARIABLES:
+        value = os.environ.get(name)
+
+        if value is not None and (not value.strip() or value.startswith("${")):
+            del os.environ[name]
+
 def initialize_environment():
+    clear_unset_variables()
+
     for env_path in get_env_files():
         if env_path.is_file():
             load_dotenv(env_path, override=False)
@@ -94,8 +109,9 @@ def initialize_environment():
     if not os.getenv("SONAR_TOKEN"):
         raise SetupError(
             "SONAR_TOKEN is not configured. Create a token in SonarQube "
-            "(My Account > Security) and set SONAR_TOKEN in "
-            f"{get_data_dir() / '.env'} or in the MCP server environment."
+            "(My Account > Security) and enter it in the plugin settings "
+            "(run /plugin, open code-quality and choose Configure), or set "
+            f"SONAR_TOKEN in {get_data_dir() / '.env'}."
         )
 
 def read_properties(properties_path):

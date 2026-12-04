@@ -4,6 +4,7 @@ import subprocess
 import time
 import logging
 import sys
+import sysconfig
 import shutil
 import tempfile
 from pathlib import Path
@@ -53,6 +54,19 @@ def create_scan_copy(project_root, relative_paths, copy_dir):
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(resolve_project_path(project_root, relative_path), destination)
 
+def get_scanner_path():
+    """
+    pysonar is installed as a script of the Python environment that runs
+    the engine. The scripts folder is asked from Python itself: it is not
+    always the folder of the executable (the plugin starts the server
+    through venv/bin/python on every system, while Windows keeps scripts
+    in venv/Scripts).
+    """
+
+    scanner_name = "pysonar.exe" if os.name == "nt" else "pysonar"
+
+    return Path(sysconfig.get_path("scripts")) / scanner_name
+
 def run_sonar_scan(
     sources,
     project_key: str,
@@ -77,9 +91,7 @@ def run_sonar_scan(
     # A clear "not reachable" message beats the scanner's own error output.
     sonar_get(f"{base_url}/api/system/status", {}, 10)
 
-    scanner_name = "pysonar.exe" if os.name == "nt" else "pysonar"
-
-    scanner_path = Path(sys.executable).parent / scanner_name
+    scanner_path = get_scanner_path()
 
     if not scanner_path.is_file():
         raise SetupError(

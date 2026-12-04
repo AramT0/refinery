@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import uuid
+from sonar import get_scanner_path
 from config import (
     SetupError,
     get_config,
@@ -80,13 +81,12 @@ def check_sonarqube():
     return f"SonarQube {status.get('version', '')} at {base_url}, token accepted"
 
 def check_scanner():
-    scanner_name = "pysonar.exe" if os.name == "nt" else "pysonar"
-    scanner_path = os.path.join(os.path.dirname(sys.executable), scanner_name)
+    scanner_path = get_scanner_path()
 
-    if not os.path.isfile(scanner_path):
+    if not scanner_path.is_file():
         raise SetupError(f"SonarScanner (pysonar) was not found at {scanner_path}. Install the engine's requirements.")
 
-    return scanner_path
+    return str(scanner_path)
 
 def check_docker():
     ensure_docker()

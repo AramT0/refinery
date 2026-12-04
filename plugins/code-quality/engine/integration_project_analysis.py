@@ -15,7 +15,7 @@ async def test_project_analysis():
 
     engine_root = Path(__file__).resolve().parent
 
-    project_root = engine_root.parent / "external-multi-project"
+    project_root = engine_root.parents[2] / "external-multi-project"
 
     server_params = StdioServerParameters(
         command=sys.executable,

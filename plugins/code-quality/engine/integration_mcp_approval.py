@@ -26,7 +26,7 @@ async def test_real_approval():
     project_root = Path(__file__).resolve().parent
 
     load_dotenv(
-        project_root.parent / ".env",
+        project_root.parents[2] / ".env",
         override=True
     )
 

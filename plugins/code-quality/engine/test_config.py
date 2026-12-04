@@ -171,3 +171,28 @@ def test_invalid_exclude_rejected(tmp_path, patterns):
 
     with pytest.raises(SetupError):
         get_config(project)
+
+
+@pytest.mark.parametrize("value", ["", "   ", "${user_config.sonar_token}"])
+def test_empty_plugin_option_counts_as_unset(monkeypatch, tmp_path, value):
+    from config import initialize_environment, SetupError
+
+    monkeypatch.setenv("SONAR_TOKEN", value)
+    monkeypatch.setattr("config.get_env_files", lambda: [])
+
+    with pytest.raises(SetupError, match="plugin settings"):
+        initialize_environment()
+
+def test_env_file_used_when_plugin_option_empty(monkeypatch, tmp_path):
+    import os
+    from config import initialize_environment
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("SONAR_TOKEN=from-file\n", encoding="utf-8")
+
+    monkeypatch.setenv("SONAR_TOKEN", "")
+    monkeypatch.setattr("config.get_env_files", lambda: [env_file])
+
+    initialize_environment()
+
+    assert os.environ["SONAR_TOKEN"] == "from-file"

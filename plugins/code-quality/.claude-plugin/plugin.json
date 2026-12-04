@@ -1,0 +1,26 @@
+{
+    "name": "code-quality",
+    "version": "2.7.0",
+    "description": "Analyze Python code with SonarQube and improve it with Claude, checked by the project's tests in a Docker sandbox, for a single file or a whole project with its linked files.",
+    "author": {
+        "name": "AramT0"
+    },
+    "license": "MIT",
+    "keywords": ["python", "sonarqube", "code-quality", "static-analysis", "refactoring", "mcp"],
+    "userConfig": {
+        "sonar_token": {
+            "type": "string",
+            "title": "SonarQube token",
+            "description": "A SonarQube token that can run analyses. Create it in SonarQube under My Account > Security.",
+            "sensitive": true,
+            "required": false
+        },
+        "sonar_host_url": {
+            "type": "string",
+            "title": "SonarQube URL",
+            "description": "Address of your SonarQube server.",
+            "default": "http://localhost:9000",
+            "required": false
+        }
+    }
+}

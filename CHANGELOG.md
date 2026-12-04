@@ -4,6 +4,13 @@
 
 Release preparation: the engine is meant to be installed by other people now.
 
+### Claude Code plugin
+- **Installed as a plugin.** The repository is a plugin marketplace (`.claude-plugin/marketplace.json`) with one plugin, `code-quality`, in `plugins/code-quality`. It brings the MCP server and the Skills, which are now called `/code-quality:analyze` and `/code-quality:improve`.
+- **Settings in Claude Code.** The SonarQube token and URL are plugin settings, asked for during the install; the token is kept in the system's secure credential store.
+- **Python environment.** A SessionStart hook creates a virtual environment in the plugin's data folder and installs the requirements; it runs again only when they change. Needs Python 3.12+ on `PATH` or `CODE_QUALITY_PYTHON`. In the very first session the server is not ready in time; reconnect it with `/mcp`.
+- The engine moved from `python-analysis-demo/` to `plugins/code-quality/engine/`, the Skills to `plugins/code-quality/skills/`.
+- MIT license.
+
 ### Setup and data
 - **Data folder.** Backups, reports, scanner files and locks go to a per-user data folder (`CODE_QUALITY_HOME`, or `%LOCALAPPDATA%\code-quality`, `~/Library/Application Support/code-quality`, `~/.local/share/code-quality`). Nothing is written into the engine folder or the analyzed project.
 - **Layered settings.** Engine defaults < user `config.json` and `sonar-project.properties` in the data folder < a project's `.code-quality.json`. A project may only change safe settings, and may lower limits but never raise them above the user's.
@@ -47,8 +54,8 @@ Release preparation: the engine is meant to be installed by other people now.
 - Modules tested through their package (`import attr; attr.asdict(...)`) count as tested. Found by running the engine on python-attrs/attrs, as were the known test failures.
 
 ### Upgrading from 2.6
-- Re-register or reconnect the `code-quality` MCP server, and copy the updated Skills to `~/.claude/skills/`.
-- Old backups and reports in `python-analysis-demo/backups` and `python-analysis-demo/reports` are not moved. They stay where they are; delete them when you no longer need them.
+- Install the plugin (see the README), then remove the old registration with `claude mcp remove code-quality -s user` and delete the old Skill copies in `~/.claude/skills/analyze` and `~/.claude/skills/improve`.
+- Old backups and reports in `python-analysis-demo/backups` and `python-analysis-demo/reports` are not moved. Delete that folder when you no longer need them.
 
 ## 2.6
 - Skills and README for project mode; requirements pinned.
