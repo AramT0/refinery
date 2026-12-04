@@ -83,8 +83,11 @@ def create_project_fix_prompt(file_path, source_code, issues, context):
 
     return prompt
 
-def create_test_prompt(source_code, source_file_path):
-    module_name = Path(source_file_path).stem
+def create_test_prompt(source_code, source_file_path, module_name=None):
+    # In a project the module is imported by its package path,
+    # e.g. "shop.checkout" instead of "checkout".
+    if module_name is None:
+        module_name = Path(source_file_path).stem
 
     prompt = (
         "Original Python source code:\n"
@@ -149,12 +152,13 @@ def call_llm(prompt, llm_timeout):
     logger.info("LLM response received successfully.")
     return strip_code_fences(result.stdout)
 
-def generate_tests(source_code, source_file_path, llm_timeout):
+def generate_tests(source_code, source_file_path, llm_timeout, module_name=None):
     logger.info("Generating functional tests.")
 
     prompt = create_test_prompt(
         source_code,
-        source_file_path
+        source_file_path,
+        module_name
     )
 
     test_code = call_llm(prompt, llm_timeout)

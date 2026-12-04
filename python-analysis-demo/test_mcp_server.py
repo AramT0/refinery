@@ -307,3 +307,45 @@ def test_improve_project_tool(tmp_path):
         str(tmp_path.resolve()),
         "mcp-project-improvement"
     )
+
+def test_apply_approved_changes_tool(tmp_path):
+    from mcp_server import apply_approved_changes
+
+    changes = [{"path": "shop/cart.py", "proposed_code": "x = 1\n", "original_hash": "abc"}]
+    generated_tests = [{"path": "tests_generated/test_shop_cart.py", "code": "def test_x():\n    pass\n"}]
+
+    with patch(
+        "mcp_server.apply_changes",
+        return_value={"status": "completed"}
+    ) as mock_apply:
+        result = apply_approved_changes(
+            changes=changes,
+            generated_tests=generated_tests,
+            project_key="mcp-project-approval",
+            project_root=str(tmp_path.resolve())
+        )
+
+    assert result == {"status": "completed"}
+
+    mock_apply.assert_called_once_with(
+        changes=changes,
+        generated_tests=generated_tests,
+        project_key="mcp-project-approval",
+        project_root=str(tmp_path.resolve())
+    )
+
+def test_apply_approved_changes_invalid_key(tmp_path):
+    from mcp_server import apply_approved_changes
+
+    with (
+        patch("mcp_server.apply_changes") as mock_apply,
+        pytest.raises(ValueError)
+    ):
+        apply_approved_changes(
+            changes=[],
+            generated_tests=[],
+            project_key="bad key!",
+            project_root=str(tmp_path.resolve())
+        )
+
+    mock_apply.assert_not_called()

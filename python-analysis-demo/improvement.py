@@ -428,6 +428,8 @@ def improve_file(
 # Project improvement (v2.0)
 # ---------------------------------------------------------------------
 
+GENERATED_TESTS_DIR = "tests_generated"
+
 def read_project_file(project_root, relative_path):
     return read_source_code(resolve_project_path(project_root, relative_path))
 
@@ -504,23 +506,87 @@ def select_target_files(report, graph, config):
     )
 
     for path in failing_files:
-        module_name = graph.module_for_path(path)
-
         if path in graph.parse_errors:
             skipped[path] = "parse_error"
-        elif module_name is None:
+        elif graph.module_for_path(path) is None:
             skipped[path] = "no_module_name"
-        elif not graph.tests_for[module_name]:
-            # Automatic application requires existing tests for every
-            # changed file. Untested files need generated tests and user
-            # review (Phase 2.5).
-            skipped[path] = "untested_file"
         elif len(targets) >= config["max_files_per_run"]:
             skipped[path] = "max_files_per_run"
         else:
             targets.append(path)
 
     return targets, skipped
+
+def get_test_origin(path, graph):
+    # "existing": a project test imports the module directly.
+    # "generated": the engine has to generate tests for it.
+    module_name = graph.module_for_path(path)
+
+    if graph.tests_for[module_name]:
+        return "existing"
+
+    return "generated"
+
+def get_generated_test_path(module_name, project_files):
+    # e.g. "shop.checkout" → "tests_generated/test_shop_checkout.py"
+    base_name = "test_" + module_name.replace(".", "_")
+    test_path = f"{GENERATED_TESTS_DIR}/{base_name}.py"
+
+    counter = 1
+
+    while test_path in project_files.all_files:
+        test_path = f"{GENERATED_TESTS_DIR}/{base_name}_{counter}.py"
+        counter += 1
+
+    return test_path
+
+def generate_project_tests(project_root, project_files, path, graph, config):
+    """
+    Generates tests for one untested project file. The tests must import
+    the module and pass with the original code in the sandbox.
+    Returns (test_path, test_code) or None.
+    """
+
+    module_name = graph.module_for_path(path)
+    source_code = read_project_file(project_root, path)
+    test_path = get_generated_test_path(module_name, project_files)
+
+    for attempt in range(1, config["test_generation_max_attempts"] + 1):
+        logger.info(
+            "Test generation for %s, attempt %s/%s.",
+            path,
+            attempt,
+            config["test_generation_max_attempts"]
+        )
+
+        try:
+            test_code = generate_tests(
+                source_code,
+                path,
+                config["llm_timeout"],
+                module_name
+            )
+        except LLM_ERRORS:
+            logger.warning("Test generation request failed.")
+            continue
+
+        if not validate_test_code(test_code, module_name):
+            continue
+
+        # Generated tests describe the current behavior, so they must
+        # pass with the original code before they can judge a candidate.
+        if run_project_tests(
+            project_root,
+            project_files,
+            {test_path: test_code},
+            config["project_test_timeout"],
+            config["sandbox"]
+        ):
+            return test_path, test_code
+
+        logger.warning("Generated tests fail on the original code: %s", path)
+
+    return None
 
 def create_candidate(project_root, path, report, graph, config):
     """
@@ -549,6 +615,14 @@ def create_candidate(project_root, path, report, graph, config):
     except LLM_ERRORS:
         return None, "llm_failed"
 
+    return check_candidate(source_code, candidate_code, path, graph)
+
+def check_candidate(source_code, candidate_code, path, graph):
+    """
+    Static checks shared by improve_project and apply_approved_changes.
+    Returns (candidate_code, rejection_reason); exactly one is None.
+    """
+
     if not validate_code(candidate_code):
         return None, "invalid_syntax"
 
@@ -569,19 +643,28 @@ def create_candidate(project_root, path, report, graph, config):
 
     return candidate_code, None
 
-def select_passing_candidates(project_root, project_files, candidates, config, rejected):
+def select_passing_candidates(
+    project_root,
+    project_files,
+    candidates,
+    config,
+    rejected,
+    generated_tests=None
+):
     """
-    Runs the full test suite with all candidates together. If it fails,
-    each candidate is tested alone, failing ones are dropped and the
-    remaining ones are tested together again.
+    Runs the full test suite (plus generated tests) with all candidates
+    together. If it fails, each candidate is tested alone, failing ones
+    are dropped and the remaining ones are tested together again.
     Returns the candidates that pass together (may be empty).
     """
+
+    generated_tests = generated_tests or {}
 
     def tests_pass(overrides):
         return run_project_tests(
             project_root,
             project_files,
-            overrides,
+            {**generated_tests, **overrides},
             config["project_test_timeout"],
             config["sandbox"]
         )
@@ -687,13 +770,14 @@ def apply_project_changes(
 
 def create_project_result(status, config, initial_report=None, report=None, details=None):
     """
-    details: attempt, rollbacks, rejected, skipped, backup_paths and
-    changed_files collected by improve_project.
+    details: attempt, rollbacks, rejected, skipped, test_origins,
+    backup_paths and changed_files collected by improve_project.
     """
 
     details = details or {}
     skipped = details.get("skipped", {})
     changed_files = details.get("changed_files", [])
+    test_origins = details.get("test_origins", {})
 
     files = []
 
@@ -707,6 +791,7 @@ def create_project_result(status, config, initial_report=None, report=None, deta
                 "final_score": final_file.get("score"),
                 "passed": final_file.get("passed"),
                 "changed": path in changed_files,
+                "test_origin": test_origins.get(path),
                 "skipped_reason": skipped.get(path)
             })
 
@@ -725,10 +810,68 @@ def create_project_result(status, config, initial_report=None, report=None, deta
         "backup_paths": details.get("backup_paths", [])
     }
 
+def create_review_payload(project_root, project_key, candidates, manifest, generated_tests):
+    """
+    Everything apply_approved_changes needs, passed back unchanged
+    by Claude after the user approves.
+    """
+
+    return {
+        "changes": [
+            {
+                "path": path,
+                "proposed_code": candidates[path],
+                "original_hash": manifest[path]
+            }
+            for path in sorted(candidates)
+        ],
+        "generated_tests": [
+            {"path": test_path, "code": test_code}
+            for test_path, test_code in sorted(generated_tests.items())
+        ],
+        "project_key": project_key,
+        "project_root": str(project_root)
+    }
+
+def prepare_attempt_targets(project_root, project_files, graph, targets, config, details, generated_tests):
+    """
+    Generates tests for untested targets once per run. Targets whose
+    tests cannot be generated are skipped.
+    Returns the targets that can be improved.
+    """
+
+    ready_targets = []
+
+    for path in targets:
+        origin = get_test_origin(path, graph)
+        details["test_origins"][path] = origin
+
+        # Test generation is tried once per file and run; a failure
+        # is remembered as None so it is not repeated in every attempt.
+        if path not in generated_tests and origin == "generated":
+            generated_tests[path] = generate_project_tests(
+                project_root,
+                project_files,
+                path,
+                graph,
+                config
+            )
+
+        if origin == "generated" and generated_tests[path] is None:
+            details["skipped"][path] = "test_generation_failed"
+            continue
+
+        ready_targets.append(path)
+
+    return ready_targets
+
 def improve_project(project_root, project_key):
     """
-    Improves every failing, tested source file of a project.
+    Improves every failing source file of a project.
     The changes of one attempt are applied together or not at all.
+    Files covered by existing tests are applied automatically; when an
+    accepted change relies on generated tests, nothing is applied and
+    the whole change set is returned for user review.
     """
 
     logger.info("Starting project improvement workflow.")
@@ -763,11 +906,15 @@ def improve_project(project_root, project_key):
 
     report = initial_report
 
+    # source path → (test path, test code), or None when generation failed
+    generated_tests = {}
+
     details = {
         "attempt": 0,
         "rollbacks": 0,
         "rejected": [],
         "skipped": {},
+        "test_origins": {},
         "backup_paths": []
     }
 
@@ -788,8 +935,18 @@ def improve_project(project_root, project_key):
     while not report["passed"] and details["attempt"] < config["max_attempts"]:
         targets, details["skipped"] = select_target_files(report, graph, config)
 
+        targets = prepare_attempt_targets(
+            project_root,
+            project_files,
+            graph,
+            targets,
+            config,
+            details,
+            generated_tests
+        )
+
         if not targets:
-            logger.warning("No failing file can be improved automatically.")
+            logger.warning("No failing file can be improved.")
             return finish("no_eligible_files")
 
         details["attempt"] += 1
@@ -818,18 +975,38 @@ def improve_project(project_root, project_key):
             else:
                 candidates[path] = candidate_code
 
+        generated_test_overrides = dict(
+            test for test in generated_tests.values() if test is not None
+        )
+
         if candidates:
             candidates = select_passing_candidates(
                 project_root,
                 project_files,
                 candidates,
                 config,
-                details["rejected"]
+                details["rejected"],
+                generated_test_overrides
             )
 
         if not candidates:
             logger.warning("No candidate passed validation in this attempt.")
             continue
+
+        if any(details["test_origins"][path] == "generated" for path in candidates):
+            logger.info("Generated tests passed. User review required.")
+
+            result = finish("review_required")
+            result.update(
+                create_review_payload(
+                    project_root,
+                    project_key,
+                    candidates,
+                    manifest,
+                    generated_test_overrides
+                )
+            )
+            return result
 
         status, report, backup_path = apply_project_changes(
             project_root,

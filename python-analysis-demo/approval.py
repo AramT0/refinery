@@ -1,3 +1,8 @@
+"""
+Applies improvements that the user approved after a review:
+a single file proposal (v1.0) or a project change set (v2.0).
+"""
+
 import os
 import logging
 import tempfile
@@ -7,13 +12,19 @@ from validation import validate_test_code
 from file_manager import (
     read_source_code,
     write_source_code,
-    calculate_code_hash
+    calculate_code_hash,
+    resolve_project_path,
+    find_changed_files
 )
-from analysis import run_analysis
+from analysis import run_analysis, run_project_analysis, scan_project
+from sandbox import run_project_tests
 from improvement import (
     run_baseline_tests,
     validate_candidate,
-    apply_and_analyze
+    apply_and_analyze,
+    check_candidate,
+    apply_project_changes,
+    GENERATED_TESTS_DIR
 )
 
 logger = logging.getLogger(__name__)
@@ -117,3 +128,169 @@ def apply_approved_code(
             "passed": final_report["passed"],
             "report": final_report
         }
+
+# ---------------------------------------------------------------------
+# Project change sets (v2.0)
+# ---------------------------------------------------------------------
+
+def rejected_result(status, reason):
+    logger.warning("Approved changes not applied. Status: %s | %s", status, reason)
+
+    return {
+        "status": status,
+        "applied": False,
+        "reason": reason
+    }
+
+def find_payload_problem(changes, generated_tests, project_files):
+    """
+    Checks the shape of an approved payload. The payload passes through
+    Claude, so it is validated like any other external input.
+    Returns a description of the first problem, or None.
+    """
+
+    if not changes:
+        return "No changes to apply."
+
+    change_paths = []
+
+    for change in changes:
+        if not all(isinstance(change.get(key), str) for key in ("path", "proposed_code", "original_hash")):
+            return "Each change needs path, proposed_code and original_hash."
+
+        if change["path"] not in project_files.source_files:
+            return f"Not a source file of the project: {change['path']}"
+
+        change_paths.append(change["path"])
+
+    if len(change_paths) != len(set(change_paths)):
+        return "A file is listed more than once."
+
+    for test in generated_tests:
+        if not all(isinstance(test.get(key), str) for key in ("path", "code")):
+            return "Each generated test needs path and code."
+
+        test_path = test["path"]
+
+        # Only direct children like tests_generated/test_x.py are allowed,
+        # so the path cannot point anywhere else in the project.
+        parts = test_path.split("/")
+
+        if (
+            len(parts) != 2
+            or parts[0] != GENERATED_TESTS_DIR
+            or not parts[1].startswith("test_")
+            or not parts[1].endswith(".py")
+        ):
+            return f"Generated tests must be {GENERATED_TESTS_DIR}/test_*.py files: {test_path}"
+
+        if test_path in project_files.all_files:
+            return f"Generated test would replace a project file: {test_path}"
+
+    return None
+
+def apply_approved_changes(changes, generated_tests, project_key, project_root):
+    """
+    Applies a change set from an improve_project review after the user
+    approved it. Every check is repeated before anything is written,
+    and all files are applied together or not at all.
+    Generated tests are only used for validation; they are not saved
+    into the project.
+    """
+
+    logger.info("Starting approved project change application.")
+
+    config = get_config()
+    properties = get_sonar_properties()
+
+    project_files, graph = scan_project(project_root, config)
+
+    problem = find_payload_problem(changes, generated_tests, project_files)
+
+    if problem is not None:
+        return rejected_result("invalid_payload", problem)
+
+    manifest = {change["path"]: change["original_hash"] for change in changes}
+
+    changed_files = find_changed_files(project_root, manifest)
+
+    if changed_files:
+        return rejected_result(
+            "source_changed",
+            f"Files changed since the review: {changed_files}"
+        )
+
+    test_overrides = {test["path"]: test["code"] for test in generated_tests}
+
+    for test_path, test_code in test_overrides.items():
+        if not validate_test_code(test_code):
+            return rejected_result("invalid_tests", f"Invalid generated tests: {test_path}")
+
+    if not run_project_tests(
+        project_root,
+        project_files,
+        test_overrides,
+        config["project_test_timeout"],
+        config["sandbox"]
+    ):
+        return rejected_result("baseline_failed", "Tests fail on the current code.")
+
+    candidates = {}
+
+    for change in changes:
+        path = change["path"]
+
+        candidate_code, reason = check_candidate(
+            read_source_code(resolve_project_path(project_root, path)),
+            change["proposed_code"],
+            path,
+            graph
+        )
+
+        if reason is not None:
+            return rejected_result("invalid_proposal", f"{path}: {reason}")
+
+        candidates[path] = candidate_code
+
+    if not run_project_tests(
+        project_root,
+        project_files,
+        {**test_overrides, **candidates},
+        config["project_test_timeout"],
+        config["sandbox"]
+    ):
+        return rejected_result("candidate_failed", "Tests fail with the approved changes.")
+
+    report = run_project_analysis(
+        project_root,
+        project_key,
+        properties,
+        config,
+        project_files,
+        graph
+    )
+
+    status, final_report, backup_path = apply_project_changes(
+        project_root,
+        project_key,
+        candidates,
+        manifest,
+        report,
+        properties,
+        config
+    )
+
+    if status == "source_changed":
+        return rejected_result(status, "Files changed while applying the changes.")
+
+    return {
+        "status": status,
+        "applied": status == "completed",
+        "initial_project_score": report["project_score"],
+        "final_project_score": final_report["project_score"],
+        "passed": final_report["passed"],
+        "changed_files": sorted(candidates) if status == "completed" else [],
+        "failed_files": final_report["failed_files"],
+        "backup_path": backup_path,
+        "report_path": final_report["report_path"]
+    }

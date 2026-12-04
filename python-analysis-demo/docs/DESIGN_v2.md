@@ -195,11 +195,21 @@ Uygulama kuralı:
 ### 4.9.1 Aşama 2.4 uygulaması (mevcut testlerle)
 
 - **Dosya seçimi:** Her denemede yalnızca başarısız dosyalar seçilir; en düşük skorlu dosya önce gelir ve en fazla `max_files_per_run` dosya alınır.
-- **Atlanan dosyalar:** Sözdizimi hatası olan (`parse_error`), import adı olmayan (`no_module_name`) ve testi olmayan (`untested_file`) dosyalar atlanır. Testsiz dosyalar Aşama 2.5'te üretilen testler ve kullanıcı onayıyla ele alınacak.
+- **Atlanan dosyalar:** Sözdizimi hatası olan (`parse_error`) ve import adı olmayan (`no_module_name`) dosyalar atlanır. (2.4'te testsiz dosyalar da `untested_file` olarak atlanıyordu; 2.5'ten itibaren bunlar için test üretilir.)
 - **Yeni durum `no_eligible_files`:** Kalan başarısız dosyaların hiçbiri otomatik iyileştirilemiyorsa bu durum döner. O ana kadar uygulanmış değişiklikler korunur ve `files[].changed` alanında görünür.
 - **Aday reddi nedenleri:** `llm_failed`, `invalid_syntax`, `unchanged`, `api_break: ...`, `tests_failed`, `tests_failed_in_combination`.
 - **Proje yeniden taranır:** Her uygulamadan sonra bağımlılık grafiği yeniden oluşturulur, çünkü kaldırılan bir import grafiği değiştirebilir.
 - **Gerçek uçtan uca sonuç:** `external-multi-project` örneğinde 85 → 100. Tek denemede 4 dosya birlikte uygulandı, geri alma olmadı. Toplam süre ~71 saniye; bunun ~27 saniyesi 4 sıralı LLM çağrısı, ~40 saniyesi iki SonarQube analizi, ~2 saniyesi sandbox.
+
+### 4.9.2 Aşama 2.5 uygulaması (üretilen testler ve onay)
+
+- **Test üretimi:** Testsiz bir hedef dosya için LLM, modülü paket yoluyla (`shop.receipt`) import eden testler üretir. Test `validate_test_code` ile kontrol edilir, ardından mevcut kodda sandbox'ta çalıştırılır (baseline). Geçemeyen test en fazla `test_generation_max_attempts` kez yeniden üretilir.
+- **Bir kez dene:** Üretim başarısız olursa dosya o çalıştırma boyunca `test_generation_failed` nedeniyle atlanır; sonraki denemelerde tekrar denenmez.
+- **Testler projeye yazılmaz:** Üretilen testler yalnızca sandbox'ta override olarak kullanılır. Proje dizininde `tests_generated/` oluşmaz.
+- **Onay:** Adaylardan biri bile `generated` ise sonuç `review_required` olur ve hiçbir dosya yazılmaz. Yanıtta `changes`, `generated_tests`, `project_key` ve `project_root` döner.
+- **`apply_approved_changes` girdisi dış veri sayılır:** Yük Claude üzerinden geçtiği için yolu, alan tipleri ve tekrarları kontrol edilir. Üretilen test yolları yalnızca `tests_generated/test_*.py` olabilir. Değişiklik yolları projenin kaynak dosyalarından biri olmalıdır.
+- **Yeni durumlar:** `invalid_payload`, `invalid_tests`, `invalid_proposal` (ör. API kırılması), `candidate_failed`. Bunların hepsinde hiçbir dosya yazılmaz.
+- **Gerçek uçtan uca sonuç:** `external-multi-project`'e testsiz `shop/receipt.py` eklendi. `improve_project` → `review_required` (5 dosya, 1 üretilen test dosyası) → `apply_approved_changes` → `completed`, proje skoru 85 → 100. Toplam ~2 dakika. Diff'ler minimal ve doğruydu.
 
 ### 4.10 Yeni MCP araçları — `mcp_server.py`
 
@@ -220,7 +230,7 @@ apply_approved_changes(
 
 ```json
 {
-    "status": "completed | already_passed | review_required | max_attempts_reached | source_changed | baseline_failed | test_generation_failed",
+    "status": "completed | already_passed | review_required | max_attempts_reached | no_eligible_files | source_changed | baseline_failed",
     "initial_project_score": 92,
     "final_project_score": 100,
     "passed": true,
@@ -242,13 +252,14 @@ apply_approved_changes(
 
 **`apply_approved_changes` şu sırayla çalışır:**
 
-1. Manifest kontrolü. Herhangi bir dosya değiştiyse `source_changed` döner.
-2. Üretilen test doğrulaması.
-3. Baseline testleri.
-4. Aday testleri.
-5. Backup seti oluşturma.
-6. Dosyaları yazma.
-7. Yeniden analiz. Ceza arttıysa tümü geri alınır.
+1. Yük kontrolü → `invalid_payload`.
+2. Manifest kontrolü. Herhangi bir dosya değiştiyse `source_changed` döner.
+3. Üretilen test doğrulaması → `invalid_tests`.
+4. Baseline testleri (üretilen testlerle) → `baseline_failed`.
+5. Aday kontrolü (sözdizimi, API kırılması) → `invalid_proposal`.
+6. Aday testleri → `candidate_failed`.
+7. Mevcut analiz, backup seti, dosyaları yazma.
+8. Yeniden analiz. Ceza arttıysa tümü geri alınır → `rolled_back`.
 
 ### 4.11 Yeni ayarlar — `config.json`
 

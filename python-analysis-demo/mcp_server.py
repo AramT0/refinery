@@ -3,7 +3,10 @@ from mcp.server.mcpserver import MCPServer
 from logger_config import setup_logging
 from analysis import run_analysis, run_project_analysis
 from improvement import improve_file, improve_project as run_project_improvement
-from approval import apply_approved_code as apply_code
+from approval import (
+    apply_approved_code as apply_code,
+    apply_approved_changes as apply_changes
+)
 from config import (
     get_config,
     get_sonar_properties,
@@ -231,6 +234,46 @@ def improve_project(
     return run_project_improvement(
         str(root_path),
         project_key
+    )
+
+
+@mcp.tool()
+def apply_approved_changes(
+    changes: list[dict],
+    generated_tests: list[dict],
+    project_key: str,
+    project_root: str
+) -> dict:
+    """
+    Apply a reviewed project change set using the approved generated tests.
+
+    Call this tool only after explicit user approval of all proposed
+    files and generated tests from an improve_project review_required
+    result. Pass changes, generated_tests, project_key and project_root
+    exactly as improve_project returned them.
+
+    All checks are repeated before writing. All files are applied
+    together or not at all. Generated tests are not saved to the project.
+    This tool may modify source files of the project.
+
+    Args:
+        changes: List of {"path", "proposed_code", "original_hash"}.
+        generated_tests: List of {"path", "code"}.
+        project_key: SonarQube project identifier.
+        project_root: Absolute path to the project directory.
+    """
+
+    logger.info("Approved project changes tool requested.")
+
+    project_key = validate_project_key(project_key)
+
+    root_path = validate_project_root(project_root)
+
+    return apply_changes(
+        changes=changes,
+        generated_tests=generated_tests,
+        project_key=project_key,
+        project_root=str(root_path)
     )
 
 

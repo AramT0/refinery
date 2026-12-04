@@ -19,6 +19,7 @@ CONFIG = {
     "max_context_chars": 8000,
     "max_project_files": 200,
     "llm_timeout": 120,
+    "test_generation_max_attempts": 2,
     "project_test_timeout": 120,
     "sandbox": {},
     "report_dir": "reports"
@@ -104,13 +105,13 @@ FIXED_SCORES = {
 # Target selection and context
 # ---------------------------------------------------------------------
 
-def test_targets_sorted_and_untested_skipped(tmp_path):
+def test_targets_sorted_by_score(tmp_path):
     _, graph = create_project(tmp_path)
 
     targets, skipped = select_target_files(create_report(INITIAL_SCORES), graph, CONFIG)
 
-    assert targets == ["shop/cart.py", "shop/pricing.py"]
-    assert skipped == {"shop/report.py": "untested_file"}
+    assert targets == ["shop/cart.py", "shop/pricing.py", "shop/report.py"]
+    assert skipped == {}
 
 def test_max_files_per_run(tmp_path):
     _, graph = create_project(tmp_path)
@@ -304,7 +305,21 @@ def test_nothing_applied_when_one_source_changed(tmp_path):
 # Whole workflow
 # ---------------------------------------------------------------------
 
-def run_improve_project(tmp_path, llm_responses, analysis_results, tests_pass=True):
+REPORT_FIXED = "def summary():\n    return 'ok'\n"
+
+REPORT_TESTS = (
+    "from shop.report import summary\n\n"
+    "def test_summary():\n"
+    "    assert summary() == 'ok'\n"
+)
+
+def run_improve_project(
+    tmp_path,
+    llm_responses,
+    analysis_results,
+    tests_pass=True,
+    generated_tests=None
+):
     project_root = tmp_path / "project"
     create_project(project_root)
 
@@ -312,58 +327,99 @@ def run_improve_project(tmp_path, llm_responses, analysis_results, tests_pass=Tr
         patch("improvement.get_config", return_value=CONFIG),
         patch("improvement.get_sonar_properties", return_value={}),
         patch("file_manager.ENGINE_ROOT", tmp_path / "engine"),
-        patch("improvement.run_project_tests", return_value=tests_pass),
+        patch("improvement.run_project_tests", return_value=tests_pass) as mock_tests,
         patch("improvement.run_project_analysis", side_effect=analysis_results),
-        patch("improvement.call_llm", side_effect=llm_responses) as mock_llm
+        patch("improvement.call_llm", side_effect=llm_responses) as mock_llm,
+        patch("improvement.generate_tests", side_effect=generated_tests or []) as mock_generate
     ):
         result = improve_project(str(project_root), "shop")
 
-    return result, mock_llm, project_root
+    return result, mock_llm, mock_generate, mock_tests, project_root
 
-def test_improve_project_completed(tmp_path):
-    # report.py stays failing because it has no tests.
-    result, mock_llm, project_root = run_improve_project(
+def test_review_required_for_untested_file(tmp_path):
+    result, mock_llm, mock_generate, mock_tests, project_root = run_improve_project(
         tmp_path,
-        [CART_FIXED, PRICING_FIXED],
-        [create_report(INITIAL_SCORES), create_report(FIXED_SCORES)]
+        [CART_FIXED, PRICING_FIXED, REPORT_FIXED],
+        [create_report(INITIAL_SCORES)],
+        generated_tests=[REPORT_TESTS]
     )
 
+    assert result["status"] == "review_required"
+    assert mock_generate.call_count == 1
+    assert mock_generate.call_args.args[3] == "shop.report"
+
+    # Nothing is written before the user approves.
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+    assert result["backup_paths"] == []
+
+    assert [change["path"] for change in result["changes"]] == [
+        "shop/cart.py", "shop/pricing.py", "shop/report.py"
+    ]
+    assert result["changes"][0]["proposed_code"] == CART_FIXED
+    assert result["generated_tests"] == [
+        {"path": "tests_generated/test_shop_report.py", "code": REPORT_TESTS}
+    ]
+    assert result["project_key"] == "shop"
+
+    files = {file["path"]: file for file in result["files"]}
+    assert files["shop/report.py"]["test_origin"] == "generated"
+    assert files["shop/cart.py"]["test_origin"] == "existing"
+
+    # The generated tests are part of every candidate test run.
+    candidate_overrides = mock_tests.call_args_list[-1].args[2]
+    assert "tests_generated/test_shop_report.py" in candidate_overrides
+
+def test_failed_test_generation_skips_file(tmp_path):
+    # Generated tests never import the module, so they are rejected.
+    invalid_tests = "def test_x():\n    assert True\n"
+
+    result, mock_llm, mock_generate, _, project_root = run_improve_project(
+        tmp_path,
+        [CART_FIXED, PRICING_FIXED],
+        [create_report(INITIAL_SCORES), create_report(FIXED_SCORES)],
+        generated_tests=[invalid_tests, invalid_tests]
+    )
+
+    # cart and pricing are applied automatically; report.py stays failing
+    # and test generation is not repeated in the second loop.
     assert result["status"] == "no_eligible_files"
-    assert result["attempts"] == 1
+    assert mock_generate.call_count == 2
     assert mock_llm.call_count == 2
 
     files = {file["path"]: file for file in result["files"]}
     assert files["shop/cart.py"]["changed"] is True
-    assert files["shop/cart.py"]["final_score"] == 100
-    assert files["shop/report.py"]["changed"] is False
-    assert files["shop/report.py"]["skipped_reason"] == "untested_file"
-    assert len(result["backup_paths"]) == 1
+    assert files["shop/report.py"]["skipped_reason"] == "test_generation_failed"
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART_FIXED
 
-def test_improve_project_passes(tmp_path):
-    passing_scores = {**FIXED_SCORES, "shop/report.py": 100}
+TESTED_INITIAL_SCORES = {**INITIAL_SCORES, "shop/report.py": 100}
 
-    result, _, _ = run_improve_project(
+def test_improve_project_completed(tmp_path):
+    passing_scores = {path: 100 for path in INITIAL_SCORES}
+
+    result, mock_llm, mock_generate, _, project_root = run_improve_project(
         tmp_path,
         [CART_FIXED, PRICING_FIXED],
-        [create_report(INITIAL_SCORES), create_report(passing_scores)]
+        [create_report(TESTED_INITIAL_SCORES), create_report(passing_scores)]
     )
 
     assert result["status"] == "completed"
     assert result["passed"] is True
     assert result["initial_project_score"] == 80
     assert result["final_project_score"] == 100
+    assert len(result["backup_paths"]) == 1
+    mock_generate.assert_not_called()
+    assert (project_root / "shop/pricing.py").read_text(encoding="utf-8") == PRICING_FIXED
 
 def test_improve_project_already_passed(tmp_path):
     passing_scores = {path: 100 for path in INITIAL_SCORES}
 
-    result, mock_llm, _ = run_improve_project(tmp_path, [], [create_report(passing_scores)])
+    result, mock_llm, _, _, _ = run_improve_project(tmp_path, [], [create_report(passing_scores)])
 
     assert result["status"] == "already_passed"
     mock_llm.assert_not_called()
 
 def test_improve_project_baseline_failed(tmp_path):
-    result, mock_llm, _ = run_improve_project(tmp_path, [], [], tests_pass=False)
+    result, mock_llm, _, _, _ = run_improve_project(tmp_path, [], [], tests_pass=False)
 
     assert result["status"] == "baseline_failed"
     assert result["files"] == []
@@ -371,10 +427,10 @@ def test_improve_project_baseline_failed(tmp_path):
 
 def test_improve_project_max_attempts(tmp_path):
     # The LLM keeps returning unchanged code, so nothing is applied.
-    result, mock_llm, project_root = run_improve_project(
+    result, mock_llm, _, _, project_root = run_improve_project(
         tmp_path,
         [CART, PRICING, CART, PRICING],
-        [create_report(INITIAL_SCORES)]
+        [create_report(TESTED_INITIAL_SCORES)]
     )
 
     assert result["status"] == "max_attempts_reached"
