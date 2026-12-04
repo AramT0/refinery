@@ -1,0 +1,27 @@
+{
+    "threshold": 99,
+    "max_attempts": 3,
+    "max_wait_time": 60,
+    "api_timeout": 10,
+    "polling_interval": 2,
+    "severity_weights": {
+        "BLOCKER": 20,
+        "HIGH": 10,
+        "MEDIUM": 5,
+        "LOW": 2,
+        "INFO": 0
+    },
+    "report_dir": "reports",
+    "llm_timeout": 120,
+    "test_generation_max_attempts": 3,
+    "test_timeout": 30,
+    "sandbox": {
+        "image": "python-test-sandbox",
+        "memory": "256m",
+        "cpus": "0.5",
+        "pids_limit": 64,
+        "tmpfs_size": "64m",
+        "cleanup_timeout": 10
+    },
+    "log_level": "DEBUG"
+}

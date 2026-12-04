@@ -1,0 +1,168 @@
+import logging
+from mcp.server.mcpserver import MCPServer
+from logger_config import setup_logging
+from workflow import run_analysis
+from main import main
+from approval import apply_approved_code as apply_code
+from config import (
+    get_config,
+    get_sonar_properties,
+    validate_project_key,
+    validate_project_root,
+    validate_file_path,
+    validate_test_file,
+    initialize_environment
+)
+
+logger = logging.getLogger(__name__)
+
+mcp = MCPServer("Python Code Analyzer")
+
+
+@mcp.tool()
+def analyze_code(
+    source_file_path: str,
+    project_key: str,
+    project_root: str
+) -> dict:
+    """
+    Analyze a Python source file using SonarQube.
+
+    Args:
+        source_file_path: Absolute path to the Python source file.
+        project_key: SonarQube project identifier.
+        project_root: Absolute path to the project directory.
+    """
+
+    logger.info("Code analysis tool requested.")
+
+    project_key = validate_project_key(project_key)
+
+    root_path = validate_project_root(project_root)
+
+    source_path = validate_file_path(
+        source_file_path,
+        root_path
+    )
+
+    properties = get_sonar_properties()
+    config = get_config()
+
+    report = run_analysis(
+        str(source_path),
+        project_key,
+        str(root_path),
+        properties,
+        config
+    )
+
+    return report
+
+@mcp.tool()
+def improve_code(
+    source_file_path: str,
+    project_key: str,
+    project_root: str,
+    test_file_path: str | None = None
+) -> dict:
+    """
+    Improve a Python source file using SonarQube and LLM.
+
+    May modify the source file when existing tests are used.
+    Returns proposed code for review when generated tests are used.
+
+    Args:
+        source_file_path: Absolute path to the Python source file.
+        project_key: SonarQube project identifier.
+        project_root: Absolute path to the project directory.
+        test_file_path: Optional absolute path to an existing test file.
+            If omitted, tests will be generated automatically.
+    """
+
+    logger.info("Code improvement tool requested.")
+
+    project_key = validate_project_key(project_key)
+
+    root_path = validate_project_root(project_root)
+
+    source_path = validate_file_path(
+        source_file_path,
+        root_path
+    )
+
+    test_path = validate_test_file(
+        test_file_path,
+        source_path,
+        root_path
+    )
+
+    result = main(
+        source_file_path=str(source_path),
+        project_key=project_key,
+        project_root=str(root_path),
+        test_file_path=(
+            str(test_path)
+            if test_path is not None
+            else None
+        )
+    )
+
+    return result
+
+
+@mcp.tool()
+def apply_approved_code(
+    proposed_code: str,
+    generated_tests: str,
+    original_code_hash: str,
+    source_file_path: str,
+    project_key: str,
+    project_root: str
+) -> dict:
+    """
+    Apply reviewed source code using approved tests.
+
+    Call this tool only after explicit user approval of
+    the proposed code and generated tests.
+
+    This tool may modify the specified source file.
+
+    Use the exact source file path, project key, project root,
+    proposed code, generated tests and original code hash
+    associated with the reviewed improvement result.
+
+    Args:
+        proposed_code: Approved source code.
+        generated_tests: Approved generated test code.
+        original_code_hash: Hash of the original source code.
+        source_file_path: Absolute path to the Python source file.
+        project_key: SonarQube project identifier.
+        project_root: Absolute path to the project directory.
+    """
+
+    logger.info("Approved code application tool requested.")
+
+    project_key = validate_project_key(project_key)
+
+    root_path = validate_project_root(project_root)
+
+    source_path = validate_file_path(
+        source_file_path,
+        root_path
+    )
+
+    return apply_code(
+        proposed_code=proposed_code,
+        generated_tests=generated_tests,
+        original_code_hash=original_code_hash,
+        source_file_path=str(source_path),
+        project_key=project_key,
+        project_root=str(root_path)
+    )
+
+
+if __name__ == "__main__":
+    initialize_environment()
+    setup_logging(get_config())
+    logger.info("Starting MCP server.")
+    mcp.run(transport="stdio")

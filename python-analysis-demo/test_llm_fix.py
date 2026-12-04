@@ -1,0 +1,30 @@
+import logging
+from llm import create_fix_prompt, call_llm
+
+logging.basicConfig(level=logging.INFO)
+
+source_code = """
+def add(a, b):
+    unused = 10
+    return a + b
+"""
+
+report = {
+    "issues": [
+        {
+            "rule": "python:S1481",
+            "message": "Remove the unused local variable 'unused'.",
+            "line": 3
+        }
+    ]
+}
+
+prompt = create_fix_prompt(source_code, report)
+
+corrected_code = call_llm(prompt, llm_timeout=120)
+
+print("Original source code:")
+print(source_code)
+
+print("Corrected source code:")
+print(corrected_code)
