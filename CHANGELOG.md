@@ -40,11 +40,10 @@ Release preparation: the engine is meant to be installed by other people now.
 - **Every run writes its own report file.**
 
 ### Fixes
-Found by running the engine on python-attrs/attrs:
 - v1 rollback compares the penalty, since the score stops at 0.
 - SonarQube's legacy `severity` field is scored when `impacts` is missing.
 - Empty modules (such as an empty `__init__.py`) are not listed as untested.
-- Modules tested through their package (`import attr; attr.asdict(...)`) count as tested.
+- Modules tested through their package (`import attr; attr.asdict(...)`) count as tested. Found by running the engine on python-attrs/attrs, as were the known test failures.
 
 ### Upgrading from 2.6
 - Re-register or reconnect the `code-quality` MCP server, and copy the updated Skills to `~/.claude/skills/`.
