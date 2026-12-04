@@ -1,0 +1,205 @@
+from project_scanner import discover_project_files
+from dependency_graph import (
+    build_dependency_graph,
+    get_module_name,
+    extract_public_api,
+    find_api_breaks
+)
+
+def create_project(root, files):
+    for relative_path, content in files.items():
+        file_path = root / relative_path
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_text(content, encoding="utf-8")
+
+    return build_dependency_graph(root, discover_project_files(root))
+
+SHOP_PROJECT = {
+    "shop/__init__.py": "",
+    "shop/pricing.py": (
+        "TAX_RATE = 0.2\n\n"
+        "def apply_discount(price, rate):\n"
+        "    return price * (1 - rate)\n\n"
+        "def _round(value):\n"
+        "    return round(value, 2)\n"
+    ),
+    "shop/cart.py": (
+        "from .pricing import apply_discount\n\n"
+        "class Cart:\n"
+        "    def __init__(self, items):\n"
+        "        self.items = items\n\n"
+        "    def total(self):\n"
+        "        return sum(apply_discount(p, 0.1) for p in self.items)\n"
+    ),
+    "shop/checkout.py": (
+        "import shop.pricing\n"
+        "from shop import cart\n\n"
+        "def checkout(items):\n"
+        "    basket = cart.Cart(items)\n"
+        "    return basket.total() * (1 + shop.pricing.TAX_RATE)\n"
+    ),
+    "main.py": "from shop.checkout import checkout\n\nprint(checkout([10]))\n",
+    "tests/test_cart.py": (
+        "from shop.cart import Cart\n\n"
+        "def test_total():\n"
+        "    assert Cart([10]).total() == 9\n"
+    )
+}
+
+def test_module_names():
+    assert get_module_name("shop/cart.py", [""]) == "shop.cart"
+    assert get_module_name("shop/__init__.py", [""]) == "shop"
+    assert get_module_name("main.py", [""]) == "main"
+    assert get_module_name("src/shop/cart.py", ["src", ""]) == "shop.cart"
+    assert get_module_name("tools/run.py", ["src", ""]) == "tools.run"
+
+def test_imports_and_dependents(tmp_path):
+    graph = create_project(tmp_path, SHOP_PROJECT)
+
+    assert graph.modules["shop.cart"] == "shop/cart.py"
+
+    assert graph.imports["shop.cart"] == {"shop.pricing"}
+    assert graph.imports["shop.checkout"] == {"shop.pricing", "shop.cart"}
+    assert graph.imports["main"] == {"shop.checkout"}
+
+    assert graph.dependents["shop.pricing"] == {"shop.cart", "shop.checkout"}
+    assert graph.dependents["main"] == set()
+
+def test_used_names(tmp_path):
+    graph = create_project(tmp_path, SHOP_PROJECT)
+
+    # apply_discount via relative import, TAX_RATE via attribute access
+    assert graph.used_names["shop.pricing"] == {"apply_discount", "TAX_RATE"}
+
+    # Cart via "from shop import cart" + cart.Cart and from the test file
+    assert graph.used_names["shop.cart"] == {"Cart"}
+    assert graph.used_names["shop.checkout"] == {"checkout"}
+
+def test_tests_for_modules(tmp_path):
+    graph = create_project(tmp_path, SHOP_PROJECT)
+
+    assert graph.tests_for["shop.cart"] == {"tests/test_cart.py"}
+    assert graph.untested_modules() == [
+        "main",
+        "shop",
+        "shop.checkout",
+        "shop.pricing"
+    ]
+
+def test_test_files_are_not_modules(tmp_path):
+    graph = create_project(tmp_path, SHOP_PROJECT)
+
+    assert "tests.test_cart" not in graph.modules
+
+def test_external_imports_ignored(tmp_path):
+    graph = create_project(tmp_path, {
+        "app.py": "import os\nimport requests\nfrom json import dumps\n"
+    })
+
+    assert graph.imports["app"] == set()
+
+def test_cycles_detected(tmp_path):
+    graph = create_project(tmp_path, {
+        "a.py": "import b\n",
+        "b.py": "import c\n",
+        "c.py": "import a\n",
+        "d.py": "import a\n"
+    })
+
+    assert graph.cycles == [["a", "b", "c"]]
+
+def test_star_import(tmp_path):
+    graph = create_project(tmp_path, {
+        "helpers.py": "def add(a, b):\n    return a + b\n",
+        "app.py": "from helpers import *\n"
+    })
+
+    assert graph.used_names["helpers"] == {"*"}
+
+def test_dynamic_import_and_parse_error(tmp_path):
+    graph = create_project(tmp_path, {
+        "loader.py": "import importlib\nplugin = importlib.import_module('x')\n",
+        "broken.py": "def broken(:\n"
+    })
+
+    assert graph.dynamic_imports == ["loader.py"]
+    assert graph.parse_errors == ["broken.py"]
+
+def test_src_layout(tmp_path):
+    graph = create_project(tmp_path, {
+        "src/shop/__init__.py": "",
+        "src/shop/cart.py": "from shop.pricing import TAX\n",
+        "src/shop/pricing.py": "TAX = 0.2\n"
+    })
+
+    assert graph.imports["shop.cart"] == {"shop.pricing"}
+
+def test_extract_public_api():
+    source_code = (
+        "import os\n"
+        "from math import floor as round_down\n"
+        "LIMIT = 10\n"
+        "_cache = {}\n\n"
+        "def add(a, b=1, *args, **kwargs):\n"
+        "    return a + b\n\n"
+        "async def fetch(url):\n"
+        "    pass\n\n"
+        "def _private():\n"
+        "    pass\n\n"
+        "class Cart:\n"
+        "    def __init__(self, items):\n"
+        "        self.items = items\n"
+    )
+
+    assert extract_public_api(source_code) == {
+        "os": "import",
+        "round_down": "import",
+        "LIMIT": "variable",
+        "add": "add(a, b=1, *args, **kwargs)",
+        "fetch": "fetch(url)",
+        "Cart": "class Cart(self, items)"
+    }
+
+ORIGINAL_CODE = (
+    "def apply_discount(price, rate):\n"
+    "    unused = 1\n"
+    "    return price * (1 - rate)\n\n"
+    "def unused_helper():\n"
+    "    pass\n"
+)
+
+def test_compatible_change_accepted():
+    candidate_code = (
+        "def apply_discount(price, rate):\n"
+        "    return price * (1 - rate)\n"
+    )
+
+    # unused_helper was removed, but no other file uses it.
+    assert find_api_breaks(ORIGINAL_CODE, candidate_code, {"apply_discount"}) == []
+
+def test_removed_name_rejected():
+    candidate_code = "def unused_helper():\n    pass\n"
+
+    assert find_api_breaks(ORIGINAL_CODE, candidate_code, {"apply_discount"}) == [
+        "removed: apply_discount"
+    ]
+
+def test_changed_signature_rejected():
+    candidate_code = (
+        "def apply_discount(price, rate=0.1):\n"
+        "    return price * (1 - rate)\n"
+    )
+
+    assert find_api_breaks(ORIGINAL_CODE, candidate_code, {"apply_discount"}) == [
+        "changed: apply_discount(price, rate) -> apply_discount(price, rate=0.1)"
+    ]
+
+def test_star_import_protects_all_public_names():
+    candidate_code = (
+        "def apply_discount(price, rate):\n"
+        "    return price * (1 - rate)\n"
+    )
+
+    assert find_api_breaks(ORIGINAL_CODE, candidate_code, {"*"}) == [
+        "removed: unused_helper"
+    ]
