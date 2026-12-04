@@ -46,7 +46,7 @@ def test_create_report(tmp_path):
 
     report = {"score": 98, "passed": False}
 
-    with patch("reporting.ENGINE_ROOT", tmp_path):
+    with patch("reporting.get_data_dir", return_value=tmp_path):
 
         report_path = Path(
             save_report(
@@ -78,7 +78,7 @@ def test_duplicate_report(tmp_path):
     first_report = {"score": 98, "passed": False}
     second_report = {"passed": False, "score": 98}
 
-    with patch("reporting.ENGINE_ROOT", tmp_path):
+    with patch("reporting.get_data_dir", return_value=tmp_path):
 
         first_path = save_report(
             first_report,
@@ -112,7 +112,7 @@ def test_different_report_content(tmp_path):
     first_report = {"score": 98, "passed": False}
     second_report = {"score": 100, "passed": True}
 
-    with patch("reporting.ENGINE_ROOT", tmp_path):
+    with patch("reporting.get_data_dir", return_value=tmp_path):
 
         first_path = save_report(
             first_report,
@@ -146,7 +146,7 @@ def test_report_name_collision(tmp_path):
     first_report = {"score": 98, "issues": ["Issue A"]}
     second_report = {"score": 98, "issues": ["Issue B"]}
 
-    with patch("reporting.ENGINE_ROOT", tmp_path):
+    with patch("reporting.get_data_dir", return_value=tmp_path):
 
         with patch("reporting.datetime") as mock_datetime:
 
@@ -191,7 +191,7 @@ def test_nested_source_report(tmp_path):
 
     report = {"score": 98, "passed": False}
 
-    with patch("reporting.ENGINE_ROOT", tmp_path):
+    with patch("reporting.get_data_dir", return_value=tmp_path):
 
         report_path = Path(
             save_report(
@@ -225,7 +225,7 @@ def test_different_project_reports(tmp_path):
 
     report = {"score": 98, "passed": False}
 
-    with patch("reporting.ENGINE_ROOT", tmp_path):
+    with patch("reporting.get_data_dir", return_value=tmp_path):
 
         first_path = Path(
             save_report(
@@ -278,7 +278,7 @@ def test_same_filename_reports(tmp_path):
 
     report = {"score": 98, "passed": False}
 
-    with patch("reporting.ENGINE_ROOT", tmp_path):
+    with patch("reporting.get_data_dir", return_value=tmp_path):
 
         first_path = Path(
             save_report(
@@ -331,7 +331,7 @@ def test_source_outside_project_report(tmp_path):
 
     report = {"score": 98, "passed": False}
 
-    with patch("reporting.ENGINE_ROOT", tmp_path):
+    with patch("reporting.get_data_dir", return_value=tmp_path):
 
         with pytest.raises(
             ValueError,

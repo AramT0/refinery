@@ -27,5 +27,6 @@
     "max_files_per_run": 10,
     "max_context_chars": 8000,
     "project_test_timeout": 120,
-    "log_level": "DEBUG"
+    "log_level": "DEBUG",
+    "install_project_dependencies": true
 }

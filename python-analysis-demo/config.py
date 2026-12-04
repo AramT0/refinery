@@ -1,37 +1,205 @@
+"""
+Settings and data locations.
+
+- Defaults ship with the engine in config.json and sonar-project.properties.
+- User settings override them from the data folder (config.json,
+  sonar-project.properties, .env).
+- A project can override a few safe settings in .code-quality.json
+  at its root, e.g. a different threshold.
+
+The data folder holds backups, reports and scanner files, so nothing
+is written into the engine folder or the analyzed project:
+- CODE_QUALITY_HOME, when set
+- Windows: %LOCALAPPDATA%\\code-quality
+- macOS: ~/Library/Application Support/code-quality
+- Linux: $XDG_DATA_HOME/code-quality or ~/.local/share/code-quality
+"""
+
 import json
+import logging
 import os
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
 
+logger = logging.getLogger(__name__)
+
 ENGINE_ROOT = Path(__file__).resolve().parent
 
-def initialize_environment():
-    env_path = ENGINE_ROOT.parent / ".env"
+APP_FOLDER_NAME = "code-quality"
+PROJECT_CONFIG_NAME = ".code-quality.json"
 
-    load_dotenv(env_path, override=True)
+# Settings a project may change for itself. Anything that decides how
+# code is run (sandbox image, limits, timeouts of the LLM) stays with
+# the user, because the project's files are not trusted.
+PROJECT_SETTINGS = {
+    "threshold": int,
+    "max_attempts": int,
+    "max_files_per_run": int,
+    "severity_weights": dict,
+    "test_timeout": int,
+    "project_test_timeout": int,
+    "install_project_dependencies": bool
+}
+
+SEVERITIES = {"BLOCKER", "HIGH", "MEDIUM", "LOW", "INFO"}
+
+class SetupError(RuntimeError):
+    """A setup problem with a message that tells the user how to fix it."""
+
+def get_data_dir():
+    configured = os.getenv("CODE_QUALITY_HOME")
+
+    if configured:
+        return Path(configured).expanduser().resolve()
+
+    if os.name == "nt":
+        base = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+
+    return base / APP_FOLDER_NAME
+
+def get_env_files():
+    """
+    .env files in the order they are loaded. The first value found for a
+    variable wins, and variables already set in the environment (for
+    example in the MCP server registration) win over all files.
+    """
+
+    files = []
+
+    configured = os.getenv("CODE_QUALITY_ENV")
+
+    if configured:
+        files.append(Path(configured).expanduser())
+
+    files.append(get_data_dir() / ".env")
+
+    # A source checkout keeps .env next to the engine folder.
+    files.append(ENGINE_ROOT.parent / ".env")
+
+    return files
+
+def initialize_environment():
+    for env_path in get_env_files():
+        if env_path.is_file():
+            load_dotenv(env_path, override=False)
+            logger.debug("Environment file loaded: %s", env_path)
 
     if not os.getenv("SONAR_TOKEN"):
-        raise RuntimeError("SONAR_TOKEN is not configured.")
+        raise SetupError(
+            "SONAR_TOKEN is not configured. Create a token in SonarQube "
+            "(My Account > Security) and set SONAR_TOKEN in "
+            f"{get_data_dir() / '.env'} or in the MCP server environment."
+        )
 
-def get_sonar_properties():
+def read_properties(properties_path):
     properties = {}
-
-    properties_path = ENGINE_ROOT / "sonar-project.properties"
 
     with open(properties_path, "r", encoding="utf-8") as file:
         for line in file:
-            if "=" in line:
-                result = line.split("=", 1)
-                result_key = result[0].strip()
-                result_value = result[1].strip()
-                properties[result_key] = result_value
+            line = line.strip()
+
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+
+            key, value = line.split("=", 1)
+            properties[key.strip()] = value.strip()
 
     return properties
 
-def get_config():
-    config_path = ENGINE_ROOT / "config.json"
+def get_sonar_properties():
+    properties = read_properties(ENGINE_ROOT / "sonar-project.properties")
 
-    with open(config_path, "r", encoding="utf-8") as file:
-        config = json.load(file)
+    user_properties = get_data_dir() / "sonar-project.properties"
+
+    if user_properties.is_file():
+        properties.update(read_properties(user_properties))
+
+    if os.getenv("SONAR_HOST_URL"):
+        properties["sonar.host.url"] = os.environ["SONAR_HOST_URL"]
+
+    properties["sonar.host.url"] = properties["sonar.host.url"].rstrip("/")
+
+    return properties
+
+def merge_settings(base, override):
+    merged = dict(base)
+
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge_settings(merged[key], value)
+        else:
+            merged[key] = value
+
+    return merged
+
+def read_json_settings(settings_path):
+    try:
+        settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise SetupError(f"Settings file cannot be read: {settings_path} ({error})") from error
+
+    if not isinstance(settings, dict):
+        raise SetupError(f"Settings file must contain a JSON object: {settings_path}")
+
+    return settings
+
+def is_valid_project_setting(key, value):
+    expected_type = PROJECT_SETTINGS[key]
+
+    # bool is a subclass of int, so it is rejected for number settings.
+    if expected_type is int:
+        return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+    if key == "severity_weights":
+        return (
+            isinstance(value, dict)
+            and set(value) <= SEVERITIES
+            and all(isinstance(weight, int) and not isinstance(weight, bool) and weight >= 0 for weight in value.values())
+        )
+
+    return isinstance(value, expected_type)
+
+def read_project_settings(project_root):
+    settings_path = Path(project_root) / PROJECT_CONFIG_NAME
+
+    if not settings_path.is_file():
+        return {}
+
+    settings = read_json_settings(settings_path)
+    accepted = {}
+
+    for key, value in settings.items():
+        if key not in PROJECT_SETTINGS:
+            logger.warning("Project setting ignored, not allowed: %s", key)
+            continue
+
+        if not is_valid_project_setting(key, value):
+            raise SetupError(f"Invalid value for {key} in {settings_path}: {value!r}")
+
+        accepted[key] = value
+
+    if "threshold" in accepted and accepted["threshold"] > 100:
+        raise SetupError(f"threshold must be between 1 and 100 in {settings_path}")
+
+    if accepted:
+        logger.info("Project settings applied: %s", sorted(accepted))
+
+    return accepted
+
+def get_config(project_root=None):
+    config = read_json_settings(ENGINE_ROOT / "config.json")
+
+    user_config = get_data_dir() / "config.json"
+
+    if user_config.is_file():
+        config = merge_settings(config, read_json_settings(user_config))
+
+    if project_root is not None:
+        config = merge_settings(config, read_project_settings(project_root))
 
     return config

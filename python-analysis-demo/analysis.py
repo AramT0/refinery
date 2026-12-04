@@ -15,7 +15,6 @@ from reporting import (
 )
 from sonar import (
     run_sonar_scan,
-    get_task_url,
     wait_for_analysis,
     get_sonar_issues,
     get_issue_file_path
@@ -37,14 +36,12 @@ def run_analysis(
 
     base_url = properties["sonar.host.url"]
 
-    run_sonar_scan(
+    task_url = run_sonar_scan(
         source_file_path,
         project_key,
         project_root,
         base_url
     )
-
-    task_url = get_task_url(project_root)
 
     wait_for_analysis(
         task_url,
@@ -175,15 +172,13 @@ def run_project_analysis(
 
     base_url = properties["sonar.host.url"]
 
-    run_sonar_scan(
+    task_url = run_sonar_scan(
         project_files.source_files,
         project_key,
         project_root,
         base_url,
         tests=project_files.test_files
     )
-
-    task_url = get_task_url(project_root)
 
     wait_for_analysis(
         task_url,

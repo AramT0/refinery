@@ -6,6 +6,12 @@ import pytest
 from file_manager import create_backup_file, restore_backup
 
 
+def single_file_backups(project_root):
+    # v1.0 backups live in the data folder (see conftest.py), under the
+    # project folder name when no project key is given.
+    return project_root / "data" / "backups" / project_root.name / "files"
+
+
 def test_create_backup(tmp_path):
 
     source = tmp_path / "example.py"
@@ -17,7 +23,7 @@ def test_create_backup(tmp_path):
     )
 
     assert backup.exists()
-    assert backup.parent == tmp_path / "backups"
+    assert backup.parent == single_file_backups(tmp_path)
     assert backup.read_bytes() == source.read_bytes()
     assert ".score_98." in backup.name
 
@@ -38,7 +44,7 @@ def test_duplicate_backup(tmp_path):
 
     assert first_backup == second_backup
 
-    backups = list((tmp_path / "backups").glob("*.bak"))
+    backups = list((single_file_backups(tmp_path)).glob("*.bak"))
 
     assert len(backups) == 1
 
@@ -61,7 +67,7 @@ def test_different_content_backup(tmp_path):
 
     assert first_backup != second_backup
 
-    backups = list((tmp_path / "backups").glob("*.bak"))
+    backups = list((single_file_backups(tmp_path)).glob("*.bak"))
 
     assert len(backups) == 2
 
@@ -128,7 +134,7 @@ def test_nested_source_backup(tmp_path):
     )
 
     assert backup.exists()
-    assert backup.parent == tmp_path / "backups" / "utils"
+    assert backup.parent == single_file_backups(tmp_path) / "utils"
     assert backup.read_bytes() == source.read_bytes()
 
 def test_source_outside_project(tmp_path):
@@ -148,6 +154,7 @@ def test_source_outside_project(tmp_path):
         )
 
     assert not (project_root / "backups").exists()
+    assert not single_file_backups(tmp_path).exists()
 
 def test_same_filename_backup(tmp_path):
 
@@ -181,17 +188,17 @@ def test_same_filename_backup(tmp_path):
     assert first_backup != second_backup
 
     assert first_backup.parent == (
-        tmp_path / "backups" / "frontend"
+        single_file_backups(tmp_path) / "frontend"
     )
 
     assert second_backup.parent == (
-        tmp_path / "backups" / "backend"
+        single_file_backups(tmp_path) / "backend"
     )
 
     assert first_backup.read_bytes() == second_backup.read_bytes()
 
     backups = list(
-        (tmp_path / "backups").rglob("*.bak")
+        (single_file_backups(tmp_path)).rglob("*.bak")
     )
 
     assert len(backups) == 2
@@ -271,7 +278,7 @@ def test_backup_set_and_restore(tmp_path):
     paths = create_project_files(project_root)
     original_bytes = {path: (project_root / path).read_bytes() for path in paths}
 
-    with patch("file_manager.ENGINE_ROOT", tmp_path / "engine"):
+    with patch("file_manager.get_data_dir", return_value=tmp_path / "engine"):
         backup_set = Path(create_backup_set(project_root, "shop", paths, 85))
 
         assert backup_set.parent == tmp_path / "engine" / "backups" / "shop"
@@ -302,7 +309,7 @@ def test_backup_set_name_collision(tmp_path):
     project_root = tmp_path / "project"
     paths = create_project_files(project_root)
 
-    with patch("file_manager.ENGINE_ROOT", tmp_path / "engine"):
+    with patch("file_manager.get_data_dir", return_value=tmp_path / "engine"):
         first = create_backup_set(project_root, "shop", paths, 85)
         second = create_backup_set(project_root, "shop", paths, 85)
 

@@ -89,7 +89,8 @@ def apply_and_analyze(
     backup_path = create_backup_file(
         source_file_path,
         project_root,
-        report["score"]
+        report["score"],
+        project_key
     )
 
     try:
@@ -382,7 +383,7 @@ def improve_file(
     logger.info("Starting code improvement workflow.")
 
     properties = get_sonar_properties()
-    config = get_config()
+    config = get_config(project_root)
 
     source_code = read_source_code(source_file_path)
 
@@ -877,7 +878,7 @@ def improve_project(project_root, project_key):
     logger.info("Starting project improvement workflow.")
 
     properties = get_sonar_properties()
-    config = get_config()
+    config = get_config(project_root)
 
     project_files, graph = scan_project(project_root, config)
 

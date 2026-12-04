@@ -224,7 +224,7 @@ def test_candidates_failing_only_in_combination(tmp_path):
 
 def apply(tmp_path, candidates, manifest, analysis_results):
     with (
-        patch("file_manager.ENGINE_ROOT", tmp_path / "engine"),
+        patch("file_manager.get_data_dir", return_value=tmp_path / "engine"),
         patch("improvement.run_project_analysis", side_effect=analysis_results) as mock_analysis
     ):
         result = apply_project_changes(
@@ -326,7 +326,7 @@ def run_improve_project(
     with (
         patch("improvement.get_config", return_value=CONFIG),
         patch("improvement.get_sonar_properties", return_value={}),
-        patch("file_manager.ENGINE_ROOT", tmp_path / "engine"),
+        patch("file_manager.get_data_dir", return_value=tmp_path / "engine"),
         patch("improvement.run_project_tests", return_value=tests_pass) as mock_tests,
         patch("improvement.run_project_analysis", side_effect=analysis_results),
         patch("improvement.call_llm", side_effect=llm_responses) as mock_llm,

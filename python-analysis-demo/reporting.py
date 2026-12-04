@@ -2,7 +2,7 @@ import json
 import logging
 from pathlib import Path
 from datetime import datetime
-from config import ENGINE_ROOT
+from config import get_data_dir
 from scoring import calculate_project_score
 
 logger = logging.getLogger(__name__)
@@ -94,7 +94,7 @@ def save_report(
     project_folder = get_project_folder_name(project_key)
 
     target_dir = (
-        ENGINE_ROOT
+        get_data_dir()
         / report_dir
         / project_folder
         / relative_path
@@ -112,7 +112,7 @@ def save_project_report(project_report, project_key, report_dir):
     project_folder = get_project_folder_name(project_key)
 
     target_dir = (
-        ENGINE_ROOT
+        get_data_dir()
         / report_dir
         / project_folder
         / PROJECT_REPORT_FOLDER

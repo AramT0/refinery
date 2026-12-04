@@ -9,8 +9,6 @@ EXCLUDED_DIRECTORIES = {
     "venv",
     "env",
     "__pycache__",
-    "backups",
-    "reports",
     "build",
     "dist",
     "node_modules",

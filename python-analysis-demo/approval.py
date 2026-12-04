@@ -39,7 +39,7 @@ def apply_approved_code(
 ):
     logger.info("Starting approved code application.")
 
-    config = get_config()
+    config = get_config(project_root)
     properties = get_sonar_properties()
 
     source_code = read_source_code(source_file_path)
@@ -200,7 +200,7 @@ def apply_approved_changes(changes, generated_tests, project_key, project_root):
 
     logger.info("Starting approved project change application.")
 
-    config = get_config()
+    config = get_config(project_root)
     properties = get_sonar_properties()
 
     project_files, graph = scan_project(project_root, config)

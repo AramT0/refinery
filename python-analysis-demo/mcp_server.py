@@ -51,7 +51,7 @@ def analyze_code(
     )
 
     properties = get_sonar_properties()
-    config = get_config()
+    config = get_config(str(root_path))
 
     report = run_analysis(
         str(source_path),
@@ -192,7 +192,7 @@ def analyze_project(
     root_path = validate_project_root(project_root)
 
     properties = get_sonar_properties()
-    config = get_config()
+    config = get_config(str(root_path))
 
     return run_project_analysis(
         str(root_path),

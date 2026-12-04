@@ -6,13 +6,14 @@ import logging
 import hashlib
 from pathlib import Path
 from datetime import datetime
-from config import ENGINE_ROOT
+from config import get_data_dir
 from reporting import get_project_folder_name
 
 logger = logging.getLogger(__name__)
 
 BACKUP_DIR = "backups"
 MANIFEST_NAME = "manifest.json"
+SINGLE_FILE_BACKUP_FOLDER = "files"
 
 def read_source_code(source_file_path):
     # newline="" keeps the original line endings (LF or CRLF),
@@ -31,7 +32,16 @@ def write_source_code(source_file_path, source_code):
         source_file_path
     )
 
-def create_backup_file(source_file_path, project_root, score=None):
+def get_backup_root(project_key):
+    # Backups are kept in the data folder, never inside the user's project.
+    return get_data_dir() / BACKUP_DIR / get_project_folder_name(project_key)
+
+def create_backup_file(source_file_path, project_root, score=None, project_key=None):
+    """
+    Single file backup (v1.0):
+    <data folder>/backups/<project_folder>/files/<relative dir>/<name>.score_<n>.<timestamp>.bak
+    Without a project key, the project folder name is used.
+    """
 
     source_path = Path(source_file_path).resolve()
     root_path = Path(project_root).resolve()
@@ -41,7 +51,11 @@ def create_backup_file(source_file_path, project_root, score=None):
 
     relative_path = source_path.relative_to(root_path)
 
-    backup_dir = root_path / "backups" / relative_path.parent
+    backup_dir = (
+        get_backup_root(project_key or root_path.name)
+        / SINGLE_FILE_BACKUP_FOLDER
+        / relative_path.parent
+    )
 
     backup_dir.mkdir(parents=True, exist_ok=True)
 
@@ -157,18 +171,16 @@ def find_changed_files(project_root, manifest):
 def create_backup_set(project_root, project_key, relative_paths, score=None):
     """
     Copies all given project files into one backup set:
-    ENGINE_ROOT/backups/<project_folder>/score_<n>.<timestamp>/
+    <data folder>/backups/<project_folder>/score_<n>.<timestamp>/
     The set contains a manifest.json, so it can be restored as a whole.
     Backups are kept outside the user's project.
     """
 
-    project_folder = get_project_folder_name(project_key)
-
     score_label = score if score is not None else "unknown"
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M")
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     set_name = f"score_{score_label}.{timestamp}"
 
-    parent_dir = ENGINE_ROOT / BACKUP_DIR / project_folder
+    parent_dir = get_backup_root(project_key)
     backup_set_path = parent_dir / set_name
 
     counter = 1

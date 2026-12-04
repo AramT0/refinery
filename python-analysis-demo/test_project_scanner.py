@@ -43,14 +43,17 @@ def test_excluded_directories_skipped(tmp_path):
         "venv/module.py",
         ".git/hook.py",
         "__pycache__/main.py",
-        "backups/main.py",
         "build/main.py",
-        ".scannerwork/temp.py"
+        ".scannerwork/temp.py",
+        # The engine no longer writes backups or reports into projects,
+        # so folders with these names are ordinary project code.
+        "backups/main.py",
+        "reports/main.py"
     ])
 
     project_files = discover_project_files(tmp_path)
 
-    assert project_files.all_files == ["main.py"]
+    assert project_files.all_files == ["backups/main.py", "main.py", "reports/main.py"]
 
 def test_non_python_files_ignored(tmp_path):
     create_files(tmp_path, ["main.py", "README.md", "script.js", "main.py.bak"])
