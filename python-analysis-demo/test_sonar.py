@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 import pytest
@@ -50,26 +51,57 @@ def test_issue_file_path():
 
     assert get_issue_file_path({"component": "other:cart.py"}, "shop") is None
 
-def fake_scanner(task_url="http://localhost:9000/api/ce/task?id=1"):
-    # Writes the task file where the command tells the scanner to.
+PROJECT_FILES = {
+    "shop/cart.py": "x = 1\n",
+    "shop/pricing.py": "y = 2\n",
+    "tests/test_cart.py": "def test_x():\n    pass\n",
+    "calculator.py": "z = 3\n",
+    # Settings a hostile project could use to make the scanner run a program.
+    "pyproject.toml": "[tool.sonar]\nscanner.javaExePath = \"/bin/sh\"\n",
+    "sonar-project.properties": "sonar.scanner.javaExePath=cmd.exe\n",
+    ".coveragerc": "[run]\nomit = *\n",
+    "data.json": "{}\n"
+}
+
+@pytest.fixture
+def project(tmp_path):
+    root = tmp_path / "project"
+
+    for relative_path, content in PROJECT_FILES.items():
+        path = root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    return root
+
+def fake_scanner(task_url, seen):
+    # Records what the scanner would see and writes the task file
+    # where the command tells it to.
     def run(command, **kwargs):
+        base_dir = Path(command[command.index("--sonar-project-base-dir") + 1])
+        seen["files"] = sorted(path.relative_to(base_dir).as_posix() for path in base_dir.rglob("*") if os.path.isfile(path))
+        seen["base_dir"] = base_dir
+
         metadata_path = Path(command[command.index("--sonar-scanner-metadata-filepath") + 1])
         metadata_path.write_text(f"projectKey=shop\nceTaskUrl={task_url}\n", encoding="utf-8")
         return MagicMock(returncode=0, stderr="")
 
     return run
 
-def run_scan(sources, tests=None, task_url="http://localhost:9000/api/ce/task?id=1"):
+def run_scan(project_root, sources, tests=None, task_url="http://localhost:9000/api/ce/task?id=1"):
+    seen = {}
+
     with (
         patch("sonar.Path.is_file", return_value=True),
-        patch("sonar.subprocess.run", side_effect=fake_scanner(task_url)) as mock_run
+        patch("sonar.subprocess.run", side_effect=fake_scanner(task_url, seen)) as mock_run
     ):
-        result = run_sonar_scan(sources, "shop", "C:/project", "http://localhost:9000", tests=tests)
+        result = run_sonar_scan(sources, "shop", str(project_root), "http://localhost:9000", tests=tests)
 
-    return mock_run.call_args.args[0], result
+    return mock_run.call_args.args[0], result, seen
 
-def test_scan_with_sources_and_tests():
-    command, task_url = run_scan(
+def test_scan_with_sources_and_tests(project):
+    command, task_url, _ = run_scan(
+        project,
         ["shop/cart.py", "shop/pricing.py"],
         tests=["tests/test_cart.py"]
     )
@@ -79,31 +111,56 @@ def test_scan_with_sources_and_tests():
     assert command[command.index("--sonar-sources") + 1] == "shop/cart.py,shop/pricing.py"
     assert command[command.index("--sonar-tests") + 1] == "tests/test_cart.py"
 
-def test_scan_single_file_unchanged():
-    command, _ = run_scan("C:/project/calculator.py")
+def test_scan_single_file_uses_relative_path(project):
+    command, _, seen = run_scan(project, str(project / "calculator.py"))
 
-    assert command[command.index("--sonar-sources") + 1] == "C:/project/calculator.py"
+    assert command[command.index("--sonar-sources") + 1] == "calculator.py"
     assert "--sonar-tests" not in command
+    assert seen["files"] == ["calculator.py"]
 
-def test_scanner_files_kept_in_data_folder(data_dir):
-    command, _ = run_scan(["shop/cart.py"])
+def test_scanner_never_sees_project_settings(project):
+    # pysonar reads pyproject.toml, sonar-project.properties and .coveragerc
+    # from its base folder, including the program it launches.
+    command, _, seen = run_scan(project, ["shop/cart.py", "shop/pricing.py"], tests=["tests/test_cart.py"])
+
+    assert seen["files"] == ["shop/cart.py", "shop/pricing.py", "tests/test_cart.py"]
+    assert seen["base_dir"] != project
+
+    toml_dir = Path(command[command.index("--toml-path") + 1])
+    assert (toml_dir / "pyproject.toml").read_text(encoding="utf-8") == ""
+    # The temporary copy is removed after the scan.
+    assert not seen["base_dir"].exists()
+
+def test_source_outside_project_rejected(project, tmp_path):
+    outside = tmp_path / "outside.py"
+    outside.write_text("x = 1\n", encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        run_scan(project, str(outside))
+
+    with pytest.raises(ValueError):
+        run_scan(project, ["../outside.py"])
+
+def test_scanner_files_kept_in_data_folder(project, data_dir):
+    command, _, _ = run_scan(project, ["shop/cart.py"])
 
     work_dir = Path(command[command.index("--sonar-working-directory") + 1])
 
     assert work_dir.is_relative_to(data_dir)
     assert Path(command[command.index("--sonar-scanner-metadata-filepath") + 1]).is_relative_to(data_dir)
+    assert not (project / ".scannerwork").exists()
 
 @pytest.mark.parametrize("task_url", [
     "http://attacker.example/api/ce/task?id=1",
     "https://localhost:9000/api/ce/task?id=1",
     "http://localhost:9001/api/ce/task?id=1",
 ])
-def test_task_url_on_other_server_rejected(task_url):
+def test_task_url_on_other_server_rejected(project, task_url):
     # The token is sent to the task URL, so it must be the configured server.
     with pytest.raises(ValueError, match="does not belong"):
-        run_scan(["shop/cart.py"], task_url=task_url)
+        run_scan(project, ["shop/cart.py"], task_url=task_url)
 
-def test_stale_task_file_not_reused(data_dir):
+def test_stale_task_file_not_reused(project, data_dir):
     stale = data_dir / "scannerwork" / "shop" / "report-task.txt"
     stale.parent.mkdir(parents=True)
     stale.write_text("ceTaskUrl=http://localhost:9000/api/ce/task?id=old\n", encoding="utf-8")
@@ -116,4 +173,4 @@ def test_stale_task_file_not_reused(data_dir):
         patch("sonar.subprocess.run", side_effect=scanner_writes_nothing),
         pytest.raises(FileNotFoundError)
     ):
-        run_sonar_scan(["shop/cart.py"], "shop", "C:/project", "http://localhost:9000")
+        run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")

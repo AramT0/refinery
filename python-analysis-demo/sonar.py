@@ -4,10 +4,13 @@ import subprocess
 import time
 import logging
 import sys
+import shutil
+import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 from config import get_data_dir
 from reporting import get_project_folder_name
+from file_manager import resolve_project_path
 
 logger = logging.getLogger(__name__)
 
@@ -15,12 +18,40 @@ SCANNER_WORK_DIR = "scannerwork"
 ISSUES_PAGE_SIZE = 500
 MAX_ISSUES = 10000
 
-def join_scanner_paths(paths):
-    # SonarScanner accepts several paths separated by commas.
-    if isinstance(paths, str):
-        return paths
+def to_relative_paths(paths, project_root):
+    """Accepts one path or a list; absolute paths must be inside project_root."""
 
-    return ",".join(paths)
+    if paths is None:
+        return []
+
+    if isinstance(paths, (str, Path)):
+        paths = [paths]
+
+    root_path = Path(project_root).resolve()
+    relative_paths = []
+
+    for path in paths:
+        path = Path(path)
+
+        if path.is_absolute():
+            path = path.resolve().relative_to(root_path)
+
+        relative_paths.append(path.as_posix())
+
+    return relative_paths
+
+def create_scan_copy(project_root, relative_paths, copy_dir):
+    """
+    Copies only the given Python files. The scanner reads settings such as
+    the Java program to launch from pyproject.toml, sonar-project.properties
+    and .coveragerc in its base folder. The analyzed project is not trusted,
+    so the scanner never sees any of its files except the code.
+    """
+
+    for relative_path in relative_paths:
+        destination = Path(copy_dir) / relative_path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(resolve_project_path(project_root, relative_path), destination)
 
 def run_sonar_scan(
     sources,
@@ -30,13 +61,15 @@ def run_sonar_scan(
     tests=None
 ):
     """
-    sources: one path (v1.0) or a list of paths relative to project_root (v2.0).
+    sources: one absolute path (v1.0) or a list of paths relative to
+    project_root (v2.0).
     tests: optional list of test file paths. Test files are analyzed with
     test rules, so they are not reported as source code issues.
     Returns the URL of the SonarQube task that processes the analysis.
 
-    The scanner's working files are kept in the data folder, so no
-    .scannerwork folder is written into the user's project.
+    The scanner runs on a copy of the Python files (see create_scan_copy)
+    and keeps its working files in the data folder, so the project's own
+    settings files are never read and nothing is written into the project.
     """
 
     logger.info("Starting SonarScanner analysis.")
@@ -60,32 +93,46 @@ def run_sonar_scan(
     # A task file left from an earlier run must never be read as this one.
     metadata_path.unlink(missing_ok=True)
 
-    command = [
-        str(scanner_path),
-        "--sonar-project-key", project_key,
-        "--sonar-sources", join_scanner_paths(sources),
-        "--sonar-project-base-dir", project_root,
-        "--sonar-host-url", base_url,
-        "--sonar-working-directory", str(work_dir / "work"),
-        "--sonar-scanner-metadata-filepath", str(metadata_path)
-    ]
+    source_paths = to_relative_paths(sources, project_root)
+    test_paths = to_relative_paths(tests, project_root)
 
-    if tests:
-        command += ["--sonar-tests", join_scanner_paths(tests)]
+    # An empty pyproject.toml owned by the engine replaces the project's own.
+    # pysonar expects the folder that contains it.
+    settings_dir = work_dir / "settings"
+    settings_dir.mkdir(exist_ok=True)
+    (settings_dir / "pyproject.toml").write_text("", encoding="utf-8")
 
-    try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            check=True
-        )
+    with tempfile.TemporaryDirectory() as copy_dir:
+        create_scan_copy(project_root, source_paths + test_paths, copy_dir)
 
-    except subprocess.CalledProcessError as error:
-        logger.error("SonarScanner failed: %s", error)
-        logger.error("Scanner stdout:\n%s", error.stdout)
-        logger.error("Scanner stderr:\n%s", error.stderr)
-        raise
+        command = [
+            str(scanner_path),
+            "--sonar-project-key", project_key,
+            "--sonar-sources", ",".join(source_paths),
+            "--sonar-project-base-dir", copy_dir,
+            "--toml-path", str(settings_dir),
+            "--sonar-host-url", base_url,
+            "--sonar-working-directory", str(work_dir / "work"),
+            "--sonar-scanner-metadata-filepath", str(metadata_path)
+        ]
+
+        if test_paths:
+            command += ["--sonar-tests", ",".join(test_paths)]
+
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=True
+            )
+        except subprocess.CalledProcessError as error:
+            logger.error("SonarScanner failed: %s", error)
+            logger.error("Scanner stdout:\n%s", error.stdout)
+            logger.error("Scanner stderr:\n%s", error.stderr)
+            raise
 
     logger.debug(result.stderr)
 
