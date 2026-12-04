@@ -1,0 +1,251 @@
+# v2.0 Tasarım Belgesi — Bağlantılı Çoklu Dosya Analizi
+
+**Durum:** Taslak, onay bekliyor
+**Tarih:** 4 Aralık 2026
+**Temel:** v1.0 (commit `2db0061`)
+
+## 1. Amaç
+
+v1.0 tek bir Python dosyasını analiz eder ve iyileştirir. v2.0 ise bir proje dizinindeki tüm Python dosyalarını **birbiriyle bağlantılı** olarak ele alır:
+
+- Proje dizinindeki tüm kaynak ve test dosyaları otomatik bulunur.
+- Dosyalar arasındaki `import` ilişkileri bir bağımlılık grafiğine dönüştürülür.
+- Bir dosya iyileştirilirken LLM, o dosyanın kullandığı ve onu kullanan dosyaları da bağlam olarak görür.
+- Başka dosyaların kullandığı fonksiyon ve sınıfların imzası korunur. Bu, motor tarafından AST ile denetlenir.
+- Değişiklikler **hepsi ya da hiçbiri** ilkesiyle uygulanır. Tüm projenin test paketi birlikte çalıştırılır. Herhangi bir sorun çıkarsa tüm dosyalar geri alınır.
+
+v1.0 araçları (`analyze_code`, `improve_code`, `apply_approved_code`) aynen kalır. v2.0 yanlarına üç yeni proje aracı ekler.
+
+## 2. Verilen kararlar
+
+| Konu | Karar |
+|---|---|
+| Kapsam | `project_root` altındaki tüm `.py` dosyaları (dışlanan dizinler hariç) |
+| Uygulama | Hepsi ya da hiçbiri: tek hash manifesti, tek backup seti, toplu geri alma |
+| Tempo | Aşama aşama, her aşama ayrı commit ve onay |
+
+## 3. Akış
+
+```text
+improve_project(project_root, project_key)
+│
+├─ 1. Keşif        project_scanner     → kaynak dosyalar, test dosyaları
+├─ 2. Grafik       dependency_graph    → import ilişkileri, public API
+├─ 3. Baseline     sandbox (proje)     → tüm test paketi orijinal kodla geçmeli
+├─ 4. Analiz       sonar + scoring     → dosya bazında skor, proje skoru
+│
+├─ 5. Deneme döngüsü (max_attempts)
+│   ├─ Eşiğin altındaki dosyaları seç (en fazla max_files_per_run)
+│   ├─ Her dosya için: bağlamlı prompt → LLM → syntax → API uyumluluğu
+│   ├─ Tüm adayları birlikte sandbox'ta test et
+│   │   └─ Başarısızsa: her adayı tek tek test et, bozanları çıkar, kalanları tekrar test et
+│   ├─ Test edilmemiş modül değiştiyse → review_required (onay gerekir)
+│   └─ Aksi halde → manifest kontrolü → backup seti → yaz → yeniden analiz
+│       └─ Toplam ceza arttıysa veya hata olduysa → tümünü geri al (rolled_back)
+│
+└─ 6. Sonuç        proje raporu + dosya bazında özet
+```
+
+## 4. Bileşenler
+
+### 4.1 Proje keşfi — `project_scanner.py` (yeni)
+
+```python
+discover_project_files(project_root) -> ProjectFiles
+# ProjectFiles: source_files, test_files (project_root'a göreli Path listeleri)
+```
+
+- **Dışlanan dizinler:** `.venv`, `venv`, `env`, `.git`, `__pycache__`, `.scannerwork`, `backups`, `reports`, `build`, `dist`, `node_modules`, `site-packages` ve `.` ile başlayan tüm dizinler.
+- **Test dosyası sayılanlar:** `test_*.py`, `*_test.py`, `conftest.py` ve `tests/` ya da `test/` dizini altındaki tüm dosyalar.
+- **Sınırlar:**
+  - `max_project_files` (varsayılan 200). Aşılırsa `project_too_large` hatası döner.
+  - Sembolik bağlantılar (symlink/junction) izlenmez. Böylece kök dışına çıkılamaz.
+
+### 4.2 Bağımlılık grafiği — `dependency_graph.py` (yeni)
+
+```python
+build_dependency_graph(project_root, project_files) -> DependencyGraph
+# graph.imports[module]    → bu modülün import ettiği proje modülleri
+# graph.dependents[module] → bu modülü import eden proje modülleri
+# graph.tests_for[module]  → bu modülü doğrudan import eden test dosyaları
+
+extract_public_api(source_code) -> dict[str, str]
+# Üst düzey public fonksiyon/sınıf adı → imza metni, örn. "calculate_total(prices)"
+
+find_api_breaks(original_code, candidate_code, used_names) -> list[str]
+```
+
+- **Modül adı çözümleme:** Dosya yolundan modül adı üretilir, örn. `shop/cart.py` → `shop.cart`. Arama kökleri `project_root` ve varsa `project_root/src` olur.
+- **Desteklenen importlar:** `import a.b`, `from a.b import c`, göreli importlar (`from . import x`, `from ..pkg import y`).
+- **Dış kütüphaneler:** Proje dışındaki modüller (standart kütüphane, `requests` vb.) grafiğe girmez.
+- **Dinamik importlar:** `importlib`, `__import__` desteklenmez. Rapora uyarı olarak yazılır.
+- **Döngüsel importlar:** Hata sayılmaz, rapora bilgi olarak eklenir.
+- **Kullanılan adlar:** `used_names`, bağımlı modüllerin bu modülden import ettiği veya `module.name` biçiminde eriştiği adlardır.
+
+**API uyumluluğu kuralı:** Başka bir proje dosyasının kullandığı bir ad aday kodda silinmişse ya da imzası değişmişse, o dosyanın adayı reddedilir. Kullanılmayan public adlar serbesttir.
+
+### 4.3 SonarQube — `sonar.py` (genişletilir)
+
+- `run_sonar_scan` yeni `test_paths` parametresi alır. Kaynaklar `--sonar-sources`, testler `--sonar-tests` ile verilir (virgülle ayrılmış göreli yollar). Böylece test dosyaları kaynak kuralıyla cezalandırılmaz.
+- `get_sonar_issues` sayfalama yapar (`ps=500`, `p=1..n`), tüm issue'ları toplar.
+- Her issue'nun `component` alanı (`project_key:shop/cart.py`) dosya yoluna çevrilir.
+- v1.0 tek dosya çağrısı aynı fonksiyonları değişmeden kullanır (`test_paths=None`).
+
+### 4.4 Puanlama — `scoring.py` (genişletilir)
+
+- **Dosya skoru:** v1.0 formülü aynen kullanılır, yani `100 - ceza` (en düşük 0).
+- **Proje skoru:** Kaynak dosya skorlarının ortalaması, tam sayıya yuvarlanmış.
+- **Proje geçti mi:** Tüm kaynak dosyalar eşiğin üzerindeyse geçer. Ortalama, tek bir kötü dosyayı gizleyebileceği için tek başına yeterli sayılmaz.
+- **Geri alma kriteri:** Projenin **toplam cezası** artarsa geri alınır. Bu, v1.0'daki "skor düştü" kuralının proje karşılığıdır.
+
+### 4.5 Sandbox — `sandbox.py` (genişletilir)
+
+```python
+run_project_tests(project_root, project_files, overrides, test_timeout, sandbox_config) -> bool
+# overrides: {relative_path: code} — aday kodlar ve üretilmiş testler
+```
+
+- Kaynak ve test dosyaları dizin yapısı korunarak geçici bir dizine kopyalanır. `overrides` içindeki dosyalar aday içerikle yazılır.
+- Container'da `PYTHONPATH=/app` ile `python -m pytest` çalıştırılır.
+- Mevcut güvenlik ayarları korunur: ağ kapalı, read-only, yetkiler düşürülmüş, root olmayan kullanıcı.
+- Çıkış kodu yorumu v1.0 düzeltmesiyle aynıdır.
+- Yeni ayar `project_test_timeout` (varsayılan 120 saniye).
+
+**Bilinen sınır:** Sandbox'ta yalnızca standart kütüphane ve pytest vardır. Üçüncü parti bağımlılığı olan projelerde baseline başarısız olur ve `baseline_failed` açıklamasında belirtilir. Kullanıcı `sandbox.image` ayarıyla bağımlılıkları içeren kendi image'ını verebilir. Otomatik `pip install` ağ gerektirdiği için kapsam dışıdır.
+
+### 4.6 LLM — `llm.py` (genişletilir)
+
+```python
+create_project_fix_prompt(file_path, source_code, issues, context) -> str
+```
+
+Prompt şu bölümleri içerir:
+
+1. Düzeltilecek dosya ve issue'ları.
+2. **Kullandığı modüller:** Import edilen proje modüllerinin public API imzaları. Tam kaynak değil, token tasarrufu için.
+3. **Onu kullananlar:** Bağımlı dosyaların bu modülden kullandığı adlar, yani "bu adların imzası değişmemeli" listesi.
+4. Bağlam metni `max_context_chars` (varsayılan 8000) ile sınırlanır.
+
+Her dosya için ayrı bir LLM çağrısı yapılır. v1.0'daki izolasyon ayarları aynen kullanılır.
+
+### 4.7 Dosya yönetimi — `file_manager.py` (genişletilir)
+
+```python
+create_manifest(project_root, relative_paths) -> dict[str, str]   # yol → sha256
+find_changed_files(project_root, manifest) -> list[str]
+create_backup_set(project_root, project_key, relative_paths, score) -> str
+restore_backup_set(backup_set_path, project_root) -> None
+```
+
+- **Backup seti yeri:** `ENGINE_ROOT/backups/<project_folder>/score_<n>.<timestamp>/` altında, dizin yapısı korunarak ve bir `manifest.json` ile. v2.0 backup'ları kullanıcının projesine yazılmaz. v1.0 davranışı değişmez.
+- **Geri yükleme:** Her dosya önce geçici bir adla yazılır, sonra yerine taşınır (`os.replace`). Yarıda kalan yazma işlemlerinin bozuk dosya bırakma riski azalır.
+
+### 4.8 Raporlama — `reporting.py` (genişletilir)
+
+Proje raporu `reports/<project_folder>/_project/score_<n>.<timestamp>.json` yoluna yazılır. İçeriği:
+
+- proje skoru, eşik, geçti mi, toplam ceza,
+- dosya bazında skor, ceza ve issue listesi,
+- grafik özeti: modül sayısı, import kenarları, döngüler, test edilmemiş modüller, dinamik import uyarıları.
+
+v1.0'daki tekrar kullanım (aynı içerik → aynı rapor) korunur.
+
+### 4.9 Test kaynağı ve onay kuralı
+
+Test kaynağı her değişen modül için ayrı belirlenir:
+
+- Modülü doğrudan import eden mevcut bir test varsa → `existing`.
+- Yoksa LLM o modül için test üretir → `generated`. Testler geçici dizinde `tests_generated/test_<module>.py` olarak durur.
+
+Uygulama kuralı:
+
+- Değişen dosyaların **hepsi** `existing` ise, değişiklikler doğrulandıktan sonra otomatik uygulanır (v1.0 ile aynı).
+- **En az bir** dosya `generated` ise sonuç `review_required` olur ve hiçbir dosya yazılmaz. Hepsi ya da hiçbiri ilkesi gereği onay tüm değişiklik setini kapsar.
+
+### 4.10 Yeni MCP araçları — `mcp_server.py`
+
+```python
+analyze_project(project_root, project_key) -> dict
+
+improve_project(project_root, project_key) -> dict
+
+apply_approved_changes(
+    changes,            # [{"path", "proposed_code", "original_hash"}]
+    generated_tests,    # [{"path", "code"}]
+    project_key,
+    project_root
+) -> dict
+```
+
+**`improve_project` yanıtı:**
+
+```json
+{
+    "status": "completed | already_passed | review_required | max_attempts_reached | source_changed | baseline_failed | test_generation_failed",
+    "initial_project_score": 92,
+    "final_project_score": 100,
+    "passed": true,
+    "attempts": 1,
+    "max_attempts": 3,
+    "rollbacks": 0,
+    "files": [
+        {"path": "shop/cart.py", "initial_score": 96, "final_score": 100, "changed": true, "test_origin": "existing"}
+    ],
+    "rejected_candidates": [
+        {"path": "shop/pricing.py", "reason": "api_break: apply_discount(price, rate)"}
+    ],
+    "report_path": "...",
+    "backup_path": "..."
+}
+```
+
+`review_required` durumunda ek olarak `changes` ve `generated_tests` döner. Bu yükü Claude değiştirmeden `apply_approved_changes`'a aktarır.
+
+**`apply_approved_changes` şu sırayla çalışır:**
+
+1. Manifest kontrolü. Herhangi bir dosya değiştiyse `source_changed` döner.
+2. Üretilen test doğrulaması.
+3. Baseline testleri.
+4. Aday testleri.
+5. Backup seti oluşturma.
+6. Dosyaları yazma.
+7. Yeniden analiz. Ceza arttıysa tümü geri alınır.
+
+### 4.11 Yeni ayarlar — `config.json`
+
+```json
+"max_project_files": 200,
+"max_files_per_run": 10,
+"max_context_chars": 8000,
+"project_test_timeout": 120
+```
+
+## 5. Kapsam dışı (v2.0)
+
+- Python dışı dosyalar.
+- Sandbox içinde otomatik bağımlılık kurulumu.
+- Dinamik importların çözümlenmesi.
+- Birden fazla dosyayı tek LLM çağrısında yeniden yazma. Her dosya ayrı ele alınır, bağlam olarak diğerlerini görür.
+- Proje key'inin kalıcı eşlenmesi. Ayrı bir iş olarak kalır.
+- Eşzamanlı iki `improve_project` çağrısına karşı kilit mekanizması. Belgeye risk olarak yazılır.
+
+## 6. Uygulama aşamaları
+
+Her aşama ayrı commit olur. Her aşamanın sonunda unit testler çalıştırılır.
+
+| Aşama | İçerik | Doğrulama |
+|---|---|---|
+| 2.1 | `project_scanner`, `dependency_graph` | Unit test (saf Python, dış bağımlılık yok) |
+| 2.2 | Sonar çoklu dosya + sayfalama, dosya bazlı puanlama, proje raporu, `analyze_project` | Unit test + örnek çoklu dosya projesinde gerçek Sonar analizi |
+| 2.3 | Proje sandbox'ı, manifest, backup seti | Unit test + gerçek Docker testi |
+| 2.4 | `improve_project` (mevcut testlerle, otomatik uygulama, toplu geri alma) | Unit test + gerçek uçtan uca test |
+| 2.5 | Üretilen testler, `review_required`, `apply_approved_changes` | Unit test + gerçek onay testi |
+| 2.6 | Skill güncellemeleri, örnek proje, README | Claude Code davranış testleri |
+
+**Örnek test projesi:** `external-multi-project/` adında, birbirini import eden 3–4 modülden oluşan küçük bir paket olacak. Örneğin `shop/pricing.py` ← `shop/cart.py` ← `shop/checkout.py`. İçine bilinçli Sonar issue'ları ve bir modül için eksik test eklenecek.
+
+## 7. Açık sorular
+
+1. **Proje skoru:** Dosya skorlarının ortalaması önerildi. Alternatif olarak toplam cezanın dosya sayısına bölünmesi kullanılabilir.
+2. **Skill yapısı:** Mevcut `analyze` ve `improve` Skill'leri, kullanıcı dizin ya da "proje" dediğinde proje araçlarını seçecek şekilde genişletilsin. Ayrı `/analyze-project` ve `/improve-project` Skill'leri yazmak da mümkün.
+3. **v1.0 araçları:** Geriye dönük uyumluluk için aynen korunsun.
