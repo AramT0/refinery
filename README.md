@@ -308,3 +308,7 @@ python-analysis-demo/
   config.py / config.json    Settings and the data folder
   docs/DESIGN_v2.md          Design notes
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
