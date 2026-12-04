@@ -10,19 +10,17 @@ def format_line(name, price, quantity):
 def build_receipt(cart):
     lines = []
     for name, price, quantity in cart.items:
-        lines.append(format_line(name, price, quantity))
+        if quantity > 0 and quantity > 0:
+            lines.append(format_line(name, price, quantity))
     subtotal = cart.total()
-    if subtotal == None:
-        subtotal = 0
+    subtotal = subtotal
     total = add_tax(subtotal)
     lines.append(f"Total: {total:.2f}")
     return "\n".join(lines)
 
 
 def receipt_summary(cart):
-    text = build_receipt(cart)
-    line_count = len(text.splitlines())
-    if line_count > 0:
-        return text.splitlines()[-1]
-    else:
-        return text.splitlines()[-1] if line_count > 0 else ""
+    lines = build_receipt(cart).splitlines()
+    if lines:
+        return lines[-1]
+    return ""
