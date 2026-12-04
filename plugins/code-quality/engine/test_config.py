@@ -196,3 +196,36 @@ def test_env_file_used_when_plugin_option_empty(monkeypatch, tmp_path):
     initialize_environment()
 
     assert os.environ["SONAR_TOKEN"] == "from-file"
+
+def test_token_source_is_the_environment_when_set_there(monkeypatch, tmp_path):
+    import setup_check
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("SONAR_TOKEN=from-file\n", encoding="utf-8")
+
+    monkeypatch.setattr("config.token_source", None)
+    monkeypatch.setenv("SONAR_TOKEN", "from-plugin-settings")
+    monkeypatch.setattr("config.get_env_files", lambda: [env_file])
+
+    assert setup_check.check_token() == "SONAR_TOKEN is set (from the plugin settings or the environment)"
+
+def test_token_source_is_the_env_file_that_provided_it(monkeypatch, tmp_path):
+    import os
+    import setup_check
+
+    empty_file = tmp_path / "empty.env"
+    empty_file.write_text("OTHER=1\n", encoding="utf-8")
+    env_file = tmp_path / ".env"
+    env_file.write_text("SONAR_TOKEN=from-file\n", encoding="utf-8")
+
+    monkeypatch.setattr("config.token_source", None)
+    monkeypatch.setenv("SONAR_TOKEN", "${user_config.sonar_token}")
+    monkeypatch.setattr("config.get_env_files", lambda: [empty_file, env_file])
+
+    # The source stays the same on later calls, when the token is
+    # already in the environment.
+    assert setup_check.check_token() == f"SONAR_TOKEN is set (from {env_file})"
+    assert setup_check.check_token() == f"SONAR_TOKEN is set (from {env_file})"
+
+    monkeypatch.delenv("SONAR_TOKEN")
+    os.environ.pop("OTHER", None)

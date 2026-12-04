@@ -98,13 +98,26 @@ def clear_unset_variables():
         if value is not None and (not value.strip() or value.startswith("${")):
             del os.environ[name]
 
+# Where SONAR_TOKEN came from, recorded the first time it is found:
+# "environment" (plugin settings or the process environment) or the
+# path of the .env file. Reported by check_setup.
+token_source = None
+
 def initialize_environment():
+    global token_source
+
     clear_unset_variables()
+
+    if token_source is None and os.getenv("SONAR_TOKEN"):
+        token_source = "environment"
 
     for env_path in get_env_files():
         if env_path.is_file():
             load_dotenv(env_path, override=False)
             logger.debug("Environment file loaded: %s", env_path)
+
+            if token_source is None and os.getenv("SONAR_TOKEN"):
+                token_source = str(env_path)
 
     if not os.getenv("SONAR_TOKEN"):
         raise SetupError(

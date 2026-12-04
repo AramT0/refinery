@@ -8,12 +8,12 @@ import os
 import subprocess
 import sys
 import uuid
+import config
 from sonar import get_scanner_path
 from config import (
     SetupError,
     get_config,
     get_data_dir,
-    get_env_files,
     get_sonar_properties,
     initialize_environment
 )
@@ -59,9 +59,10 @@ def check_data_dir():
 def check_token():
     initialize_environment()
 
-    found = [str(path) for path in get_env_files() if path.is_file()]
+    if config.token_source in (None, "environment"):
+        return "SONAR_TOKEN is set (from the plugin settings or the environment)"
 
-    return "SONAR_TOKEN is set" + (f" (env files: {', '.join(found)})" if found else " (from the environment)")
+    return f"SONAR_TOKEN is set (from {config.token_source})"
 
 def check_sonarqube():
     config = get_config()
