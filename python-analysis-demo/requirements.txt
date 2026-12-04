@@ -1,0 +1,4 @@
+mcp==2.3.0
+pysonar==1.11.0.6012
+python-dotenv==1.2.4
+requests==2.34.2

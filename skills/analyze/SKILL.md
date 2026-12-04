@@ -1,0 +1,149 @@
+---
+name: analyze
+description: Analyze Python code quality using the code-quality MCP server, for a single file or a whole project with its linked files. Use when the user requests code analysis, project or directory analysis, static analysis, quality scoring, dependency or import analysis, or SonarQube issue detection.
+---
+
+# Code Quality Analysis
+
+## Objective
+
+Analyze Python code using the code-quality MCP server and present the analysis results to the user. The server supports two modes:
+
+- **File mode** analyzes a single Python source file with the analyze_code tool.
+- **Project mode** analyzes every Python file of a project together with the analyze_project tool, including how the files import each other.
+
+## Rules
+
+- Use the code-quality MCP server for code analysis.
+- Do not perform static analysis manually.
+- Do not modify the source code.
+- Do not call improve_code or improve_project.
+- Only analyze Python code.
+
+## Mode Selection
+
+- Use project mode when the user asks about a project, a repository, a package, a directory or folder, "all files", or how files depend on each other.
+- Use file mode when the user names or clearly refers to one Python file.
+- If the user names several specific files, use project mode and focus the output on those files.
+- If the request could mean either one file or the whole project, ask the user.
+- Do not run both modes for one request unless the user asks for both.
+
+## Source File Resolution (file mode)
+
+- Accept absolute paths, relative paths, file names, and natural language references.
+- Search within the current project when the file path is incomplete.
+- Verify that the source file exists.
+- Verify that the source file has a .py extension.
+- If multiple files match the request, ask the user to select one.
+- If no matching file is found, ask the user to provide a valid file path.
+- If the requested file is not a Python file, explain that it is unsupported.
+- Do not guess when the source file is ambiguous.
+- Analyze only one source file per request.
+- Resolve the selected source file to an absolute path.
+
+## Project Root Resolution
+
+- Prefer the project root explicitly provided by the user.
+- Otherwise, identify the Git repository root when applicable.
+- Look for project markers such as .git, pyproject.toml, sonar-project.properties, and setup.py.
+- If no project markers are found, use the current working directory only if it contains the source file (file mode) or the requested code (project mode) and represents the project.
+- If multiple project roots are plausible, ask the user to select one.
+- Do not assume that the source file's parent directory is the project root.
+- Verify that the project root exists and is a directory.
+- In file mode, verify that the source file is located within the project root.
+- Resolve the project root to an absolute path.
+
+## Project Key Resolution
+
+- Prefer the project key explicitly provided by the user.
+- Preserve valid user-provided project keys without modification.
+- Reuse the existing project key when it is known to belong to the same project root.
+- Check the project's sonar-project.properties file for an existing sonar.projectKey value when available.
+- If no project key is available, generate one from the project root directory name.
+- Convert automatically generated project keys to lowercase.
+- Replace unsupported characters with hyphens.
+- Valid project keys may contain ASCII letters, digits, underscores, hyphens, dots, and colons.
+- Project keys must not be empty or contain only digits.
+- Prefix automatically generated numeric-only keys with project-.
+- If a valid key cannot be generated, ask the user.
+- If a user-provided project key is invalid, ask the user to correct it.
+- Do not generate random or timestamp-based project keys.
+- Use the same project key for different source files within the same project, and for both modes.
+- If a project key conflict is known or suspected, ask the user before proceeding.
+
+## MCP Tool Invocation
+
+### File mode
+
+- Use the analyze_code tool from the code-quality MCP server.
+- Pass the following required arguments:
+  - source_file_path: Absolute path of the selected Python source file.
+  - project_root: Absolute path of the project root directory.
+  - project_key: Validated SonarQube project key.
+
+### Project mode
+
+- Use the analyze_project tool from the code-quality MCP server.
+- Pass the following required arguments:
+  - project_root: Absolute path of the project root directory.
+  - project_key: Validated SonarQube project key.
+- The engine discovers the project's Python files itself. Do not list or pass files.
+
+### Both modes
+
+- Do not call the tool until all required arguments are resolved and validated.
+- Do not pass additional or unsupported arguments.
+- Call the tool once per analysis request.
+- Wait for the tool response before presenting results.
+- If the tool returns an error, explain the error to the user.
+- If the engine reports that the project has too many files, tell the user and suggest choosing a smaller directory as the project root.
+- If the MCP server is unavailable, inform the user.
+- Do not replace failed MCP analysis with manual analysis.
+- Do not fabricate scores, issues, or analysis results.
+- Use the returned report as the source of truth.
+
+## Workflow
+
+1. Select file mode or project mode.
+2. In file mode, identify and resolve the requested source file.
+3. Determine and validate the project root.
+4. Determine and validate the project key.
+5. Call analyze_code (file mode) or analyze_project (project mode).
+6. Present the analysis results to the user.
+
+## Output
+
+### File mode
+
+Report the following information:
+
+- Source file
+- Project key
+- Quality score
+- Quality threshold
+- Passed or failed status
+- Total penalty
+- Total issues
+- Severity counts
+- Detected issues and line numbers
+
+### Project mode
+
+Report the following information:
+
+- Project root and project key
+- Project score, threshold, and passed or failed status
+- The project passes only when every file passes; say which files keep it from passing (failed_files)
+- Number of files, total issues, and total penalty
+- A table of files with score and passed status, failing files first and lowest score first
+- For each failing file: its issues with line numbers, the files it imports, and the files that import it
+- Files without tests (dependency_graph.untested_files)
+- Import cycles, when any
+- Files with syntax errors, dynamic imports, duplicate module names, or files without a module name, when any
+- unscored_issue_count when it is greater than zero, explaining that these issues could not be matched to a project source file
+- The report file path
+
+- Keep the output readable for large projects: summarize passing files in the table and give details only for failing files, unless the user asks for more.
+- Point out when a failing file is imported by many other files, because changes to it affect those files too.
+
+Respond in the user's language.

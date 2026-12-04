@@ -294,8 +294,14 @@ Her aşama ayrı commit olur. Her aşamanın sonunda unit testler çalıştırı
 
 **Örnek test projesi:** `external-multi-project/` adında, birbirini import eden 3–4 modülden oluşan küçük bir paket olacak. Örneğin `shop/pricing.py` ← `shop/cart.py` ← `shop/checkout.py`. İçine bilinçli Sonar issue'ları ve bir modül için eksik test eklenecek.
 
-## 7. Açık sorular
+## 7. Kararlar (önceden açık sorular)
 
-1. **Proje skoru:** Dosya skorlarının ortalaması önerildi. Alternatif olarak toplam cezanın dosya sayısına bölünmesi kullanılabilir.
-2. **Skill yapısı:** Mevcut `analyze` ve `improve` Skill'leri, kullanıcı dizin ya da "proje" dediğinde proje araçlarını seçecek şekilde genişletilsin. Ayrı `/analyze-project` ve `/improve-project` Skill'leri yazmak da mümkün.
-3. **v1.0 araçları:** Geriye dönük uyumluluk için aynen korunsun.
+1. **Proje skoru:** Dosya skorlarının ortalaması, aşağı yuvarlanarak (`math.floor`). Proje yalnızca bütün dosyalar eşiği geçerse geçer. Böylece 99.5 ortalama, başarısız bir dosya varken 100 olarak görünmez.
+2. **Skill yapısı:** Ayrı Skill'ler yazılmadı. Mevcut `analyze` ve `improve` Skill'lerine dosya modu / proje modu seçimi eklendi. Skill'ler artık repoda `skills/` altında sürümleniyor.
+3. **v1.0 araçları:** Aynen korundu. `integration_external_project.py` bunları geçici bir örnek projeyle gerçek ortamda test ediyor.
+
+## 8. Aşama 2.6 notları
+
+- `analyze` Skill'i: istek proje, dizin ya da bağımlılık sorusuysa `analyze_project`, tek dosyaysa `analyze_code`. Proje çıktısında başarısız dosyalar, import ilişkileri, testsiz dosyalar ve döngüler.
+- `improve` Skill'i: proje modu için bütün durumlar, reddedilen adayların nedenleri, geri almalar. `review_required` akışında değişiklik seti bütün olarak onaylanır; kısmi onay yok, yük değiştirilmeden `apply_approved_changes`'a geçirilir.
+- Kök dizinde `README.md`, `python-analysis-demo/requirements.txt` ve `requirements-dev.txt`.
