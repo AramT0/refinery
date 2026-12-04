@@ -132,6 +132,12 @@ run_project_tests(project_root, project_files, overrides, test_timeout, sandbox_
 - Çıkış kodu yorumu v1.0 düzeltmesiyle aynıdır.
 - Yeni ayar `project_test_timeout` (varsayılan 120 saniye).
 
+**Uygulama notları (2.3):**
+
+- Sandbox'a yalnızca `.py` dosyaları ve kökteki pytest ayar dosyaları (`pytest.ini`, `pyproject.toml`, `setup.cfg`, `tox.ini`) kopyalanır. Testlerin okuduğu JSON/CSV gibi veri dosyaları kopyalanmaz; bu tür projelerde baseline başarısız olur.
+- `overrides` yolları sandbox dizininin dışına çıkamaz (`../` reddedilir).
+- Örnek projede bir tam test paketi çalıştırması yaklaşık 1 saniye sürer.
+
 **Bilinen sınır:** Sandbox'ta yalnızca standart kütüphane ve pytest vardır. Üçüncü parti bağımlılığı olan projelerde baseline başarısız olur ve `baseline_failed` açıklamasında belirtilir. Kullanıcı `sandbox.image` ayarıyla bağımlılıkları içeren kendi image'ını verebilir. Otomatik `pip install` ağ gerektirdiği için kapsam dışıdır.
 
 ### 4.6 LLM — `llm.py` (genişletilir)
@@ -160,6 +166,9 @@ restore_backup_set(backup_set_path, project_root) -> None
 
 - **Backup seti yeri:** `ENGINE_ROOT/backups/<project_folder>/score_<n>.<timestamp>/` altında, dizin yapısı korunarak ve bir `manifest.json` ile. v2.0 backup'ları kullanıcının projesine yazılmaz. v1.0 davranışı değişmez.
 - **Geri yükleme:** Her dosya önce geçici bir adla yazılır, sonra yerine taşınır (`os.replace`). Yarıda kalan yazma işlemlerinin bozuk dosya bırakma riski azalır.
+- Geri yüklemeden sonra her dosyanın hash'i manifestle karşılaştırılır; uyuşmazlık varsa hata verilir ve backup seti diskte kalır.
+- `write_project_files` yalnızca var olan dosyaları değiştirir. Yeni dosya oluşturmaz, çünkü backup seti önceden var olmayan bir dosyayı geri alarak silemez.
+- Manifest ve payload yolları proje kökünün dışına çıkamaz (`resolve_project_path`).
 
 ### 4.8 Raporlama — `reporting.py` (genişletilir)
 

@@ -214,3 +214,112 @@ def test_match_crlf_line_endings():
 
     assert match_line_endings("x = 1\ny = 2\n", "a = 1\r\n") == "x = 1\r\ny = 2\r\n"
     assert match_line_endings("x = 1\r\ny = 2\r\n", "a = 1\n") == "x = 1\ny = 2\n"
+
+
+# ---------------------------------------------------------------------
+# Project files (v2.0)
+# ---------------------------------------------------------------------
+
+def create_project_files(root):
+    from file_manager import write_source_code
+
+    files = {
+        "shop/cart.py": "def total():\n    return 1\n",
+        "shop/pricing.py": "RATE = 0.2\r\n"
+    }
+
+    for relative_path, content in files.items():
+        file_path = root / relative_path
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        write_source_code(str(file_path), content)
+
+    return sorted(files)
+
+
+def test_manifest_detects_changes(tmp_path):
+    from file_manager import create_manifest, find_changed_files
+
+    paths = create_project_files(tmp_path)
+    manifest = create_manifest(tmp_path, paths)
+
+    assert find_changed_files(tmp_path, manifest) == []
+
+    (tmp_path / "shop/cart.py").write_text("changed\n", encoding="utf-8")
+    (tmp_path / "shop/pricing.py").unlink()
+
+    assert find_changed_files(tmp_path, manifest) == ["shop/cart.py", "shop/pricing.py"]
+
+
+def test_paths_outside_project_rejected(tmp_path):
+    from file_manager import resolve_project_path
+
+    with pytest.raises(ValueError, match="outside the project"):
+        resolve_project_path(tmp_path, "../outside.py")
+
+    with pytest.raises(ValueError, match="outside the project"):
+        resolve_project_path(tmp_path, str(tmp_path.parent / "outside.py"))
+
+
+def test_backup_set_and_restore(tmp_path):
+    from file_manager import (
+        create_backup_set,
+        restore_backup_set,
+        write_project_files
+    )
+
+    project_root = tmp_path / "project"
+    paths = create_project_files(project_root)
+    original_bytes = {path: (project_root / path).read_bytes() for path in paths}
+
+    with patch("file_manager.ENGINE_ROOT", tmp_path / "engine"):
+        backup_set = Path(create_backup_set(project_root, "shop", paths, 85))
+
+        assert backup_set.parent == tmp_path / "engine" / "backups" / "shop"
+        assert backup_set.name.startswith("score_85.")
+        assert (backup_set / "manifest.json").is_file()
+        assert (backup_set / "shop/cart.py").read_bytes() == original_bytes["shop/cart.py"]
+
+        write_project_files(project_root, {
+            "shop/cart.py": "def total():\n    return 2\n",
+            "shop/pricing.py": "RATE = 0.3\n"
+        })
+
+        # The CRLF file keeps its line endings.
+        assert (project_root / "shop/pricing.py").read_bytes() == b"RATE = 0.3\r\n"
+
+        restore_backup_set(backup_set, project_root)
+
+    for path in paths:
+        assert (project_root / path).read_bytes() == original_bytes[path]
+
+    # No temporary files are left behind.
+    assert sorted(p.name for p in (project_root / "shop").iterdir()) == ["cart.py", "pricing.py"]
+
+
+def test_backup_set_name_collision(tmp_path):
+    from file_manager import create_backup_set
+
+    project_root = tmp_path / "project"
+    paths = create_project_files(project_root)
+
+    with patch("file_manager.ENGINE_ROOT", tmp_path / "engine"):
+        first = create_backup_set(project_root, "shop", paths, 85)
+        second = create_backup_set(project_root, "shop", paths, 85)
+
+    assert first != second
+    assert second.endswith("_1")
+
+
+def test_write_project_files_requires_existing_files(tmp_path):
+    from file_manager import write_project_files
+
+    create_project_files(tmp_path)
+
+    with pytest.raises(FileNotFoundError, match="shop/new.py"):
+        write_project_files(tmp_path, {
+            "shop/cart.py": "x = 1\n",
+            "shop/new.py": "x = 2\n"
+        })
+
+    # Nothing is written when one of the files is missing.
+    assert (tmp_path / "shop/cart.py").read_text(encoding="utf-8") == "def total():\n    return 1\n"
