@@ -2,7 +2,9 @@ import os
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 import pytest
-from sonar import run_sonar_scan, get_sonar_issues, get_issue_file_path
+import requests
+from config import SetupError
+from sonar import run_sonar_scan, get_sonar_issues, get_issue_file_path, redact
 
 def create_response(issues, total):
     response = MagicMock()
@@ -174,3 +176,42 @@ def test_stale_task_file_not_reused(project, data_dir):
         pytest.raises(FileNotFoundError)
     ):
         run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
+
+def failing_response(status_code):
+    response = MagicMock(ok=False, status_code=status_code)
+    return response
+
+@pytest.mark.parametrize("outcome, message", [
+    (requests.exceptions.ConnectionError("refused"), "not reachable at http://localhost:9000"),
+    (requests.exceptions.Timeout("slow"), "did not answer"),
+    (failing_response(401), "rejected the token"),
+    (failing_response(500), "HTTP 500"),
+])
+def test_sonarqube_errors_explained(outcome, message):
+    kwargs = {"side_effect": outcome} if isinstance(outcome, Exception) else {"return_value": outcome}
+
+    with (
+        patch("sonar.requests.get", **kwargs),
+        pytest.raises(SetupError, match=message)
+    ):
+        get_sonar_issues("http://localhost:9000", "shop", 10)
+
+def test_token_redacted(monkeypatch):
+    monkeypatch.setenv("SONAR_TOKEN", "squ_secret123")
+
+    assert redact("auth failed for squ_secret123") == "auth failed for <SONAR_TOKEN>"
+
+def test_scanner_failure_explained(project, monkeypatch):
+    import subprocess
+    monkeypatch.setenv("SONAR_TOKEN", "squ_secret123")
+    error = subprocess.CalledProcessError(1, ["pysonar"], output="", stderr="ERROR: token squ_secret123 invalid")
+
+    with (
+        patch("sonar.Path.is_file", return_value=True),
+        patch("sonar.subprocess.run", side_effect=error),
+        pytest.raises(SetupError) as raised
+    ):
+        run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
+
+    assert "SonarScanner failed" in str(raised.value)
+    assert "squ_secret123" not in str(raised.value)

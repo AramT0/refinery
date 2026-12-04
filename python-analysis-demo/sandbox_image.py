@@ -197,7 +197,31 @@ def build_image(tag, dockerfile_content, context_files, build_timeout):
 
     logger.info("Sandbox image built: %s", tag)
 
+def ensure_docker():
+    try:
+        result = subprocess.run(
+            ["docker", "version", "--format", "{{.Server.Version}}"],
+            capture_output=True,
+            text=True,
+            timeout=30
+        )
+    except FileNotFoundError as error:
+        raise SetupError(
+            "Docker was not found. Install Docker (Docker Desktop on Windows and macOS); "
+            "the engine runs tests inside Docker containers."
+        ) from error
+    except subprocess.TimeoutExpired as error:
+        raise SetupError("Docker did not answer within 30 seconds. Restart Docker and try again.") from error
+
+    if result.returncode != 0:
+        raise SetupError(
+            "Docker is installed but not running. Start Docker and try again. "
+            f"Docker said: {result.stderr.strip()[:300]}"
+        )
+
 def ensure_base_image(sandbox_config):
+    ensure_docker()
+
     image = sandbox_config["image"]
 
     if image_exists(image):

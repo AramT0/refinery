@@ -8,7 +8,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
-from config import get_data_dir
+from config import get_data_dir, SetupError
 from reporting import get_project_folder_name
 from file_manager import resolve_project_path
 
@@ -79,8 +79,9 @@ def run_sonar_scan(
     scanner_path = Path(sys.executable).parent / scanner_name
 
     if not scanner_path.is_file():
-        raise FileNotFoundError(
-            f"SonarScanner executable not found: {scanner_path}"
+        raise SetupError(
+            f"SonarScanner (pysonar) was not found at {scanner_path}. "
+            "Install the engine's requirements into the Python that runs the MCP server."
         )
 
     logger.debug("SonarScanner executable: %s", scanner_path)
@@ -130,9 +131,12 @@ def run_sonar_scan(
             )
         except subprocess.CalledProcessError as error:
             logger.error("SonarScanner failed: %s", error)
-            logger.error("Scanner stdout:\n%s", error.stdout)
-            logger.error("Scanner stderr:\n%s", error.stderr)
-            raise
+            logger.error("Scanner stdout:\n%s", redact(error.stdout))
+            logger.error("Scanner stderr:\n%s", redact(error.stderr))
+            raise SetupError(
+                f"SonarScanner failed (exit code {error.returncode}). "
+                f"Last output:\n{redact((error.stdout or '') + (error.stderr or ''))[-1500:]}"
+            ) from error
 
     logger.debug(result.stderr)
 
@@ -142,6 +146,47 @@ def run_sonar_scan(
     )
 
     return get_task_url(metadata_path, base_url)
+
+def redact(text):
+    # The token must never appear in logs or error messages.
+    token = os.getenv("SONAR_TOKEN")
+
+    if text and token:
+        return text.replace(token, "<SONAR_TOKEN>")
+
+    return text or ""
+
+def sonar_get(url, headers, api_timeout, params=None):
+    """GET request to SonarQube with errors a user can act on."""
+
+    server = "{0.scheme}://{0.netloc}".format(urlsplit(url))
+
+    try:
+        response = requests.get(url, params=params, headers=headers, timeout=api_timeout)
+    except requests.exceptions.ConnectionError as error:
+        raise SetupError(
+            f"SonarQube is not reachable at {server}. Start it (for example "
+            "'docker compose up -d') or set SONAR_HOST_URL to its address."
+        ) from error
+    except requests.exceptions.Timeout as error:
+        raise SetupError(
+            f"SonarQube at {server} did not answer within {api_timeout} seconds."
+        ) from error
+
+    logger.debug("API response status code: %s", response.status_code)
+
+    if response.status_code in (401, 403):
+        raise SetupError(
+            f"SonarQube at {server} rejected the token (HTTP {response.status_code}). "
+            "Check SONAR_TOKEN: it must be a valid token that can run analyses."
+        )
+
+    if not response.ok:
+        raise SetupError(
+            f"SonarQube at {server} returned HTTP {response.status_code} for {urlsplit(url).path}."
+        )
+
+    return response
 
 def is_same_server(url, base_url):
     task = urlsplit(url)
@@ -178,12 +223,7 @@ def wait_for_analysis(task_url, max_wait_time, api_timeout, polling_interval):
         elapsed_time = time.monotonic() - start_time
         if elapsed_time >= max_wait_time:
             raise TimeoutError("Analysis waiting time exceeded.")
-        try:
-            response = requests.get(task_url, headers=headers, timeout=api_timeout)
-            response.raise_for_status()
-        except requests.exceptions.RequestException as error:
-            logger.error("Analysis request failed: %s", error)
-            raise
+        response = sonar_get(task_url, headers, api_timeout)
         task_info = response.json()
         status = task_info["task"]["status"]
         logger.debug("Analysis status: %s", status)
@@ -220,13 +260,7 @@ def get_sonar_issues(base_url, project_key, api_timeout):
             "p": page
         }
 
-        try:
-            response = requests.get(url, params=params, headers=headers, timeout=api_timeout)
-            logger.debug("API response status code: %s", response.status_code)
-            response.raise_for_status()
-        except requests.exceptions.RequestException as error:
-            logger.error("Failed to retrieve SonarQube issues: %s", error)
-            raise
+        response = sonar_get(url, headers, api_timeout, params)
 
         data = response.json()
         page_issues = data["issues"]

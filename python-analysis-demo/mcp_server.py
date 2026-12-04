@@ -10,8 +10,10 @@ from approval import (
 from config import (
     get_config,
     get_sonar_properties,
-    initialize_environment
+    initialize_environment,
+    SetupError
 )
+from setup_check import check_setup as run_setup_check
 from validation import (
     validate_project_key,
     validate_project_root,
@@ -40,6 +42,9 @@ def analyze_code(
     """
 
     logger.info("Code analysis tool requested.")
+
+    # Reports a missing SONAR_TOKEN with instructions instead of failing later.
+    initialize_environment()
 
     project_key = validate_project_key(project_key)
 
@@ -85,6 +90,9 @@ def improve_code(
     """
 
     logger.info("Code improvement tool requested.")
+
+    # Reports a missing SONAR_TOKEN with instructions instead of failing later.
+    initialize_environment()
 
     project_key = validate_project_key(project_key)
 
@@ -147,6 +155,9 @@ def apply_approved_code(
 
     logger.info("Approved code application tool requested.")
 
+    # Reports a missing SONAR_TOKEN with instructions instead of failing later.
+    initialize_environment()
+
     project_key = validate_project_key(project_key)
 
     root_path = validate_project_root(project_root)
@@ -186,6 +197,9 @@ def analyze_project(
     """
 
     logger.info("Project analysis tool requested.")
+
+    # Reports a missing SONAR_TOKEN with instructions instead of failing later.
+    initialize_environment()
 
     project_key = validate_project_key(project_key)
 
@@ -227,6 +241,9 @@ def improve_project(
 
     logger.info("Project improvement tool requested.")
 
+    # Reports a missing SONAR_TOKEN with instructions instead of failing later.
+    initialize_environment()
+
     project_key = validate_project_key(project_key)
 
     root_path = validate_project_root(project_root)
@@ -265,6 +282,9 @@ def apply_approved_changes(
 
     logger.info("Approved project changes tool requested.")
 
+    # Reports a missing SONAR_TOKEN with instructions instead of failing later.
+    initialize_environment()
+
     project_key = validate_project_key(project_key)
 
     root_path = validate_project_root(project_root)
@@ -277,8 +297,36 @@ def apply_approved_changes(
     )
 
 
+@mcp.tool()
+def check_setup(include_claude_sign_in: bool = True) -> dict:
+    """
+    Check that everything the engine needs is installed and working:
+    Python, the data folder, SONAR_TOKEN, the SonarQube server and token,
+    the SonarScanner, Docker and the sandbox image, and the Claude Code
+    CLI. Each failed check explains how to fix it.
+
+    Call this first when another tool fails with a setup problem, or when
+    the user asks whether the engine is set up. Does not modify any file.
+
+    Args:
+        include_claude_sign_in: Also send one short test prompt to Claude
+            to confirm the CLI is signed in. Uses a small amount of usage.
+    """
+
+    logger.info("Setup check tool requested.")
+
+    return run_setup_check(include_claude_sign_in)
+
+
 if __name__ == "__main__":
-    initialize_environment()
     setup_logging(get_config())
+
+    # The server starts even when setup is incomplete, so the tools can
+    # report what is missing instead of the server failing silently.
+    try:
+        initialize_environment()
+    except SetupError as error:
+        logger.error("Setup incomplete: %s", error)
+
     logger.info("Starting MCP server.")
     mcp.run(transport="stdio")

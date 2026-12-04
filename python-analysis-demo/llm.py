@@ -1,9 +1,12 @@
 import json
+import os
 import re
+import shutil
 import subprocess
 import tempfile
 import logging
 from pathlib import Path
+from config import SetupError
 
 logger = logging.getLogger(__name__)
 
@@ -16,8 +19,8 @@ SYSTEM_PROMPT = (
 # The inner Claude CLI call is isolated from the user's environment:
 # no built-in tools, no MCP servers, no skills or slash commands,
 # no saved session and a minimal system prompt.
-CLAUDE_COMMAND = [
-    "claude", "-p",
+CLAUDE_ARGUMENTS = [
+    "-p",
     "--tools", "",
     "--strict-mcp-config",
     "--disable-slash-commands",
@@ -116,8 +119,41 @@ def strip_code_fences(response):
     logger.debug("Markdown code fences removed from LLM response.")
     return match.group(1) + "\n"
 
+# Phrases in the CLI output that mean the user is not signed in.
+SIGN_IN_HINTS = ("/login", "not logged in", "invalid api key", "authentication", "please log in")
+
+def find_claude():
+    """
+    Returns the path of the Claude Code CLI. shutil.which also finds the
+    claude.cmd wrapper of an npm install on Windows, which a plain
+    "claude" in subprocess would not.
+    """
+
+    configured = os.getenv("CLAUDE_PATH")
+
+    if configured:
+        if not Path(configured).is_file():
+            raise SetupError(f"CLAUDE_PATH does not point to a file: {configured}")
+
+        return configured
+
+    path = shutil.which("claude")
+
+    if path is None:
+        raise SetupError(
+            "The Claude Code CLI ('claude') was not found on PATH. Install Claude Code "
+            "and sign in, or set CLAUDE_PATH to the claude executable."
+        )
+
+    return path
+
+def get_claude_command():
+    return [find_claude(), *CLAUDE_ARGUMENTS]
+
 def call_llm(prompt, llm_timeout):
     logger.info("Sending request to LLM.")
+
+    command = get_claude_command()
 
     # The prompt is sent through stdin because the Windows command line
     # is limited to about 32,000 characters.
@@ -126,7 +162,7 @@ def call_llm(prompt, llm_timeout):
     with tempfile.TemporaryDirectory() as empty_dir:
         try:
             result = subprocess.run(
-                CLAUDE_COMMAND,
+                command,
                 input=prompt,
                 capture_output=True,
                 text=True,
@@ -141,6 +177,15 @@ def call_llm(prompt, llm_timeout):
                 error.returncode
             )
             logger.debug("LLM stderr:\n%s", error.stderr)
+
+            output = f"{error.stdout or ''}\n{error.stderr or ''}".lower()
+
+            if any(hint in output for hint in SIGN_IN_HINTS):
+                raise SetupError(
+                    "Claude Code is not signed in. Run 'claude' in a terminal and sign in, "
+                    "then try again."
+                ) from error
+
             raise
         except subprocess.TimeoutExpired:
             logger.error(

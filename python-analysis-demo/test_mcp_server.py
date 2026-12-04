@@ -349,3 +349,21 @@ def test_apply_approved_changes_invalid_key(tmp_path):
         )
 
     mock_apply.assert_not_called()
+
+def test_check_setup_tool():
+    from mcp_server import check_setup
+
+    with patch("mcp_server.run_setup_check", return_value={"ready": True}) as mock_check:
+        assert check_setup(include_claude_sign_in=False) == {"ready": True}
+
+    mock_check.assert_called_once_with(False)
+
+def test_tools_report_missing_token(tmp_path, monkeypatch):
+    from mcp_server import analyze_project
+    from config import SetupError
+
+    monkeypatch.delenv("SONAR_TOKEN", raising=False)
+    monkeypatch.setattr("config.get_env_files", lambda: [])
+
+    with pytest.raises(SetupError, match="SONAR_TOKEN is not configured"):
+        analyze_project(project_root=str(tmp_path.resolve()), project_key="shop")

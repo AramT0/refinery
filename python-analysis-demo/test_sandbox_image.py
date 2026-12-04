@@ -82,6 +82,9 @@ def docker(existing_images, build_returncode=0):
     builds = []
 
     def run(command, **kwargs):
+        if command[:2] == ["docker", "version"]:
+            return MagicMock(returncode=0, stdout="27.0.0", stderr="")
+
         if command[:3] == ["docker", "image", "inspect"]:
             return MagicMock(returncode=0 if command[3] in existing_images else 1)
 
@@ -157,5 +160,21 @@ def test_failed_build_explains_error(tmp_path):
     with (
         patch("sandbox_image.subprocess.run", side_effect=run),
         pytest.raises(SetupError, match="no such package")
+    ):
+        prepare_sandbox(tmp_path, CONFIG)
+
+def test_docker_not_installed(tmp_path):
+    with (
+        patch("sandbox_image.subprocess.run", side_effect=FileNotFoundError("docker")),
+        pytest.raises(SetupError, match="Docker was not found")
+    ):
+        prepare_sandbox(tmp_path, CONFIG)
+
+def test_docker_not_running(tmp_path):
+    not_running = MagicMock(returncode=1, stdout="", stderr="Cannot connect to the Docker daemon")
+
+    with (
+        patch("sandbox_image.subprocess.run", return_value=not_running),
+        pytest.raises(SetupError, match="not running")
     ):
         prepare_sandbox(tmp_path, CONFIG)

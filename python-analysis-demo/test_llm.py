@@ -30,3 +30,54 @@ def test_fix_prompt_keeps_source_indentation():
     prompt = create_fix_prompt(source_code, {"issues": []})
 
     assert "<source_code>\ndef add(a, b):\n    return a + b\n" in prompt
+
+import subprocess
+import pytest
+import llm
+from config import SetupError
+
+def test_find_claude_uses_which(monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.delenv("CLAUDE_PATH", raising=False)
+    monkeypatch.setattr("llm.shutil.which", lambda name: r"C:\npm\claude.cmd")
+
+    assert llm.find_claude() == r"C:\npm\claude.cmd"
+
+def test_find_claude_missing(monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.delenv("CLAUDE_PATH", raising=False)
+    monkeypatch.setattr("llm.shutil.which", lambda name: None)
+
+    with pytest.raises(SetupError, match="not found on PATH"):
+        llm.find_claude()
+
+def test_claude_path_setting(monkeypatch, tmp_path):
+    monkeypatch.undo()
+    executable = tmp_path / "claude.exe"
+    executable.write_text("", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_PATH", str(executable))
+
+    assert llm.find_claude() == str(executable)
+
+    monkeypatch.setenv("CLAUDE_PATH", str(tmp_path / "missing.exe"))
+
+    with pytest.raises(SetupError, match="CLAUDE_PATH"):
+        llm.find_claude()
+
+def test_not_signed_in_explained():
+    error = subprocess.CalledProcessError(1, ["claude"], output="Invalid API key · Please run /login", stderr="")
+
+    with (
+        patch("llm.subprocess.run", side_effect=error),
+        pytest.raises(SetupError, match="not signed in")
+    ):
+        call_llm("prompt", 10)
+
+def test_other_llm_errors_unchanged():
+    error = subprocess.CalledProcessError(1, ["claude"], output="overloaded", stderr="")
+
+    with (
+        patch("llm.subprocess.run", side_effect=error),
+        pytest.raises(subprocess.CalledProcessError)
+    ):
+        call_llm("prompt", 10)

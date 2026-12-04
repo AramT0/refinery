@@ -15,7 +15,8 @@ from llm import (
     create_fix_prompt,
     create_project_fix_prompt,
     call_llm,
-    generate_tests
+    generate_tests,
+    find_claude
 )
 from validation import validate_code, validate_test_code
 from sandbox import run_sandbox_tests, run_project_tests
@@ -384,6 +385,8 @@ def improve_file(
     logger.info("Starting code improvement workflow.")
 
     properties = get_sonar_properties()
+    # Setup problems are reported before any test or scan runs.
+    find_claude()
     config = prepare_sandbox(project_root, get_config(project_root))
 
     source_code = read_source_code(source_file_path)
@@ -879,6 +882,8 @@ def improve_project(project_root, project_key):
     logger.info("Starting project improvement workflow.")
 
     properties = get_sonar_properties()
+    # Setup problems are reported before any test or scan runs.
+    find_claude()
     config = prepare_sandbox(project_root, get_config(project_root))
 
     project_files, graph = scan_project(project_root, config)
