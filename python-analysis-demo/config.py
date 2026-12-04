@@ -30,16 +30,16 @@ APP_FOLDER_NAME = "code-quality"
 PROJECT_CONFIG_NAME = ".code-quality.json"
 
 # Settings a project may change for itself. Anything that decides how
-# code is run (sandbox image, limits, timeouts of the LLM) stays with
-# the user, because the project's files are not trusted.
+# code is run or installed (sandbox image, dependency installation,
+# limits, LLM timeouts) stays with the user, because the project's files
+# are not trusted.
 PROJECT_SETTINGS = {
     "threshold": int,
     "max_attempts": int,
     "max_files_per_run": int,
     "severity_weights": dict,
     "test_timeout": int,
-    "project_test_timeout": int,
-    "install_project_dependencies": bool
+    "project_test_timeout": int
 }
 
 SEVERITIES = {"BLOCKER", "HIGH", "MEDIUM", "LOW", "INFO"}

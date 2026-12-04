@@ -7,6 +7,7 @@ import os
 import logging
 import tempfile
 from pathlib import Path
+from sandbox_image import prepare_sandbox
 from config import get_config, get_sonar_properties
 from validation import validate_test_code
 from file_manager import (
@@ -39,7 +40,7 @@ def apply_approved_code(
 ):
     logger.info("Starting approved code application.")
 
-    config = get_config(project_root)
+    config = prepare_sandbox(project_root, get_config(project_root))
     properties = get_sonar_properties()
 
     source_code = read_source_code(source_file_path)
@@ -200,7 +201,7 @@ def apply_approved_changes(changes, generated_tests, project_key, project_root):
 
     logger.info("Starting approved project change application.")
 
-    config = get_config(project_root)
+    config = prepare_sandbox(project_root, get_config(project_root))
     properties = get_sonar_properties()
 
     project_files, graph = scan_project(project_root, config)

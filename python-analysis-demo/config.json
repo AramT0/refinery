@@ -21,7 +21,8 @@
         "cpus": "0.5",
         "pids_limit": 64,
         "tmpfs_size": "64m",
-        "cleanup_timeout": 10
+        "cleanup_timeout": 10,
+        "build_timeout": 900
     },
     "max_project_files": 200,
     "max_files_per_run": 10,

@@ -1,0 +1,161 @@
+from unittest.mock import MagicMock, patch
+import pytest
+from config import SetupError
+from sandbox_image import (
+    clean_requirement,
+    collect_project_requirements,
+    get_dependency_image_tag,
+    prepare_sandbox
+)
+
+CONFIG = {
+    "install_project_dependencies": True,
+    "sandbox": {"image": "python-test-sandbox", "build_timeout": 60}
+}
+
+def write(root, relative_path, content):
+    path = root / relative_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+@pytest.mark.parametrize("line, expected", [
+    ("requests>=2.0", "requests>=2.0"),
+    ("numpy==1.26 ; python_version >= '3.10'", "numpy==1.26 ; python_version >= '3.10'"),
+    ("attrs[tests]", "attrs[tests]"),
+    ("pytest  # test runner", "pytest"),
+    ("# comment", None),
+    ("", None),
+    ("-e .", None),
+    ("--index-url https://example.com/simple", None),
+    ("./local-package", None),
+    ("pkg @ https://example.com/pkg.whl", None),
+    ("pkg @ file:///tmp/pkg", None),
+])
+def test_clean_requirement(line, expected):
+    assert clean_requirement(line) == expected
+
+def test_requirements_files_and_includes(tmp_path):
+    write(tmp_path, "requirements.txt", "requests==2.31\n-r requirements/base.txt\n-e .\n")
+    write(tmp_path, "requirements/base.txt", "attrs\n-r ../requirements.txt\n")
+    write(tmp_path, "requirements-dev.txt", "pytest-mock\n")
+
+    assert collect_project_requirements(tmp_path) == ["attrs", "pytest-mock", "requests==2.31"]
+
+def test_include_outside_project_ignored(tmp_path):
+    project = tmp_path / "project"
+    write(tmp_path, "secret.txt", "should-not-install\n")
+    write(project, "requirements.txt", "-r ../secret.txt\nrequests\n")
+
+    assert collect_project_requirements(project) == ["requests"]
+
+def test_pyproject_dependencies(tmp_path):
+    write(tmp_path, "pyproject.toml", """
+[project]
+name = "shop"
+dependencies = ["requests>=2", "pkg @ https://example.com/pkg.whl"]
+
+[project.optional-dependencies]
+test = ["pytest-mock"]
+docs = ["sphinx"]
+
+[dependency-groups]
+dev = ["freezegun", {include-group = "test"}]
+""")
+
+    assert collect_project_requirements(tmp_path) == ["freezegun", "pytest-mock", "requests>=2"]
+
+def test_invalid_pyproject_ignored(tmp_path):
+    write(tmp_path, "pyproject.toml", "[project\n")
+
+    assert collect_project_requirements(tmp_path) == []
+
+def test_image_tag_depends_on_requirements():
+    first = get_dependency_image_tag("python-test-sandbox", ["requests"])
+    second = get_dependency_image_tag("python-test-sandbox", ["requests==2.31"])
+
+    assert first.startswith("python-test-sandbox-deps:")
+    assert first != second
+    assert first == get_dependency_image_tag("python-test-sandbox", ["requests"])
+
+def docker(existing_images, build_returncode=0):
+    """Fake docker: 'image inspect' succeeds for existing_images, 'build' records the call."""
+    builds = []
+
+    def run(command, **kwargs):
+        if command[:3] == ["docker", "image", "inspect"]:
+            return MagicMock(returncode=0 if command[3] in existing_images else 1)
+
+        if command[:2] == ["docker", "build"]:
+            context = command[-1]
+            from pathlib import Path
+            builds.append({
+                "tag": command[command.index("-t") + 1],
+                "dockerfile": (Path(context) / "Dockerfile").read_text(encoding="utf-8"),
+                "requirements": (Path(context) / "requirements.txt").read_text(encoding="utf-8")
+                if (Path(context) / "requirements.txt").exists() else None
+            })
+            return MagicMock(returncode=build_returncode, stdout="pip output", stderr="error: no such package")
+
+        raise AssertionError(command)
+
+    return run, builds
+
+def test_no_requirements_uses_base_image(tmp_path):
+    run, builds = docker({"python-test-sandbox"})
+
+    with patch("sandbox_image.subprocess.run", side_effect=run):
+        config = prepare_sandbox(tmp_path, CONFIG)
+
+    assert config["sandbox"]["image"] == "python-test-sandbox"
+    assert builds == []
+
+def test_missing_base_image_built(tmp_path):
+    run, builds = docker(set())
+
+    with patch("sandbox_image.subprocess.run", side_effect=run):
+        prepare_sandbox(tmp_path, CONFIG)
+
+    assert builds[0]["tag"] == "python-test-sandbox"
+    assert "pytest" in builds[0]["dockerfile"]
+
+def test_dependency_image_built_once(tmp_path):
+    write(tmp_path, "requirements.txt", "requests==2.31\n")
+    run, builds = docker({"python-test-sandbox"})
+
+    with patch("sandbox_image.subprocess.run", side_effect=run):
+        config = prepare_sandbox(tmp_path, CONFIG)
+
+    tag = config["sandbox"]["image"]
+    assert tag.startswith("python-test-sandbox-deps:")
+    assert builds[0]["requirements"] == "requests==2.31\n"
+    assert "FROM python-test-sandbox" in builds[0]["dockerfile"]
+    assert builds[0]["dockerfile"].rstrip().endswith("USER 10001:10001")
+    # The caller's config is not changed.
+    assert CONFIG["sandbox"]["image"] == "python-test-sandbox"
+
+    run, builds = docker({"python-test-sandbox", tag})
+
+    with patch("sandbox_image.subprocess.run", side_effect=run):
+        assert prepare_sandbox(tmp_path, CONFIG)["sandbox"]["image"] == tag
+
+    assert builds == []
+
+def test_dependency_install_can_be_turned_off(tmp_path):
+    write(tmp_path, "requirements.txt", "requests\n")
+    run, builds = docker({"python-test-sandbox"})
+
+    with patch("sandbox_image.subprocess.run", side_effect=run):
+        config = prepare_sandbox(tmp_path, {**CONFIG, "install_project_dependencies": False})
+
+    assert config["sandbox"]["image"] == "python-test-sandbox"
+    assert builds == []
+
+def test_failed_build_explains_error(tmp_path):
+    write(tmp_path, "requirements.txt", "no-such-package\n")
+    run, _ = docker({"python-test-sandbox"}, build_returncode=1)
+
+    with (
+        patch("sandbox_image.subprocess.run", side_effect=run),
+        pytest.raises(SetupError, match="no such package")
+    ):
+        prepare_sandbox(tmp_path, CONFIG)

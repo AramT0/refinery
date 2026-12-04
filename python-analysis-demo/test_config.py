@@ -43,12 +43,17 @@ def test_project_settings_applied(tmp_path):
 
 def test_project_cannot_change_how_code_runs(tmp_path):
     # A project's files are not trusted, so it cannot pick the sandbox image.
-    write_json(tmp_path / ".code-quality.json", {"sandbox": {"image": "evil"}, "llm_timeout": 1})
+    write_json(tmp_path / ".code-quality.json", {
+        "sandbox": {"image": "evil"},
+        "llm_timeout": 1,
+        "install_project_dependencies": False
+    })
 
     config = get_config(tmp_path)
 
     assert config["sandbox"]["image"] == "python-test-sandbox"
     assert config["llm_timeout"] == 120
+    assert config["install_project_dependencies"] is True
 
 @pytest.mark.parametrize("settings", [
     {"threshold": "high"},
@@ -57,7 +62,6 @@ def test_project_cannot_change_how_code_runs(tmp_path):
     {"threshold": True},
     {"severity_weights": {"CRITICAL": 5}},
     {"severity_weights": {"LOW": -1}},
-    {"install_project_dependencies": "yes"},
 ])
 def test_invalid_project_settings(tmp_path, settings):
     write_json(tmp_path / ".code-quality.json", settings)

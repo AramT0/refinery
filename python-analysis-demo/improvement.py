@@ -9,6 +9,7 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+from sandbox_image import prepare_sandbox
 from config import get_sonar_properties, get_config
 from llm import (
     create_fix_prompt,
@@ -383,7 +384,7 @@ def improve_file(
     logger.info("Starting code improvement workflow.")
 
     properties = get_sonar_properties()
-    config = get_config(project_root)
+    config = prepare_sandbox(project_root, get_config(project_root))
 
     source_code = read_source_code(source_file_path)
 
@@ -878,7 +879,7 @@ def improve_project(project_root, project_key):
     logger.info("Starting project improvement workflow.")
 
     properties = get_sonar_properties()
-    config = get_config(project_root)
+    config = prepare_sandbox(project_root, get_config(project_root))
 
     project_files, graph = scan_project(project_root, config)
 
