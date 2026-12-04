@@ -82,6 +82,14 @@ find_api_breaks(original_code, candidate_code, used_names) -> list[str]
 - **Döngüsel importlar:** Hata sayılmaz, rapora bilgi olarak eklenir.
 - **Kullanılan adlar:** `used_names`, bağımlı modüllerin bu modülden import ettiği veya `module.name` biçiminde eriştiği adlardır.
 
+**Bilinen sınırlar (2.1 incelemesi):**
+
+- **İmza karşılaştırması katıdır.** Yalnızca bir tip anotasyonu ya da varsayılan değer değişse bile "changed" sayılır. Bu koruyucu yönde bir hatadır.
+- **Dataclass alanları denetlenmez.** `@dataclass` alanlarından üretilen `__init__` görmezden gelinir. Alan değişikliklerini sandbox testlerinin yakalaması gerekir.
+- **Yerel değişkenler yanlış eşleşebilir.** Bir yerel değişken, import edilmiş bir modülle aynı adı taşıyorsa (`cart = Cart()`, ardından `cart.total`), `total` yanlışlıkla "kullanılan ad" sayılabilir. Bu da yalnızca korumayı sıkılaştırır.
+- **Modül adı çakışmaları raporlanır.** `app.py` ile `src/app.py` gibi aynı modül adını alan dosyalarda ilki tutulur, diğeri `duplicate_modules` listesine yazılır. Kökteki `__init__.py` gibi import adı olmayan dosyalar `unnamed_files` listesine yazılır.
+- **Sözdizimi hatası olan orijinal dosya.** Orijinal dosya parse edilemiyorsa `extract_public_api` `SyntaxError` verir. Çağıran taraf (Aşama 2.4) bu dosyaları iyileştirme dışında bırakmalıdır. Bu dosyalar `parse_errors` listesindedir.
+
 **API uyumluluğu kuralı:** Başka bir proje dosyasının kullandığı bir ad aday kodda silinmişse ya da imzası değişmişse, o dosyanın adayı reddedilir. Kullanılmayan public adlar serbesttir.
 
 ### 4.3 SonarQube — `sonar.py` (genişletilir)

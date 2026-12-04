@@ -203,3 +203,52 @@ def test_star_import_protects_all_public_names():
     assert find_api_breaks(ORIGINAL_CODE, candidate_code, {"*"}) == [
         "removed: unused_helper"
     ]
+
+def test_src_package_and_root_init(tmp_path):
+    assert get_module_name("src/__init__.py", ["src", ""]) == "src"
+    assert get_module_name("__init__.py", [""]) is None
+
+    graph = create_project(tmp_path, {
+        "__init__.py": "",
+        "app.py": "X = 1\n"
+    })
+
+    assert graph.unnamed_files == ["__init__.py"]
+    assert list(graph.modules) == ["app"]
+
+def test_duplicate_module_names_reported(tmp_path):
+    graph = create_project(tmp_path, {
+        "app.py": "X = 1\n",
+        "src/app.py": "Y = 2\n"
+    })
+
+    assert graph.modules["app"] == "app.py"
+    assert graph.duplicate_modules == ["src/app.py"]
+
+def test_dynamic_import_by_function_name(tmp_path):
+    graph = create_project(tmp_path, {
+        "loader.py": "from importlib import import_module\nm = import_module('x')\n"
+    })
+
+    assert graph.dynamic_imports == ["loader.py"]
+
+def test_public_api_in_top_level_blocks():
+    source_code = (
+        "try:\n"
+        "    import ujson as json\n"
+        "except ImportError:\n"
+        "    import json\n"
+        "A, (B, C) = 1, (2, 3)\n"
+        "if True:\n"
+        "    def helper(x):\n"
+        "        inner = 1\n"
+        "        return x\n"
+    )
+
+    assert extract_public_api(source_code) == {
+        "json": "import",
+        "A": "variable",
+        "B": "variable",
+        "C": "variable",
+        "helper": "helper(x)"
+    }

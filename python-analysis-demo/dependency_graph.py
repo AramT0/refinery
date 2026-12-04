@@ -27,6 +27,8 @@ class DependencyGraph:
     used_names: dict[str, set[str]] = field(default_factory=dict)
 
     # Informational findings for the project report
+    duplicate_modules: list[str] = field(default_factory=list)
+    unnamed_files: list[str] = field(default_factory=list)
     cycles: list[list[str]] = field(default_factory=list)
     dynamic_imports: list[str] = field(default_factory=list)
     parse_errors: list[str] = field(default_factory=list)
@@ -49,6 +51,12 @@ def get_import_roots(project_root):
     return [""]
 
 def get_module_name(relative_path, import_roots):
+    """
+    Returns the import name of a file, e.g. "shop/cart.py" → "shop.cart".
+    Returns None for a file that has no import name, such as an
+    __init__.py placed directly in the project root.
+    """
+
     path = PurePosixPath(relative_path)
 
     for import_root in import_roots:
@@ -61,9 +69,14 @@ def get_module_name(relative_path, import_roots):
         if parts[-1] == "__init__":
             parts = parts[:-1]
 
+        # "src/__init__.py" makes "src" a package itself,
+        # so the next import root is tried.
+        if not parts:
+            continue
+
         return ".".join(parts)
 
-    return path.stem
+    return None
 
 def get_package_name(module_name, relative_path):
     # The package used as the starting point of relative imports.
@@ -128,8 +141,10 @@ def is_dynamic_import(node):
 
     function = node.func
 
+    # Covers "importlib.import_module(...)", "import_module(...)"
+    # after "from importlib import import_module" and "__import__(...)".
     if isinstance(function, ast.Name):
-        return function.id == "__import__"
+        return function.id in {"__import__", "import_module"}
 
     if isinstance(function, ast.Attribute):
         return function.attr == "import_module"
@@ -299,6 +314,24 @@ def build_dependency_graph(project_root, project_files):
 
     for relative_path in project_files.source_files:
         module_name = get_module_name(relative_path, import_roots)
+
+        if module_name is None:
+            logger.warning("File has no import name: %s", relative_path)
+            graph.unnamed_files.append(relative_path)
+            continue
+
+        # e.g. "app.py" and "src/app.py" both become "app".
+        # The first one is kept and the conflict is reported.
+        if module_name in graph.modules:
+            logger.warning(
+                "Module name %s is used by both %s and %s.",
+                module_name,
+                graph.modules[module_name],
+                relative_path
+            )
+            graph.duplicate_modules.append(relative_path)
+            continue
+
         graph.modules[module_name] = relative_path
 
     for module_name in graph.modules:
@@ -313,7 +346,10 @@ def build_dependency_graph(project_root, project_files):
         if tree is None:
             continue
 
-        module_name = get_module_name(relative_path, import_roots)
+        if relative_path in graph.unnamed_files + graph.duplicate_modules:
+            continue
+
+        module_name = get_module_name(relative_path, import_roots) or ""
         package_name = get_package_name(module_name, relative_path)
 
         imported_modules, used_names, has_dynamic_import = collect_file_imports(
@@ -367,16 +403,54 @@ def get_class_signature(node):
 
     return f"class {node.name}"
 
+def iter_module_level_statements(statements):
+    # Definitions inside top-level "if", "try" and "with" blocks are
+    # still module-level names, e.g. an import with a fallback:
+    #     try:
+    #         import ujson as json
+    #     except ImportError:
+    #         import json
+    # Function and class bodies are not entered.
+    for node in statements:
+        yield node
+
+        if isinstance(node, (ast.If, ast.With, ast.AsyncWith)):
+            yield from iter_module_level_statements(node.body)
+            yield from iter_module_level_statements(getattr(node, "orelse", []))
+
+        elif isinstance(node, ast.Try):
+            yield from iter_module_level_statements(node.body)
+            yield from iter_module_level_statements(node.orelse)
+            yield from iter_module_level_statements(node.finalbody)
+
+            for handler in node.handlers:
+                yield from iter_module_level_statements(handler.body)
+
+def get_assigned_names(target):
+    # Handles "A = 1" as well as "A, B = 1, 2" and "[A, B] = values".
+    if isinstance(target, ast.Name):
+        return [target.id]
+
+    if isinstance(target, (ast.Tuple, ast.List)):
+        names = []
+
+        for element in target.elts:
+            names.extend(get_assigned_names(element))
+
+        return names
+
+    return []
+
 def extract_public_api(source_code):
     """
-    Returns the top-level public names of a module and their signatures.
+    Returns the module-level public names of a module and their signatures.
     Names starting with "_" are private and are not included.
     """
 
     tree = ast.parse(source_code)
     public_api = {}
 
-    for node in tree.body:
+    for node in iter_module_level_statements(tree.body):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             public_api[node.name] = get_function_signature(node)
 
@@ -387,8 +461,8 @@ def extract_public_api(source_code):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
 
             for target in targets:
-                if isinstance(target, ast.Name):
-                    public_api[target.id] = "variable"
+                for name in get_assigned_names(target):
+                    public_api[name] = "variable"
 
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             # Imported names can be re-exported and used by other modules.
