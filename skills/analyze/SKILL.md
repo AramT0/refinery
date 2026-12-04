@@ -44,8 +44,8 @@ Analyze Python code using the code-quality MCP server and present the analysis r
 ## Project Root Resolution
 
 - Prefer the project root explicitly provided by the user.
-- Otherwise, identify the Git repository root when applicable.
-- Look for project markers such as .git, pyproject.toml, sonar-project.properties, and setup.py.
+- Otherwise, use the nearest directory, starting from the requested code and moving up, that contains a project marker: pyproject.toml, setup.py, setup.cfg, or sonar-project.properties.
+- Use the Git repository root only when no such marker is found. A repository can hold several projects, so its root is not always the project root.
 - If no project markers are found, use the current working directory only if it contains the source file (file mode) or the requested code (project mode) and represents the project.
 - If multiple project roots are plausible, ask the user to select one.
 - Do not assume that the source file's parent directory is the project root.

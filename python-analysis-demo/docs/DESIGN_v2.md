@@ -305,3 +305,15 @@ Her aşama ayrı commit olur. Her aşamanın sonunda unit testler çalıştırı
 - `analyze` Skill'i: istek proje, dizin ya da bağımlılık sorusuysa `analyze_project`, tek dosyaysa `analyze_code`. Proje çıktısında başarısız dosyalar, import ilişkileri, testsiz dosyalar ve döngüler.
 - `improve` Skill'i: proje modu için bütün durumlar, reddedilen adayların nedenleri, geri almalar. `review_required` akışında değişiklik seti bütün olarak onaylanır; kısmi onay yok, yük değiştirilmeden `apply_approved_changes`'a geçirilir.
 - Kök dizinde `README.md`, `python-analysis-demo/requirements.txt` ve `requirements-dev.txt`.
+- **Claude Code davranış testleri:** Her istem, yalnızca code-quality sunucusu yüklü yeni bir `claude -p` sürecinde, `external-multi-project` üzerinde çalıştırıldı.
+  1. "Bu projeyi analiz et" → `analyze` Skill'i, `analyze_project`. Proje skoru 85, dosya tablosu, import ilişkileri, testsiz dosyalar. ~40 sn.
+  2. "cart.py dosyasını analiz et" → `analyze_code`, aynı proje anahtarı, dosyada değişiklik yok.
+  3. "Bu projeyi iyileştir" → `improve_project` → `review_required`. 5 dosyanın diff'i gösterildi, hiçbir dosya yazılmadı, bütün set için onay istendi. Model, `rate == 0.0` → `not rate` değişikliğinin `None` için davranışı değiştirdiğini kendiliğinden belirtti. ~2 dk.
+  4. "Evet, onaylıyorum" (aynı oturum) → tek `apply_approved_changes` çağrısı, `completed`, 85 → 100. Gönderilen yük, `improve_project`'in döndürdüğüyle birebir aynıydı.
+- **Testlerle düzeltilen Skill ifadeleri:**
+  - Proje kökü: Git kökü yerine, koda en yakın proje işaretçisi olan dizin (pyproject.toml, setup.py, setup.cfg, sonar-project.properties). Bir repo birden çok proje barındırabilir.
+  - Üretilen testler: Model uzun testleri özetleyip kodu göstermemişti. Kural netleştirildi: kodun tamamı gösterilir, özet yalnızca kodun önüne eklenebilir. 3. test yeniden çalıştırıldı, 26 testin tamamı gösterildi.
+- **Sonraya kalan küçük motor notları:**
+  - İçi boş `__init__.py` dosyaları "testsiz" listesinde görünüyor.
+  - İçeriği aynı olan rapor yeniden yazılmadığı için dönen rapor yolu eski bir zaman damgası taşıyabiliyor.
+
