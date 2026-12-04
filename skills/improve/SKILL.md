@@ -285,6 +285,7 @@ Improve the quality of Python code using the code-quality MCP server while prese
 
 - Inspect the returned status, files, rejected_candidates, rollbacks, and backup_paths.
 - Files with changed set to true were written to disk during this run, whatever the final status is.
+- When known_test_failures is not empty, tell the user that these tests already failed on the current code before any change (for example tests that need the installed package), and that changes were only accepted if they added no new failures. List them briefly.
 - Handle known statuses according to the following rules:
 
 #### completed
@@ -334,6 +335,7 @@ Improve the quality of Python code using the code-quality MCP server while prese
 
 - Inform the user that the project's tests fail on the current code, so the operation was stopped before any change.
 - Do not bypass the failed tests.
+- Present failed_tests and the end of test_output, so the user can see why the tests fail.
 
 #### Rejected candidates and rollbacks
 

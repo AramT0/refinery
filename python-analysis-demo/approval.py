@@ -20,7 +20,7 @@ from file_manager import (
     find_changed_files
 )
 from analysis import run_analysis, run_project_analysis, scan_project
-from sandbox import run_project_tests
+from sandbox import run_project_tests, run_project_baseline, with_known_failures
 from improvement import (
     run_baseline_tests,
     validate_candidate,
@@ -280,14 +280,24 @@ def apply_approved_changes(changes, generated_tests, project_key, project_root, 
         if not validate_test_code(test_code):
             return rejected_result("invalid_tests", f"Invalid generated tests: {test_path}")
 
-    if not run_project_tests(
+    baseline = run_project_baseline(
         project_root,
         project_files,
         test_overrides,
         config["project_test_timeout"],
-        config["sandbox"]
-    ):
-        return rejected_result("baseline_failed", "Tests fail on the current code.")
+        config["sandbox"],
+        config.get("allow_known_test_failures", True)
+    )
+
+    if not baseline["ok"]:
+        failed = ", ".join(baseline["failed_tests"][:10]) or "see the test output"
+
+        return rejected_result(
+            "baseline_failed",
+            f"Tests fail on the current code: {failed}\n{baseline['output']}"
+        )
+
+    config = with_known_failures(config, baseline["known_failures"])
 
     candidates = {}
 

@@ -151,7 +151,7 @@ Only one run per project works at a time. Long runs send progress notifications,
 | `no_eligible_files` | The remaining failing files cannot be improved automatically. See `skipped_reason` (`parse_error`, `no_module_name`, `file_too_large`, ...). |
 | `rolled_back` | Changes made the result worse and were restored from backup. |
 | `source_changed` | Files changed during the run or after the review. Nothing from that step was written. |
-| `baseline_failed` | The project's tests fail on the current code, so nothing was changed. |
+| `baseline_failed` | The project's tests cannot run or nothing passes on the current code, so nothing was changed. `failed_tests` and `test_output` show why. |
 | `review_mismatch` | The payload passed to an `apply_*` tool is not the one that was reviewed. Nothing was written. |
 | `invalid_payload`, `invalid_tests`, `invalid_proposal`, `candidate_failed` | An approved change set no longer passes the checks. Nothing was written. |
 
@@ -192,6 +192,7 @@ Settings are read in three layers; later layers override earlier ones:
 | `test_generation_max_attempts` | 3 | Tries to generate passing tests for one file |
 | `test_timeout` / `project_test_timeout` | 30 / 120 | Seconds per sandbox test run |
 | `install_project_dependencies` | true | Build a sandbox image with the project's dependencies |
+| `allow_known_test_failures` | true | Accept tests that already fail before any change, as long as no new test fails |
 | `sandbox` | | Docker image name and memory, CPU, process and build-time limits |
 | `log_level` | DEBUG | Logs go to stderr |
 
@@ -229,7 +230,7 @@ Start with `check_setup`. It names the failing part and the fix.
 | `SonarQube rejected the token` | The token was revoked or mistyped. Create a new one. |
 | `Docker is not running` | Start Docker Desktop (or the Docker service) and try again. |
 | `Claude Code is not signed in` | Run `claude` in a terminal and sign in. If `claude` is not on the PATH of the MCP server, set `CLAUDE_PATH` to its full path. |
-| `baseline_failed` | The project's tests fail before any change. Run them yourself; if they need services or files outside the project, they cannot pass in the sandbox. |
+| `baseline_failed` | Read `failed_tests` and `test_output` in the result. Tests that need services or the network cannot pass in the sandbox. Tests that simply fail before any change are accepted as known failures (`known_test_failures`). |
 | Dependency image build fails | Check the project's `requirements*.txt`. Set `install_project_dependencies` to `false` to skip it. |
 | `Another ... is already working on this project` | Wait for the other run. A lock left by a crashed run is removed automatically. |
 | A tool call stops after a long time | Long runs report progress every few minutes. If your MCP client still times out, lower `max_files_per_run`. |

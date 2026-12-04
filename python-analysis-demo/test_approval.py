@@ -207,7 +207,8 @@ def run_approval(
             side_effect=analysis_results or [create_report(FIXED_SCORES)]
         )
     ):
-        result = apply_approved_changes(**payload)
+        with baseline_through("approval", mock_tests):
+            result = apply_approved_changes(**payload)
 
     return result, mock_tests, project_root
 
@@ -346,3 +347,20 @@ def test_v1_changed_code_refused(tmp_path):
 
     assert result["status"] == "review_mismatch"
     mock_sandbox.assert_not_called()
+
+
+def baseline_through(module, mock_tests):
+    """
+    Routes the baseline through the run_project_tests mock, so the tests
+    control it the same way and see it in call_args_list.
+    """
+
+    def baseline(root, files, overrides, timeout, sandbox, allow_known_failures):
+        return {
+            "ok": bool(mock_tests(root, files, overrides, timeout, sandbox)),
+            "known_failures": [],
+            "failed_tests": [],
+            "output": ""
+        }
+
+    return patch(f"{module}.run_project_baseline", side_effect=baseline)

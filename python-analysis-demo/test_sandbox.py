@@ -125,7 +125,7 @@ def test_project_tests_command(tmp_path):
     assert passed is True
     assert "--network" in command and "none" in command
     assert "PYTHONPATH=/app" in command
-    assert command[-3:] == ["-q", "-p", "no:cacheprovider"]
+    assert command[-4:] == ["-q", "-rfE", "-p", "no:cacheprovider"]
 
 def test_src_layout_python_path(tmp_path):
     assert get_python_path(tmp_path) == "/app"
@@ -246,3 +246,130 @@ def test_single_file_in_project_copy(tmp_path):
     assert seen["test"] is True
     assert any(part.startswith("PYTHONPATH=/app/shop") for part in seen["command"])
     assert "addopts=" in seen["command"]
+
+
+# ---------------------------------------------------------------------
+# Known failures
+# ---------------------------------------------------------------------
+
+SUITE_OUTPUT = (
+    "....F.F\n"
+    "FAILED tests/test_cart.py::test_version - importlib.metadata.PackageNotFoundError\n"
+    "FAILED tests/test_cart.py::test_meta[attrs] - PackageNotFoundError\n"
+    "2 failed, 120 passed in 3.2s\n"
+)
+
+def pytest_result(code, stdout=""):
+    return MagicMock(returncode=code, stdout=stdout, stderr="")
+
+def run_with(project_root, project_files, overrides, results, call):
+    cleanup = MagicMock(returncode=0, stderr="")
+    side_effect = []
+
+    for result in results:
+        side_effect += [result, cleanup]
+
+    with patch("sandbox.subprocess.run", side_effect=side_effect):
+        return call(project_root, project_files, overrides)
+
+def test_parse_pytest_output():
+    from sandbox import parse_pytest_output
+
+    failed, passed = parse_pytest_output(SUITE_OUTPUT + "ERROR tests/test_x.py::test_y - fixture\n")
+
+    assert failed == {
+        "tests/test_cart.py::test_version",
+        "tests/test_cart.py::test_meta[attrs]",
+        "tests/test_x.py::test_y"
+    }
+    assert passed == 120
+
+def test_baseline_accepts_known_failures(tmp_path):
+    from sandbox import run_project_baseline
+
+    project_root = tmp_path / "project"
+    project_files = create_project(project_root)
+
+    # Strict run fails, then the run with known failures passes.
+    baseline = run_with(
+        project_root, project_files, {},
+        [pytest_result(1, SUITE_OUTPUT), pytest_result(1, SUITE_OUTPUT)],
+        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, True)
+    )
+
+    assert baseline["ok"] is True
+    assert baseline["known_failures"] == [
+        "tests/test_cart.py::test_meta[attrs]",
+        "tests/test_cart.py::test_version"
+    ]
+
+def test_baseline_strict_when_disabled(tmp_path):
+    from sandbox import run_project_baseline
+
+    project_root = tmp_path / "project"
+    project_files = create_project(project_root)
+
+    baseline = run_with(
+        project_root, project_files, {},
+        [pytest_result(1, SUITE_OUTPUT)],
+        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, False)
+    )
+
+    assert baseline["ok"] is False
+    assert "tests/test_cart.py::test_version" in baseline["failed_tests"]
+    assert "120 passed" in baseline["output"]
+
+@pytest.mark.parametrize("code, output", [
+    (2, "ERROR tests/test_cart.py - ImportError\n1 error in 0.1s\n"),
+    (1, "FAILED tests/test_cart.py::test_a - x\n1 failed in 0.1s\n")
+])
+def test_baseline_never_accepts_errors_or_nothing_passing(tmp_path, code, output):
+    from sandbox import run_project_baseline
+
+    project_root = tmp_path / "project"
+    project_files = create_project(project_root)
+
+    baseline = run_with(
+        project_root, project_files, {},
+        [pytest_result(code, output)],
+        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, True)
+    )
+
+    assert baseline["ok"] is False
+
+def test_known_failures_allowed_but_new_ones_not(tmp_path):
+    from sandbox import with_known_failures
+
+    project_root = tmp_path / "project"
+    project_files = create_project(project_root)
+    config = with_known_failures(
+        {"sandbox": SANDBOX_CONFIG},
+        ["tests/test_cart.py::test_version", "tests/test_cart.py::test_meta[attrs]"]
+    )
+
+    def check(root, files, overrides):
+        return run_project_tests(root, files, overrides, 120, config["sandbox"])
+
+    assert run_with(project_root, project_files, {}, [pytest_result(1, SUITE_OUTPUT)], check) is True
+
+    new_failure = SUITE_OUTPUT.replace("2 failed", "3 failed") + "FAILED tests/test_cart.py::test_total - x\n"
+
+    assert run_with(project_root, project_files, {}, [pytest_result(1, new_failure)], check) is False
+
+def test_generated_tests_get_no_known_failures(tmp_path):
+    from sandbox import with_known_failures
+
+    project_root = tmp_path / "project"
+    project_files = create_project(project_root)
+    config = with_known_failures({"sandbox": SANDBOX_CONFIG}, ["tests_generated/test_shop_cart.py::test_x"])
+    overrides = {"tests_generated/test_shop_cart.py": "def test_x():\n    assert False\n"}
+
+    generated_output = "FAILED tests_generated/test_shop_cart.py::test_x - x\n1 failed in 0.1s\n"
+
+    passed = run_with(
+        project_root, project_files, overrides,
+        [pytest_result(0, "1 passed\n"), pytest_result(1, generated_output)],
+        lambda root, files, o: run_project_tests(root, files, o, 120, config["sandbox"])
+    )
+
+    assert passed is False

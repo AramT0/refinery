@@ -11,6 +11,8 @@ import shutil
 import tempfile
 import uuid
 import logging
+import re
+from dataclasses import dataclass
 from pathlib import Path
 from file_manager import write_source_code, resolve_project_path, read_source_code
 from project_scanner import discover_project_files, is_excluded_directory
@@ -26,6 +28,11 @@ logger = logging.getLogger(__name__)
 PYTEST_PASSED = 0
 PYTEST_TEST_FAILURES = {1, 2, 5}
 PYTEST_NO_TESTS = 5
+PYTEST_SOME_FAILED = 1
+
+# "FAILED tests/test_x.py::test_y - AssertionError" in pytest's summary
+FAILED_LINE = re.compile(r"^(FAILED|ERROR) (.+?)(?: - .*)?$")
+PASSED_COUNT = re.compile(r"(\d+) passed")
 
 # Generated tests live here in the sandbox copy; they are never written
 # into the user's project.
@@ -67,12 +74,39 @@ def build_docker_command(container_name, mount_dir, sandbox_config, pytest_args,
 
     return command
 
-def run_container(command, container_name, test_timeout, sandbox_config, no_tests_ok=False):
+@dataclass
+class TestRun:
+    """One pytest run in the sandbox."""
+
+    exit_code: int | None
+    output: str = ""
+    failed_tests: frozenset = frozenset()
+    passed_count: int = 0
+    ok: bool = False
+
+    def output_tail(self, max_lines=40):
+        return "\n".join(self.output.splitlines()[-max_lines:])
+
+def parse_pytest_output(output):
+    """Failed and errored test ids and the number of passed tests."""
+
+    failed_tests = set()
+
+    for line in output.splitlines():
+        match = FAILED_LINE.match(line.strip())
+
+        if match:
+            failed_tests.add(match.group(2))
+
+    passed = PASSED_COUNT.findall(output)
+
+    return frozenset(failed_tests), int(passed[-1]) if passed else 0
+
+def execute_container(command, container_name, test_timeout, sandbox_config):
     """
-    Runs the pytest container and returns True when all tests pass.
-    Failed tests, collection errors and timeouts return False.
-    "No tests collected" passes only when no_tests_ok is set.
-    Infrastructure errors (e.g. Docker is not running) raise RuntimeError.
+    Runs the pytest container and returns a TestRun (exit_code None on a
+    timeout). Infrastructure errors (e.g. Docker is not running) raise
+    RuntimeError.
     """
 
     logger.debug("Sandbox container name: %s", container_name)
@@ -88,29 +122,18 @@ def run_container(command, container_name, test_timeout, sandbox_config, no_test
         logger.debug("Sandbox return code: %s", result.returncode)
         logger.debug("Sandbox output:\n%s", result.stdout)
 
-        if result.returncode == PYTEST_PASSED:
-            logger.info("Sandbox tests passed successfully.")
-            return True
-        elif result.returncode == PYTEST_NO_TESTS and no_tests_ok:
-            logger.info("Sandbox collected no tests; nothing to break.")
-            return True
-        elif result.returncode in PYTEST_TEST_FAILURES:
-            logger.warning(
-                "Sandbox tests failed. Pytest return code: %s",
-                result.returncode
-            )
-            return False
-        else:
+        if result.returncode != PYTEST_PASSED and result.returncode not in PYTEST_TEST_FAILURES:
             raise RuntimeError(
                 f"Unexpected sandbox return code: {result.returncode}\n"
                 f"{result.stderr}"
             )
+
+        output = result.stdout or ""
+        failed_tests, passed_count = parse_pytest_output(output)
+
+        return TestRun(result.returncode, output, failed_tests, passed_count)
     except subprocess.TimeoutExpired:
-        logger.warning(
-            "Sandbox tests timed out after %s seconds.",
-            test_timeout
-        )
-        return False
+        return TestRun(None, f"Timed out after {test_timeout} seconds.")
     finally:
         logger.debug("Cleaning up sandbox container: %s", container_name)
         cleanup_result = subprocess.run(
@@ -125,6 +148,54 @@ def run_container(command, container_name, test_timeout, sandbox_config, no_test
                     f"Container cleanup failed. "
                     f"Return code: {cleanup_result.returncode}"
                 )
+
+def judge_run(run, no_tests_ok=False, known_failures=frozenset()):
+    """
+    True when all tests pass. "No tests collected" passes only with
+    no_tests_ok. Tests that already failed before any change (known
+    failures) may still fail, but nothing else may.
+    """
+
+    if run.exit_code is None:
+        logger.warning("Sandbox tests %s", run.output.lower())
+        return False
+
+    if run.exit_code == PYTEST_PASSED:
+        logger.info("Sandbox tests passed successfully.")
+        return True
+
+    if run.exit_code == PYTEST_NO_TESTS and no_tests_ok:
+        logger.info("Sandbox collected no tests; nothing to break.")
+        return True
+
+    if (
+        run.exit_code == PYTEST_SOME_FAILED
+        and known_failures
+        and run.failed_tests
+        and run.failed_tests <= known_failures
+    ):
+        logger.info(
+            "Sandbox tests passed except %s test(s) that already failed before any change.",
+            len(run.failed_tests)
+        )
+        return True
+
+    new_failures = sorted(run.failed_tests - known_failures)
+
+    logger.warning(
+        "Sandbox tests failed. Pytest return code: %s | New failures: %s\n%s",
+        run.exit_code,
+        new_failures[:20],
+        run.output_tail()
+    )
+    return False
+
+def run_container(command, container_name, test_timeout, sandbox_config, no_tests_ok=False):
+    """Runs the pytest container and returns True when all tests pass."""
+
+    run = execute_container(command, container_name, test_timeout, sandbox_config)
+
+    return judge_run(run, no_tests_ok)
 
 # ---------------------------------------------------------------------
 # Single file (v1.0)
@@ -271,7 +342,7 @@ def get_python_path(project_root):
 
     return "/app"
 
-def run_pytest(temp_dir, project_root, pytest_args, test_timeout, sandbox_config, no_tests_ok, python_path=None):
+def run_pytest(temp_dir, project_root, pytest_args, test_timeout, sandbox_config, no_tests_ok, python_path=None, known_failures=frozenset()):
     container_name = f"python-project-test-{uuid.uuid4().hex}"
 
     command = build_docker_command(
@@ -282,13 +353,91 @@ def run_pytest(temp_dir, project_root, pytest_args, test_timeout, sandbox_config
         environment={"PYTHONPATH": python_path or get_python_path(project_root)}
     )
 
-    return run_container(
-        command,
-        container_name,
+    run = execute_container(command, container_name, test_timeout, sandbox_config)
+    run.ok = judge_run(run, no_tests_ok, known_failures)
+
+    return run
+
+def with_known_failures(config, known_failures):
+    """
+    Remembers the tests that failed before any change for the rest of
+    the run; every later sandbox run of the project's suite allows them.
+    """
+
+    return {
+        **config,
+        "sandbox": {**config["sandbox"], "known_failures": sorted(known_failures)}
+    }
+
+def run_project_baseline(project_root, project_files, overrides, test_timeout, sandbox_config, allow_known_failures):
+    """
+    Runs the tests on the current code. Returns a dict:
+    ok, known_failures, failed_tests and output (the end of pytest's output).
+
+    Some tests fail in any sandbox, for example tests that read the
+    installed package's metadata. With allow_known_failures, failing
+    tests of the project's own suite are accepted as known failures when
+    other tests pass: a change may then not add any new failure. Errors
+    that stop the run (e.g. collection errors), a suite where no test
+    passes, and failing generated tests are never accepted.
+    """
+
+    ok, suite_run, generated_run = check_project_tests(
+        project_root,
+        project_files,
+        overrides,
         test_timeout,
         sandbox_config,
-        no_tests_ok=no_tests_ok
+        frozenset()
     )
+
+    if ok:
+        return {"ok": True, "known_failures": [], "failed_tests": [], "output": ""}
+
+    failed_run = generated_run or suite_run
+
+    if (
+        allow_known_failures
+        and generated_run is None
+        and suite_run is not None
+        and suite_run.exit_code == PYTEST_SOME_FAILED
+        and suite_run.failed_tests
+        and suite_run.passed_count > 0
+    ):
+        known_failures = suite_run.failed_tests
+
+        logger.warning(
+            "%s test(s) fail on the current code and are treated as known failures: %s",
+            len(known_failures),
+            sorted(known_failures)[:20]
+        )
+
+        # The generated tests have not run yet, because the suite failed first.
+        ok, _, generated_run = check_project_tests(
+            project_root,
+            project_files,
+            overrides,
+            test_timeout,
+            sandbox_config,
+            known_failures
+        )
+
+        if ok:
+            return {
+                "ok": True,
+                "known_failures": sorted(known_failures),
+                "failed_tests": [],
+                "output": ""
+            }
+
+        failed_run = generated_run or failed_run
+
+    return {
+        "ok": False,
+        "known_failures": [],
+        "failed_tests": sorted(failed_run.failed_tests)[:50] if failed_run else [],
+        "output": failed_run.output_tail() if failed_run else ""
+    }
 
 def run_project_tests(project_root, project_files, overrides, test_timeout, sandbox_config):
     """
@@ -300,47 +449,81 @@ def run_project_tests(project_root, project_files, overrides, test_timeout, sand
     addopts), so tests it excludes on purpose stay excluded. Generated
     tests run separately with the project's addopts cleared and must
     collect at least one test, so a project setting can never skip them
-    silently.
+    silently. Tests listed as known failures in sandbox_config may fail
+    in the project's suite (see run_project_baseline).
     """
-
-    generated_tests = sorted(
-        path for path in overrides
-        if path.startswith(f"{GENERATED_TESTS_DIR}/")
-    )
 
     logger.info(
         "Starting project sandbox tests. Overridden files: %s",
         sorted(overrides)
     )
 
+    known_failures = frozenset(sandbox_config.get("known_failures", ()))
+
+    ok, _, _ = check_project_tests(
+        project_root,
+        project_files,
+        overrides,
+        test_timeout,
+        sandbox_config,
+        known_failures
+    )
+
+    return ok
+
+def check_project_tests(project_root, project_files, overrides, test_timeout, sandbox_config, known_failures):
+    """Returns (ok, suite_run, generated_run); a run that did not happen is None."""
+
+    generated_tests = sorted(
+        path for path in overrides
+        if path.startswith(f"{GENERATED_TESTS_DIR}/")
+    )
+
     if not project_files.test_files and not generated_tests:
         logger.info("The project has no tests to run.")
-        return True
+        return True, None, None
+
+    suite_run = None
 
     with tempfile.TemporaryDirectory() as temp_dir:
         copy_project(project_root, project_files, overrides, temp_dir)
 
         if project_files.test_files:
-            suite_args = ["-q"]
+            # -rfE lists every failed and errored test in the summary,
+            # whatever the project's own -r option says.
+            suite_args = ["-q", "-rfE"]
 
             # The generated tests get their own run below.
             if generated_tests:
                 suite_args += ["--ignore", GENERATED_TESTS_DIR]
 
-            if not run_pytest(temp_dir, project_root, suite_args, test_timeout, sandbox_config, no_tests_ok=True):
-                return False
-
-        if generated_tests:
-            return run_pytest(
+            suite_run = run_pytest(
                 temp_dir,
                 project_root,
-                ["-q", "-o", "addopts=", *generated_tests],
+                suite_args,
+                test_timeout,
+                sandbox_config,
+                no_tests_ok=True,
+                known_failures=known_failures
+            )
+
+            if not suite_run.ok:
+                return False, suite_run, None
+
+        if generated_tests:
+            # Generated tests have no known failures: they must all pass.
+            generated_run = run_pytest(
+                temp_dir,
+                project_root,
+                ["-q", "-rfE", "-o", "addopts=", *generated_tests],
                 test_timeout,
                 sandbox_config,
                 no_tests_ok=False
             )
 
-        return True
+            return generated_run.ok, suite_run, generated_run
+
+        return True, suite_run, None
 
 def run_single_file_in_project(source_code, source_file_path, test_file_path, test_timeout, sandbox_config, project_root):
     root_path = Path(project_root).resolve()
@@ -378,4 +561,4 @@ def run_single_file_in_project(source_code, source_file_path, test_file_path, te
             sandbox_config,
             no_tests_ok=False,
             python_path=python_path
-        )
+        ).ok

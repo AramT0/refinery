@@ -332,7 +332,8 @@ def run_improve_project(
         patch("improvement.call_llm", side_effect=llm_responses) as mock_llm,
         patch("improvement.generate_tests", side_effect=generated_tests or []) as mock_generate
     ):
-        result = improve_project(str(project_root), "shop")
+        with baseline_through("improvement", mock_tests):
+            result = improve_project(str(project_root), "shop")
 
     return result, mock_llm, mock_generate, mock_tests, project_root
 
@@ -466,3 +467,20 @@ def test_large_file_skipped(tmp_path):
 
     assert skipped["shop/cart.py"] == "file_too_large"
     assert "shop/cart.py" not in targets
+
+
+def baseline_through(module, mock_tests):
+    """
+    Routes the baseline through the run_project_tests mock, so the tests
+    control it the same way and see it in call_args_list.
+    """
+
+    def baseline(root, files, overrides, timeout, sandbox, allow_known_failures):
+        return {
+            "ok": bool(mock_tests(root, files, overrides, timeout, sandbox)),
+            "known_failures": [],
+            "failed_tests": [],
+            "output": ""
+        }
+
+    return patch(f"{module}.run_project_baseline", side_effect=baseline)

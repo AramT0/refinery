@@ -25,6 +25,8 @@ Release preparation: the engine is meant to be installed by other people now.
 - **Data files** (fixtures, CSV, JSON; up to 1 MB each, no dotfiles) are copied into the sandbox.
 - **Single-file mode** runs in a copy of the whole project.
 - **Linux:** the sandbox copy is made readable for the container user.
+- **Known test failures.** Tests that already fail on the current code (for example tests that read the installed package's metadata) are recorded as known failures when other tests pass. A change may not add any new failure; generated tests get no such allowance. Turn it off with `allow_known_test_failures: false`.
+- **`baseline_failed` explains itself** with the failing tests and the end of pytest's output.
 
 ### Files
 - **Encodings.** Files are read with Python's encoding rules (BOM, coding declaration) and written back in the same encoding. Unreadable files are reported instead of stopping the run.
@@ -38,9 +40,11 @@ Release preparation: the engine is meant to be installed by other people now.
 - **Every run writes its own report file.**
 
 ### Fixes
+Found by running the engine on python-attrs/attrs:
 - v1 rollback compares the penalty, since the score stops at 0.
 - SonarQube's legacy `severity` field is scored when `impacts` is missing.
 - Empty modules (such as an empty `__init__.py`) are not listed as untested.
+- Modules tested through their package (`import attr; attr.asdict(...)`) count as tested.
 
 ### Upgrading from 2.6
 - Re-register or reconnect the `code-quality` MCP server, and copy the updated Skills to `~/.claude/skills/`.

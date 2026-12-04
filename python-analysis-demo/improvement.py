@@ -22,7 +22,13 @@ from llm import (
 )
 from validation import validate_code, validate_test_code
 from review_token import create_file_review_id, create_project_review_id
-from sandbox import run_sandbox_tests, run_project_tests, GENERATED_TESTS_DIR
+from sandbox import (
+    run_sandbox_tests,
+    run_project_tests,
+    run_project_baseline,
+    with_known_failures,
+    GENERATED_TESTS_DIR
+)
 from analysis import run_analysis, run_project_analysis, scan_project
 from dependency_graph import extract_public_api, find_api_breaks
 from file_manager import (
@@ -842,6 +848,9 @@ def create_project_result(status, config, initial_report=None, report=None, deta
 
     return {
         "status": status,
+        # Tests that already failed before any change; changes were
+        # only accepted if they did not add new failures.
+        "known_test_failures": config["sandbox"].get("known_failures", []),
         "initial_project_score": initial_report["project_score"] if initial_report else None,
         "final_project_score": report["project_score"] if report else None,
         "passed": report["passed"] if report else False,
@@ -965,17 +974,23 @@ def improve_project(project_root, project_key):
     project_files, graph = scan_project(project_root, config)
 
     report_progress("Running the project's tests on the current code.")
-    baseline_passed = run_project_tests(
+    baseline = run_project_baseline(
         project_root,
         project_files,
         {},
         config["project_test_timeout"],
-        config["sandbox"]
+        config["sandbox"],
+        config.get("allow_known_test_failures", True)
     )
 
-    if not baseline_passed:
+    if not baseline["ok"]:
         logger.warning("Workflow stopped because baseline tests failed.")
-        return create_project_result("baseline_failed", config)
+        result = create_project_result("baseline_failed", config)
+        result["failed_tests"] = baseline["failed_tests"]
+        result["test_output"] = baseline["output"]
+        return result
+
+    config = with_known_failures(config, baseline["known_failures"])
 
     start_manifest = create_manifest(project_root, project_files.source_files)
 
