@@ -9,7 +9,7 @@ def test_approval_source_changed(tmp_path):
     modified_code = "def add(a, b):\n    return a - b\n"
 
     source_file = tmp_path / "example.py"
-    source_file.write_text(modified_code, encoding="utf-8")
+    source_file.write_text(modified_code, encoding="utf-8", newline="")
 
     original_hash = calculate_code_hash(original_code)
 
@@ -51,7 +51,7 @@ def test_approval_success(tmp_path):
     )
 
     source_file = tmp_path / "example.py"
-    source_file.write_text(original_code, encoding="utf-8")
+    source_file.write_text(original_code, encoding="utf-8", newline="")
 
     original_hash = calculate_code_hash(original_code)
 

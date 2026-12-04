@@ -65,3 +65,55 @@ def test_maximum_attempts(tmp_path):
         assert source_file.read_text(
             encoding="utf-8"
         ) == original_code
+
+def test_llm_failure_counts_as_attempt(tmp_path):
+    import subprocess
+
+    source_file = tmp_path / "example.py"
+    source_file.write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+
+    config = {"max_attempts": 2, "llm_timeout": 120}
+    report = {"score": 98, "passed": False}
+
+    with (
+        patch("main.run_baseline_tests", return_value=True),
+        patch("main.run_analysis", return_value=report),
+        patch("main.create_fix_prompt", return_value="Fix code"),
+        patch(
+            "main.call_llm",
+            side_effect=subprocess.TimeoutExpired(cmd="claude", timeout=120)
+        ) as mock_llm,
+        patch("main.validate_candidate") as mock_validation
+    ):
+        result = run_improvement(
+            str(source_file), "llm-failure-test", str(tmp_path),
+            {}, config, str(tmp_path / "test_example.py"), "existing"
+        )
+
+    assert result["status"] == "max_attempts_reached"
+    assert mock_llm.call_count == 2
+    mock_validation.assert_not_called()
+
+
+def test_rollbacks_reported(tmp_path):
+    source_file = tmp_path / "example.py"
+    source_file.write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+
+    config = {"max_attempts": 1, "llm_timeout": 120}
+    report = {"score": 98, "passed": False}
+
+    with (
+        patch("main.run_baseline_tests", return_value=True),
+        patch("main.run_analysis", return_value=report),
+        patch("main.create_fix_prompt", return_value="Fix code"),
+        patch("main.call_llm", return_value="def add(a, b):\n    return a + b\n"),
+        patch("main.validate_candidate", return_value="validated"),
+        patch("main.apply_and_analyze", return_value=("rolled_back", report))
+    ):
+        result = run_improvement(
+            str(source_file), "rollback-report-test", str(tmp_path),
+            {}, config, str(tmp_path / "test_example.py"), "existing"
+        )
+
+    assert result["status"] == "max_attempts_reached"
+    assert result["rollbacks"] == 1

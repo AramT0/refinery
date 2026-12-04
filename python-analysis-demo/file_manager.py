@@ -8,12 +8,15 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 def read_source_code(source_file_path):
-    with open(source_file_path, "r", encoding="utf-8") as file:
+    # newline="" keeps the original line endings (LF or CRLF),
+    # so the hash reflects the exact file content on disk.
+    with open(source_file_path, "r", encoding="utf-8", newline="") as file:
         source_code = file.read()
         return source_code
 
 def write_source_code(source_file_path, source_code):
-    with open(source_file_path, "w", encoding="utf-8") as file:
+    # newline="" prevents Windows from converting LF to CRLF.
+    with open(source_file_path, "w", encoding="utf-8", newline="") as file:
         file.write(source_code)
 
     logger.debug(
@@ -87,6 +90,14 @@ def restore_backup(backup_path, source_file_path):
         "Source code restored from backup: %s",
         backup_path
     )
+
+def match_line_endings(new_code, reference_code):
+    normalized_code = new_code.replace("\r\n", "\n")
+
+    if "\r\n" in reference_code:
+        return normalized_code.replace("\n", "\r\n")
+
+    return normalized_code
 
 def calculate_code_hash(source_code):
     return hashlib.sha256(

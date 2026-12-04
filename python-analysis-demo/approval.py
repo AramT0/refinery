@@ -1,6 +1,7 @@
 import os
 import logging
 import tempfile
+from pathlib import Path
 from config import get_config, get_sonar_properties
 from validation import validate_test_code
 from file_manager import (
@@ -40,7 +41,9 @@ def apply_approved_code(
             "applied": False
         }
 
-    if not validate_test_code(generated_tests):
+    module_name = Path(source_file_path).stem
+
+    if not validate_test_code(generated_tests, module_name):
         return {
             "status": "invalid_tests",
             "applied": False

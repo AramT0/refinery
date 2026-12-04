@@ -1,6 +1,8 @@
 import logging
 import os
+import subprocess
 import tempfile
+from pathlib import Path
 from config import get_sonar_properties, get_config
 from llm import create_fix_prompt, call_llm, generate_tests
 from validation import validate_test_code
@@ -17,6 +19,13 @@ from workflow import (
 )
 
 logger = logging.getLogger(__name__)
+
+# A failed or timed-out LLM request counts as a failed attempt
+# instead of stopping the whole workflow.
+LLM_ERRORS = (
+    subprocess.CalledProcessError,
+    subprocess.TimeoutExpired
+)
 
 def prepare_test_file(
     source_code,
@@ -43,15 +52,21 @@ def prepare_test_file(
             max_attempts
         )
 
-        test_code = generate_tests(
-            source_code,
-            source_file_path,
-            config["llm_timeout"]
-        )
+        try:
+            test_code = generate_tests(
+                source_code,
+                source_file_path,
+                config["llm_timeout"]
+            )
+        except LLM_ERRORS:
+            logger.warning("Test generation request failed.")
+            continue
 
         logger.debug("Generated test code: %r", test_code)
 
-        if not validate_test_code(test_code):
+        module_name = Path(source_file_path).stem
+
+        if not validate_test_code(test_code, module_name):
             continue
 
         test_file_path = os.path.join(
@@ -73,7 +88,8 @@ def create_workflow_result(
     report,
     attempt,
     max_attempts,
-    test_origin
+    test_origin,
+    rollbacks=0
 ):
     return {
         "status": status,
@@ -83,6 +99,7 @@ def create_workflow_result(
         "attempts": attempt,
         "max_attempts": max_attempts,
         "test_origin": test_origin,
+        "rollbacks": rollbacks,
         "report": report
     }
 
@@ -97,6 +114,7 @@ def run_improvement(
 ):
     max_attempts = config["max_attempts"]
     attempt = 0
+    rollbacks = 0
 
     source_code = read_source_code(source_file_path)
 
@@ -145,10 +163,14 @@ def run_improvement(
 
         prompt = create_fix_prompt(source_code, report)
 
-        corrected_code = call_llm(
-            prompt,
-            config["llm_timeout"]
-        )
+        try:
+            corrected_code = call_llm(
+                prompt,
+                config["llm_timeout"]
+            )
+        except LLM_ERRORS:
+            logger.warning("Correction request failed.")
+            continue
 
         validation_status = validate_candidate(
             corrected_code,
@@ -204,8 +226,12 @@ def run_improvement(
                 None,
                 attempt,
                 max_attempts,
-                test_origin
+                test_origin,
+                rollbacks
             )
+
+        if application_status == "rolled_back":
+            rollbacks += 1
 
     if report["passed"]:
         if attempt == 0:
@@ -229,7 +255,8 @@ def run_improvement(
         report,
         attempt,
         max_attempts,
-        test_origin
+        test_origin,
+        rollbacks
     )
 
 def main(

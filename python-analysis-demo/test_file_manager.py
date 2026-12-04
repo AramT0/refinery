@@ -195,3 +195,22 @@ def test_same_filename_backup(tmp_path):
     )
 
     assert len(backups) == 2
+
+def test_line_endings_preserved_on_write(tmp_path):
+
+    from file_manager import read_source_code, write_source_code
+
+    source = tmp_path / "example.py"
+
+    write_source_code(str(source), "x = 1\ny = 2\n")
+
+    assert source.read_bytes() == b"x = 1\ny = 2\n"
+    assert read_source_code(str(source)) == "x = 1\ny = 2\n"
+
+
+def test_match_crlf_line_endings():
+
+    from file_manager import match_line_endings
+
+    assert match_line_endings("x = 1\ny = 2\n", "a = 1\r\n") == "x = 1\r\ny = 2\r\n"
+    assert match_line_endings("x = 1\r\ny = 2\r\n", "a = 1\n") == "x = 1\ny = 2\n"

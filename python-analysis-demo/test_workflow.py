@@ -67,7 +67,7 @@ def test_quality_score_rollback(tmp_path, monkeypatch):
     )
 
     source_file = tmp_path / "example.py"
-    source_file.write_text(original_code, encoding="utf-8")
+    source_file.write_text(original_code, encoding="utf-8", newline="")
 
     original_hash = calculate_code_hash(original_code)
 
@@ -117,14 +117,16 @@ def test_source_hash_mismatch(tmp_path):
 
     source_file.write_text(
         original_code,
-        encoding="utf-8"
+        encoding="utf-8",
+        newline=""
     )
 
     original_hash = calculate_code_hash(original_code)
 
     source_file.write_text(
         modified_code,
-        encoding="utf-8"
+        encoding="utf-8",
+        newline=""
     )
 
     project_key = "hash-mismatch-test"

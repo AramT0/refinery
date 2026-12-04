@@ -50,3 +50,29 @@ class Calculator:
         assert 1 + 2 == 3
 """
     assert validate_test_code(test_code) is False
+
+def test_async_test_function():
+    test_code = """
+async def test_add():
+    assert 1 + 2 == 3
+"""
+    assert validate_test_code(test_code) is True
+
+
+def test_module_import_required():
+    test_code = """
+def test_add():
+    assert True
+"""
+    assert validate_test_code(test_code, "calculator") is False
+
+
+def test_module_import_accepted():
+    test_code = """
+from calculator import add
+
+def test_add():
+    assert add(1, 2) == 3
+"""
+    assert validate_test_code(test_code, "calculator") is True
+    assert validate_test_code("import calculator\n\ndef test_x():\n    pass\n", "calculator") is True

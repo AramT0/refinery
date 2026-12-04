@@ -8,7 +8,8 @@ from file_manager import (
     write_source_code,
     calculate_code_hash,
     create_backup_file,
-    restore_backup
+    restore_backup,
+    match_line_endings
 )
 from sonar import (
     run_sonar_scan,
@@ -131,7 +132,7 @@ def apply_and_analyze(
     try:
         write_source_code(
             source_file_path,
-            proposed_code
+            match_line_endings(proposed_code, current_code)
         )
 
         new_report = run_analysis(

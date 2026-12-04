@@ -3,6 +3,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+TEST_FUNCTION_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
+
 def validate_code(source_code):
     try:
         ast.parse(source_code)
@@ -16,7 +18,35 @@ def validate_code(source_code):
         )
         return False
 
-def validate_test_code(test_code):
+def has_test_function(tree):
+    for node in tree.body:
+        if isinstance(node, TEST_FUNCTION_TYPES):
+            if node.name.startswith("test_"):
+                return True
+
+        if isinstance(node, ast.ClassDef):
+            if node.name.startswith("Test"):
+                for method in node.body:
+                    if isinstance(method, TEST_FUNCTION_TYPES):
+                        if method.name.startswith("test_"):
+                            return True
+
+    return False
+
+def imports_module(tree, module_name):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == module_name:
+                    return True
+
+        if isinstance(node, ast.ImportFrom):
+            if node.module == module_name:
+                return True
+
+    return False
+
+def validate_test_code(test_code, module_name=None):
     try:
         tree = ast.parse(test_code)
     except SyntaxError as error:
@@ -27,19 +57,17 @@ def validate_test_code(test_code):
         )
         return False
 
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef):
-            if node.name.startswith("test_"):
-                logger.info("Test code validation passed.")
-                return True
+    if not has_test_function(tree):
+        logger.warning("No test functions found in generated code.")
+        return False
 
-        if isinstance(node, ast.ClassDef):
-            if node.name.startswith("Test"):
-                for method in node.body:
-                    if isinstance(method, ast.FunctionDef):
-                        if method.name.startswith("test_"):
-                            logger.info("Test code validation passed.")
-                            return True
+    # Tests that never import the module under test cannot verify it.
+    if module_name is not None and not imports_module(tree, module_name):
+        logger.warning(
+            "Generated tests do not import the module under test: %s",
+            module_name
+        )
+        return False
 
-    logger.warning("No test functions found in generated code.")
-    return False
+    logger.info("Test code validation passed.")
+    return True

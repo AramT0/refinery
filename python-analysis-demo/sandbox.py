@@ -8,6 +8,15 @@ from file_manager import write_source_code
 
 logger = logging.getLogger(__name__)
 
+# Pytest exit codes:
+# 0 = all tests passed
+# 1 = some tests failed
+# 2 = collection error (e.g. the code under test cannot be imported)
+# 5 = no tests were collected
+# Other codes (3, 4, Docker errors) indicate an infrastructure problem.
+PYTEST_PASSED = 0
+PYTEST_TEST_FAILURES = {1, 2, 5}
+
 def run_sandbox_tests(source_code, source_file_path, test_file_path, test_timeout, sandbox_config):
     container_name = f"python-test-{uuid.uuid4().hex}"
 
@@ -48,23 +57,28 @@ def run_sandbox_tests(source_code, source_file_path, test_file_path, test_timeou
             )
 
             logger.debug("Sandbox return code: %s", result.returncode)
+            logger.debug("Sandbox output:\n%s", result.stdout)
 
-            if result.returncode == 0:
+            if result.returncode == PYTEST_PASSED:
                 logger.info("Sandbox tests passed successfully.")
                 return True
-            elif result.returncode == 1:
-                logger.warning("Sandbox tests failed.")
+            elif result.returncode in PYTEST_TEST_FAILURES:
+                logger.warning(
+                    "Sandbox tests failed. Pytest return code: %s",
+                    result.returncode
+                )
                 return False
             else:
                 raise RuntimeError(
-                    f"Unexpected sandbox return code: {result.returncode}"
+                    f"Unexpected sandbox return code: {result.returncode}\n"
+                    f"{result.stderr}"
                 )
         except subprocess.TimeoutExpired:
-            logger.error(
+            logger.warning(
                 "Sandbox tests timed out after %s seconds.",
                 test_timeout
             )
-            raise
+            return False
         finally:
             logger.debug("Cleaning up sandbox container: %s", container_name)
             cleanup_result = subprocess.run(
