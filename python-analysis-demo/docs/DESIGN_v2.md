@@ -113,7 +113,8 @@ find_api_breaks(original_code, candidate_code, used_names) -> list[str]
 
 ### 4.4 Puanlama — `scoring.py` (genişletilir)
 
-- **Dosya skoru:** v1.0 formülü aynen kullanılır, yani `100 - ceza` (en düşük 0).
+- **Dosya skoru:** v1.0 formülü aynen kullanılır, yani `100 - ceza` (en düşük 0). Bir issue'nun birden fazla etkisi varsa (örn. HIGH güvenilirlik + HIGH bakım) her etki ayrı cezalandırılır.
+- **Eşik: 96** (önceden 99). Anlamı: MEDIUM veya daha ağır sorun yok, en fazla 2 LOW. 99'da tek bir LOW issue bile LLM çağrısı başlatıyordu; proje modunda bu, önemsiz sorunlar için çok sayıda çağrı demek.
 - **Proje skoru:** Kaynak dosya skorlarının ortalaması, aşağı yuvarlanmış. Böylece herhangi bir dosyada sorun varsa proje skoru 100 görünmez (100, 100, 100, 98 → 99,5 → 99).
 - **Proje geçti mi:** Tüm kaynak dosyalar eşiğin üzerindeyse geçer. Ortalama, tek bir kötü dosyayı gizleyebileceği için tek başına yeterli sayılmaz.
 - **Geri alma kriteri:** Projenin **toplam cezası** artarsa geri alınır. Bu, v1.0'daki "skor düştü" kuralının proje karşılığıdır.

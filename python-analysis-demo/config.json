@@ -1,5 +1,5 @@
 {
-    "threshold": 99,
+    "threshold": 96,
     "max_attempts": 3,
     "max_wait_time": 60,
     "api_timeout": 10,
