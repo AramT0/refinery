@@ -1,0 +1,26 @@
+#!/bin/sh
+# Starts the code-quality MCP server through engine/launcher.py.
+# Picks CODE_QUALITY_PYTHON, or the first Python 3.12+ on PATH. With no
+# such Python, any Python runs the launcher so it can report the problem.
+
+LAUNCHER="$(dirname "$0")/../engine/launcher.py"
+
+if [ -n "$CODE_QUALITY_PYTHON" ]; then
+    exec "$CODE_QUALITY_PYTHON" "$LAUNCHER" "$@"
+fi
+
+for candidate in python3.13 python3.12 python3 python; do
+    if command -v "$candidate" >/dev/null 2>&1 &&
+        "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)' >/dev/null 2>&1; then
+        exec "$candidate" "$LAUNCHER" "$@"
+    fi
+done
+
+for candidate in python3 python; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+        exec "$candidate" "$LAUNCHER" "$@"
+    fi
+done
+
+echo "code-quality: Python 3.12 or newer was not found. Install it, or set CODE_QUALITY_PYTHON to its path." >&2
+exit 1

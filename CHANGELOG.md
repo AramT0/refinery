@@ -7,7 +7,8 @@ Release preparation: the engine is meant to be installed by other people now.
 ### Claude Code plugin
 - **Installed as a plugin.** The repository is a plugin marketplace (`.claude-plugin/marketplace.json`) with one plugin, `code-quality`, in `plugins/code-quality`. It brings the MCP server and the Skills, which are now called `/code-quality:analyze` and `/code-quality:improve`.
 - **Settings in Claude Code.** The SonarQube token and URL are plugin settings, asked for during the install; the token is kept in the system's secure credential store.
-- **Python environment.** A SessionStart hook creates a virtual environment in the plugin's data folder and installs the requirements; it runs again only when they change. Needs Python 3.12+ on `PATH` or `CODE_QUALITY_PYTHON`. In the very first session the server is not ready in time; reconnect it with `/mcp`.
+- **Python environment.** The server's launcher creates a virtual environment in the plugin's data folder and installs the requirements; it does so again only when they change. Needs Python 3.12+ on `PATH` or `CODE_QUALITY_PYTHON`.
+- **Works in the first session.** While the environment is prepared, the launcher already answers Claude Code and offers a `check_setup` that reports the progress or the reason for a failure; then it switches to the real server, whose tools appear in the same session. Before, the first session's server failed and Claude Code did not retry it for 15 minutes.
 - The engine moved from `python-analysis-demo/` to `plugins/code-quality/engine/`, the Skills to `plugins/code-quality/skills/`.
 - MIT license.
 

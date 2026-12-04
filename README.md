@@ -77,9 +77,9 @@ To change them later, run `/plugin`, open **code-quality** and choose **Configur
 
 ### 3. First start
 
-The plugin needs Python 3.12 or newer on your `PATH` (as `python3.12`, `python3`, `python` or `py`). At the start of the first session, it creates its own Python environment in the plugin's data folder and installs its dependencies. This takes about half a minute, once.
+The plugin needs Python 3.12 or newer on your `PATH` (as `python3.12`, `python3` or `python`, or through the `py` launcher on Windows). The first time its MCP server starts, it creates its own Python environment in the plugin's data folder and installs its dependencies. This takes about half a minute, once.
 
-The MCP server cannot start before that environment exists, so in that very first session its tools are missing: run `/mcp` and reconnect **plugin:code-quality:engine**, or start a new session. Claude also tells you this when it happens.
+Meanwhile the server is already connected and offers only `check_setup`, which says that it is still preparing. When the environment is ready, the real tools appear in the same session by themselves.
 
 If Python is installed under another name, set `CODE_QUALITY_PYTHON` to its full path before starting Claude Code.
 
@@ -224,7 +224,8 @@ Start with `check_setup`. It names the failing part and the fix.
 | `SONAR_TOKEN is not configured` | Create a token in SonarQube (My Account → Security) and enter it in the plugin settings (`/plugin` → code-quality → Configure). |
 | `SonarQube is not reachable` | Start it with `docker compose up -d` and wait until <http://localhost:9000> shows the login page. For another server, change the SonarQube URL in the plugin settings. |
 | `SonarQube rejected the token` | The token was revoked or mistyped. Create a new one. |
-| The code-quality tools are missing in the first session | The plugin was still installing its Python environment. Run `/mcp` and reconnect plugin:code-quality:engine, or start a new session. |
+| Only `check_setup` is available, and it says the environment is being prepared | First start: wait about half a minute; the other tools appear by themselves. |
+| `check_setup` says the server could not start | It names the reason, such as a missing Python 3.12+ or a failed dependency install. Fix it, then run `/mcp` and reconnect plugin:code-quality:engine, or start a new session. |
 | `Python 3.12 or newer was not found` | Install Python 3.12+, or set `CODE_QUALITY_PYTHON` to the full path of a Python 3.12+ executable, then start a new session. |
 | `Docker is not running` | Start Docker Desktop (or the Docker service) and try again. |
 | `Claude Code is not signed in` | Run `claude` in a terminal and sign in. If `claude` is not on the PATH of the MCP server, set `CLAUDE_PATH` to its full path. |
@@ -275,9 +276,10 @@ external-multi-project/           Sample project with known issues, used by the 
 plugins/code-quality/             The plugin
   .claude-plugin/plugin.json      Name, version, settings (SonarQube token and URL)
   .mcp.json                       The MCP server
-  hooks/                          SessionStart hook that prepares the Python environment
+  bin/                            Start scripts that find Python and run the launcher
   skills/                         The analyze and improve Skills
   engine/
+    launcher.py                   Starts the server; answers Claude Code while the environment is prepared
     bootstrap.py                  Creates the server's Python environment
     mcp_server.py                 MCP tools
     analysis.py                   Single-file and project analysis

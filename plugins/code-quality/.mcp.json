@@ -1,8 +1,8 @@
 {
     "mcpServers": {
         "engine": {
-            "command": "${CLAUDE_PLUGIN_DATA}/venv/bin/python",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/engine/mcp_server.py"],
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/code-quality-server",
+            "args": ["${CLAUDE_PLUGIN_DATA}"],
             "env": {
                 "SONAR_TOKEN": "${user_config.sonar_token}",
                 "SONAR_HOST_URL": "${user_config.sonar_host_url}",
