@@ -6,7 +6,26 @@
         "name": "AramT0"
     },
     "license": "MIT",
-    "keywords": ["python", "sonarqube", "code-quality", "static-analysis", "refactoring", "mcp"],
+    "keywords": [
+        "python",
+        "sonarqube",
+        "code-quality",
+        "static-analysis",
+        "refactoring",
+        "mcp"
+    ],
+    "icon": ".claude-plugin/icon.png",
+    "network": {
+        "hosts": [
+            "localhost",
+            "pypi.org",
+            "files.pythonhosted.org",
+            "registry-1.docker.io",
+            "auth.docker.io",
+            "production.cloudflare.docker.com",
+            "api.anthropic.com"
+        ]
+    },
     "userConfig": {
         "sonar_token": {
             "type": "string",
