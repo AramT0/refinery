@@ -1,3 +1,8 @@
+"""
+Code improvement for a single file: test preparation, LLM correction
+attempts, candidate validation and safe application with rollback.
+"""
+
 import logging
 import os
 import subprocess
@@ -5,17 +10,16 @@ import tempfile
 from pathlib import Path
 from config import get_sonar_properties, get_config
 from llm import create_fix_prompt, call_llm, generate_tests
-from validation import validate_test_code
+from validation import validate_code, validate_test_code
+from sandbox import run_sandbox_tests
+from analysis import run_analysis
 from file_manager import (
     read_source_code,
     write_source_code,
-    calculate_code_hash
-)
-from workflow import (
-    run_analysis,
-    run_baseline_tests,
-    validate_candidate,
-    apply_and_analyze
+    calculate_code_hash,
+    create_backup_file,
+    restore_backup,
+    match_line_endings
 )
 
 logger = logging.getLogger(__name__)
@@ -26,6 +30,103 @@ LLM_ERRORS = (
     subprocess.CalledProcessError,
     subprocess.TimeoutExpired
 )
+
+# ---------------------------------------------------------------------
+# Validation and application steps
+# ---------------------------------------------------------------------
+
+def run_baseline_tests(source_code, source_file_path, test_file_path, config):
+    return run_sandbox_tests(source_code, source_file_path, test_file_path, config["test_timeout"], config["sandbox"])
+
+def validate_candidate(proposed_code, source_file_path, test_file_path, config):
+    if not validate_code(proposed_code):
+        return "invalid_code"
+
+    candidate_passed = run_sandbox_tests(
+        proposed_code,
+        source_file_path,
+        test_file_path,
+        config["test_timeout"],
+        config["sandbox"]
+    )
+
+    if not candidate_passed:
+        return "candidate_failed"
+
+    return "validated"
+
+def apply_and_analyze(
+    proposed_code,
+    original_code_hash,
+    report,
+    source_file_path,
+    project_key,
+    project_root,
+    properties,
+    config
+):
+
+    current_code = read_source_code(source_file_path)
+
+    if calculate_code_hash(current_code) != original_code_hash:
+        logger.warning("Source code has changed.")
+
+        return "source_changed", report
+
+    backup_path = create_backup_file(
+        source_file_path,
+        project_root,
+        report["score"]
+    )
+
+    try:
+        write_source_code(
+            source_file_path,
+            match_line_endings(proposed_code, current_code)
+        )
+
+        new_report = run_analysis(
+            source_file_path,
+            project_key,
+            project_root,
+            properties,
+            config
+        )
+
+    except Exception:
+        logger.error(
+            "Failed to apply or analyze changes. Rolling back."
+        )
+
+        restore_backup(backup_path, source_file_path)
+        raise
+
+    if new_report["score"] < report["score"]:
+        logger.warning(
+            "Quality score decreased from %s to %s. Rolling back.",
+            report["score"],
+            new_report["score"]
+        )
+
+        restore_backup(backup_path, source_file_path)
+
+        restored_report = run_analysis(
+            source_file_path,
+            project_key,
+            project_root,
+            properties,
+            config
+        )
+
+        return "rolled_back", restored_report
+
+    logger.info("Changes applied successfully.")
+
+    return "completed", new_report
+
+# ---------------------------------------------------------------------
+# Improvement workflow
+# ---------------------------------------------------------------------
 
 def prepare_test_file(
     source_code,
@@ -259,7 +360,7 @@ def run_improvement(
         rollbacks
     )
 
-def main(
+def improve_file(
     source_file_path: str,
     project_key: str,
     project_root: str,

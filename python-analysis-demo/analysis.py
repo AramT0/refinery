@@ -1,8 +1,18 @@
+"""
+SonarQube analysis for a single file (v1.0) and for a whole project (v2.0).
+This module never modifies source files.
+"""
+
 import logging
 from project_scanner import discover_project_files
 from dependency_graph import build_dependency_graph
-from scoring import score_file
-from reporting import create_project_report, save_project_report
+from scoring import analyze_issues, calculate_score, score_file
+from reporting import (
+    create_report,
+    save_report,
+    create_project_report,
+    save_project_report
+)
 from sonar import (
     run_sonar_scan,
     get_task_url,
@@ -12,6 +22,79 @@ from sonar import (
 )
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------
+# Single file analysis
+# ---------------------------------------------------------------------
+
+def run_analysis(
+    source_file_path,
+    project_key,
+    project_root,
+    properties,
+    config
+):
+
+    base_url = properties["sonar.host.url"]
+
+    run_sonar_scan(
+        source_file_path,
+        project_key,
+        project_root,
+        base_url
+    )
+
+    task_url = get_task_url(project_root)
+
+    wait_for_analysis(
+        task_url,
+        config["max_wait_time"],
+        config["api_timeout"],
+        config["polling_interval"]
+    )
+
+    issues = get_sonar_issues(
+        base_url,
+        project_key,
+        config["api_timeout"]
+    )
+
+    issue_reports, severity_counts = analyze_issues(issues)
+
+    score, total_penalty = calculate_score(
+        severity_counts,
+        config["severity_weights"]
+    )
+
+    final_report = create_report(
+        issues,
+        score,
+        total_penalty,
+        severity_counts,
+        issue_reports,
+        config["threshold"]
+    )
+
+    save_report(
+        final_report,
+        project_key,
+        project_root,
+        source_file_path,
+        config["report_dir"]
+    )
+
+    logger.info(
+        "Quality score: %s/100 | Threshold: %s | Passed: %s",
+        score,
+        config["threshold"],
+        final_report["passed"]
+    )
+
+    return final_report
+
+# ---------------------------------------------------------------------
+# Project analysis
+# ---------------------------------------------------------------------
 
 def scan_project(project_root, config):
     """

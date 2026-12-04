@@ -10,7 +10,7 @@ from mcp.client.stdio import stdio_client
 
 from config import get_config, get_sonar_properties
 from logger_config import setup_logging
-from workflow import run_analysis
+from analysis import run_analysis
 
 from file_manager import (
     read_source_code,

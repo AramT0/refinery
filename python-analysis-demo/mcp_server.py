@@ -1,18 +1,19 @@
 import logging
 from mcp.server.mcpserver import MCPServer
 from logger_config import setup_logging
-from workflow import run_analysis
-from project_workflow import run_project_analysis
-from main import main
+from analysis import run_analysis, run_project_analysis
+from improvement import improve_file
 from approval import apply_approved_code as apply_code
 from config import (
     get_config,
     get_sonar_properties,
+    initialize_environment
+)
+from validation import (
     validate_project_key,
     validate_project_root,
     validate_file_path,
-    validate_test_file,
-    initialize_environment
+    validate_test_file
 )
 
 logger = logging.getLogger(__name__)
@@ -97,7 +98,7 @@ def improve_code(
         root_path
     )
 
-    result = main(
+    result = improve_file(
         source_file_path=str(source_path),
         project_key=project_key,
         project_root=str(root_path),

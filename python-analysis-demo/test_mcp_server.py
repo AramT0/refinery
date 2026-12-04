@@ -129,7 +129,7 @@ def test_improve_code_existing_tests(tmp_path):
     }
 
     with patch(
-        "mcp_server.main",
+        "mcp_server.improve_file",
         return_value=expected_result
     ) as mock_main:
 
@@ -166,7 +166,7 @@ def test_improve_code_generated_tests(tmp_path):
     }
 
     with patch(
-        "mcp_server.main",
+        "mcp_server.improve_file",
         return_value=expected_result
     ) as mock_main:
 

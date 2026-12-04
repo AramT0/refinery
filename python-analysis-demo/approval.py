@@ -9,8 +9,8 @@ from file_manager import (
     write_source_code,
     calculate_code_hash
 )
-from workflow import (
-    run_analysis,
+from analysis import run_analysis
+from improvement import (
     run_baseline_tests,
     validate_candidate,
     apply_and_analyze

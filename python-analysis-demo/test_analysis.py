@@ -1,7 +1,7 @@
 import json
 from unittest.mock import patch
 import pytest
-from project_workflow import run_project_analysis, group_issues_by_file
+from analysis import run_project_analysis, group_issues_by_file
 from scoring import calculate_project_score
 
 CONFIG = {
@@ -45,10 +45,10 @@ def run_with_issues(tmp_path, issues):
     create_shop_project(project_root)
 
     with (
-        patch("project_workflow.run_sonar_scan") as mock_scan,
-        patch("project_workflow.get_task_url", return_value="task-url"),
-        patch("project_workflow.wait_for_analysis"),
-        patch("project_workflow.get_sonar_issues", return_value=issues),
+        patch("analysis.run_sonar_scan") as mock_scan,
+        patch("analysis.get_task_url", return_value="task-url"),
+        patch("analysis.wait_for_analysis"),
+        patch("analysis.get_sonar_issues", return_value=issues),
         patch("reporting.ENGINE_ROOT", tmp_path / "engine")
     ):
         report = run_project_analysis(str(project_root), "shop", PROPERTIES, CONFIG)

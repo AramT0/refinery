@@ -48,6 +48,16 @@ improve_project(project_root, project_key)
 
 ## 4. Bileşenler
 
+**Modül düzeni (v2.2 sonrası birleştirme):**
+
+| Modül | Sorumluluk |
+|---|---|
+| `analysis.py` | Tek dosya ve proje SonarQube analizi (eski `workflow.run_analysis` + `project_workflow`). Dosya değiştirmez. |
+| `improvement.py` | İyileştirme akışı: test hazırlama, LLM denemeleri, aday doğrulama, uygulama ve geri alma (eski `main.py` + `workflow` adımları). Proje iyileştirmesi de buraya eklenecek. |
+| `approval.py` | Onaylanmış önerilerin uygulanması. |
+| `validation.py` | Tüm doğrulamalar: MCP argümanları (yol, key) ile LLM kodu ve testleri (eski `config` doğrulayıcıları dahil). |
+| `config.py` | Yalnızca ortam ve ayar dosyası yükleme. |
+
 ### 4.1 Proje keşfi — `project_scanner.py` (yeni)
 
 ```python
