@@ -361,6 +361,17 @@ def test_review_required_for_untested_file(tmp_path):
     ]
     assert result["project_key"] == "shop"
 
+    # The review id binds the approval to exactly this change set.
+    from review_token import is_valid_project_review
+
+    assert is_valid_project_review(
+        result["review_id"],
+        result["changes"],
+        result["generated_tests"],
+        result["project_key"],
+        result["project_root"]
+    )
+
     files = {file["path"]: file for file in result["files"]}
     assert files["shop/report.py"]["test_origin"] == "generated"
     assert files["shop/cart.py"]["test_origin"] == "existing"

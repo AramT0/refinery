@@ -1,3 +1,4 @@
+from review_token import create_file_review_id, create_project_review_id
 from unittest.mock import patch
 
 from approval import apply_approved_code
@@ -26,7 +27,8 @@ def test_approval_source_changed(tmp_path):
             original_code_hash=original_hash,
             source_file_path=str(source_file),
             project_key="approval-test",
-            project_root=str(tmp_path)
+            project_root=str(tmp_path),
+            review_id=create_file_review_id(original_code, "", original_hash, str(source_file), "approval-test", str(tmp_path))
         )
 
         assert result["status"] == "source_changed"
@@ -89,7 +91,8 @@ def test_approval_success(tmp_path):
             original_code_hash=original_hash,
             source_file_path=str(source_file),
             project_key=project_key,
-            project_root=project_root
+            project_root=project_root,
+            review_id=create_file_review_id(proposed_code, generated_tests, original_hash, str(source_file), project_key, project_root)
         )
 
         assert result["status"] == "completed"
@@ -159,6 +162,17 @@ def create_payload(project_root):
         "project_root": str(project_root)
     }
 
+def sign(payload):
+    return {
+        **payload,
+        "review_id": create_project_review_id(
+            payload["changes"],
+            payload["generated_tests"],
+            payload["project_key"],
+            payload["project_root"]
+        )
+    }
+
 def run_approval(
     tmp_path,
     payload=None,
@@ -173,6 +187,11 @@ def run_approval(
         edit(project_root)
 
     payload = payload or create_payload(project_root)
+
+    # Tests that change a payload check the later checks, so they sign it
+    # again unless the test brings its own review_id.
+    if "review_id" not in payload:
+        payload = sign(payload)
 
     with (
         patch("approval.get_config", return_value=CONFIG),
@@ -258,7 +277,8 @@ def test_rollback_after_approval(tmp_path):
     (lambda p: p["changes"][0].update(path="tests/test_cart.py"), "Not a source file"),
     (lambda p: p["changes"].append(dict(p["changes"][0])), "more than once"),
     (lambda p: p["changes"][0].pop("original_hash"), "original_hash"),
-    (lambda p: p["generated_tests"][0].update(code="x = 1\n"), None),
+    (lambda p: p["generated_tests"][0].update(code="x = 1\n"), "No generated test imports shop.report"),
+    (lambda p: p["generated_tests"][0].update(code="def test_x():\n    pass\n"), "No generated test imports shop.report"),
     (lambda p: p["generated_tests"][0].update(path="shop/cart.py"), "must be tests_generated"),
     (lambda p: p["generated_tests"][0].update(path="tests_generated/../shop/x.py"), "must be tests_generated"),
     (lambda p: p["generated_tests"][0].update(path="tests_generated/helper.py"), "must be tests_generated"),
@@ -278,3 +298,51 @@ def test_invalid_payload(tmp_path, change_payload, expected_reason):
 
     mock_tests.assert_not_called()
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+
+
+@pytest.mark.parametrize("tamper", [
+    lambda p: p["changes"][0].update(proposed_code="def total(prices):\n    return 0\n"),
+    lambda p: p["generated_tests"][0].update(code=REPORT_TESTS + "\n# extra\n"),
+    lambda p: p.update(project_key="other"),
+    lambda p: p.update(review_id="0" * 64),
+    lambda p: p.pop("review_id") and p.update(review_id="")
+])
+def test_changed_payload_refused(tmp_path, tamper):
+    payload = sign(create_payload(tmp_path / "project"))
+    tamper(payload)
+
+    result, mock_tests, project_root = run_approval(tmp_path, payload=payload)
+
+    assert result["status"] == "review_mismatch"
+    assert result["applied"] is False
+    mock_tests.assert_not_called()
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+
+def test_order_of_lists_does_not_matter(tmp_path):
+    payload = sign(create_payload(tmp_path / "project"))
+    payload["changes"].reverse()
+
+    result, _, _ = run_approval(tmp_path, payload=payload)
+
+    assert result["status"] == "completed"
+
+def test_v1_changed_code_refused(tmp_path):
+    source_file = tmp_path / "example.py"
+    source_file.write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    original_hash = calculate_code_hash(source_file.read_text(encoding="utf-8"))
+    tests = "from example import add\n\ndef test_add():\n    assert add(1, 2) == 3\n"
+    review_id = create_file_review_id("x = 1\n", tests, original_hash, str(source_file), "shop", str(tmp_path))
+
+    with patch("approval.prepare_sandbox") as mock_sandbox:
+        result = apply_approved_code(
+            proposed_code="x = 2\n",
+            generated_tests=tests,
+            original_code_hash=original_hash,
+            source_file_path=str(source_file),
+            project_key="shop",
+            project_root=str(tmp_path),
+            review_id=review_id
+        )
+
+    assert result["status"] == "review_mismatch"
+    mock_sandbox.assert_not_called()

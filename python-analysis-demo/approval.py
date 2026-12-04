@@ -11,6 +11,7 @@ from pathlib import Path
 from sandbox_image import prepare_sandbox
 from config import get_config, get_sonar_properties
 from validation import validate_test_code
+from review_token import is_valid_file_review, is_valid_project_review
 from file_manager import (
     read_source_code,
     write_source_code,
@@ -37,9 +38,27 @@ def apply_approved_code(
     original_code_hash,
     source_file_path,
     project_key,
-    project_root
+    project_root,
+    review_id
 ):
     logger.info("Starting approved code application.")
+
+    if not is_valid_file_review(
+        review_id,
+        proposed_code,
+        generated_tests,
+        original_code_hash,
+        source_file_path,
+        project_key,
+        project_root
+    ):
+        logger.warning("Approved code does not match the reviewed proposal.")
+
+        return {
+            "status": "review_mismatch",
+            "applied": False,
+            "reason": "The code, tests or paths differ from the reviewed proposal. Run improve_code again and review the new result."
+        }
 
     config = prepare_sandbox(project_root, get_config(project_root))
     properties = get_sonar_properties()
@@ -146,6 +165,27 @@ def rejected_result(status, reason):
         "reason": reason
     }
 
+def find_test_coverage_problem(changes, generated_tests, graph):
+    """
+    A changed file without project tests is only checked by its generated
+    tests, so at least one of them must import that module.
+    """
+
+    for change in changes:
+        path = change["path"]
+        module_name = graph.module_for_path(path)
+
+        if path in graph.parse_errors or module_name is None:
+            return f"File cannot be checked as a module: {path}"
+
+        if graph.tests_for[module_name]:
+            continue
+
+        if not any(validate_test_code(test["code"], module_name) for test in generated_tests):
+            return f"No generated test imports {module_name} ({path})."
+
+    return None
+
 def find_payload_problem(changes, generated_tests, project_files):
     """
     Checks the shape of an approved payload. The payload passes through
@@ -193,7 +233,7 @@ def find_payload_problem(changes, generated_tests, project_files):
 
     return None
 
-def apply_approved_changes(changes, generated_tests, project_key, project_root):
+def apply_approved_changes(changes, generated_tests, project_key, project_root, review_id):
     """
     Applies a change set from an improve_project review after the user
     approved it. Every check is repeated before anything is written,
@@ -204,6 +244,12 @@ def apply_approved_changes(changes, generated_tests, project_key, project_root):
 
     logger.info("Starting approved project change application.")
 
+    if not is_valid_project_review(review_id, changes, generated_tests, project_key, project_root):
+        return rejected_result(
+            "review_mismatch",
+            "The change set differs from the reviewed one. Run improve_project again and review the new result."
+        )
+
     config = prepare_sandbox(project_root, get_config(project_root))
     properties = get_sonar_properties()
 
@@ -211,6 +257,9 @@ def apply_approved_changes(changes, generated_tests, project_key, project_root):
     project_files, graph = scan_project(project_root, config)
 
     problem = find_payload_problem(changes, generated_tests, project_files)
+
+    if problem is None:
+        problem = find_test_coverage_problem(changes, generated_tests, graph)
 
     if problem is not None:
         return rejected_result("invalid_payload", problem)

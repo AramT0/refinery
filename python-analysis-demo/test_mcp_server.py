@@ -231,7 +231,8 @@ def test_apply_approved_code_success(tmp_path):
             original_code_hash=original_code_hash,
             source_file_path=str(source_file),
             project_key=project_key,
-            project_root=project_root
+            project_root=project_root,
+            review_id="rid"
         )
 
         assert result == expected_result
@@ -242,7 +243,8 @@ def test_apply_approved_code_success(tmp_path):
             original_code_hash=original_code_hash,
             source_file_path=str(source_file.resolve()),
             project_key=project_key,
-            project_root=project_root
+            project_root=project_root,
+            review_id="rid"
         )
 
 def test_analyze_project_success(tmp_path):
@@ -323,7 +325,8 @@ def test_apply_approved_changes_tool(tmp_path):
             changes=changes,
             generated_tests=generated_tests,
             project_key="mcp-project-approval",
-            project_root=str(tmp_path.resolve())
+            project_root=str(tmp_path.resolve()),
+            review_id="rid"
         )
 
     assert result == {"status": "completed"}
@@ -332,7 +335,8 @@ def test_apply_approved_changes_tool(tmp_path):
         changes=changes,
         generated_tests=generated_tests,
         project_key="mcp-project-approval",
-        project_root=str(tmp_path.resolve())
+        project_root=str(tmp_path.resolve()),
+        review_id="rid"
     )
 
 def test_apply_approved_changes_invalid_key(tmp_path):
@@ -346,7 +350,8 @@ def test_apply_approved_changes_invalid_key(tmp_path):
             changes=[],
             generated_tests=[],
             project_key="bad key!",
-            project_root=str(tmp_path.resolve())
+            project_root=str(tmp_path.resolve()),
+            review_id="rid"
         )
 
     mock_apply.assert_not_called()

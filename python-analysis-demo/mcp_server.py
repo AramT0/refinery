@@ -199,6 +199,7 @@ def apply_approved_code(
     source_file_path: str,
     project_key: str,
     project_root: str,
+    review_id: str,
     ctx: Context | None = None
 ) -> dict:
     """
@@ -210,8 +211,9 @@ def apply_approved_code(
     This tool may modify the specified source file.
 
     Use the exact source file path, project key, project root,
-    proposed code, generated tests and original code hash
-    associated with the reviewed improvement result.
+    proposed code, generated tests, original code hash and review id
+    associated with the reviewed improvement result. Anything that
+    differs from the reviewed result is refused (status review_mismatch).
 
     Args:
         proposed_code: Approved source code.
@@ -220,6 +222,7 @@ def apply_approved_code(
         source_file_path: Absolute path to the Python source file.
         project_key: SonarQube project identifier.
         project_root: Absolute path to the project directory.
+        review_id: review_id from the improve_code result.
     """
 
     logger.info("Approved code application tool requested.")
@@ -242,7 +245,8 @@ def apply_approved_code(
         original_code_hash=original_code_hash,
         source_file_path=str(source_path),
         project_key=project_key,
-        project_root=str(root_path)
+        project_root=str(root_path),
+        review_id=review_id
     )
 
 
@@ -337,6 +341,7 @@ def apply_approved_changes(
     generated_tests: list[dict],
     project_key: str,
     project_root: str,
+    review_id: str,
     ctx: Context | None = None
 ) -> dict:
     """
@@ -344,8 +349,9 @@ def apply_approved_changes(
 
     Call this tool only after explicit user approval of all proposed
     files and generated tests from an improve_project review_required
-    result. Pass changes, generated_tests, project_key and project_root
-    exactly as improve_project returned them.
+    result. Pass changes, generated_tests, project_key, project_root and
+    review_id exactly as improve_project returned them. A change set that
+    differs from the reviewed one is refused (status review_mismatch).
 
     All checks are repeated before writing. All files are applied
     together or not at all. Generated tests are not saved to the project.
@@ -356,6 +362,7 @@ def apply_approved_changes(
         generated_tests: List of {"path", "code"}.
         project_key: SonarQube project identifier.
         project_root: Absolute path to the project directory.
+        review_id: review_id from the improve_project result.
     """
 
     logger.info("Approved project changes tool requested.")
@@ -371,7 +378,8 @@ def apply_approved_changes(
         changes=changes,
         generated_tests=generated_tests,
         project_key=project_key,
-        project_root=str(root_path)
+        project_root=str(root_path),
+        review_id=review_id
     )
 
 

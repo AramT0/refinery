@@ -21,6 +21,7 @@ from llm import (
     find_claude
 )
 from validation import validate_code, validate_test_code
+from review_token import create_file_review_id, create_project_review_id
 from sandbox import run_sandbox_tests, run_project_tests, GENERATED_TESTS_DIR
 from analysis import run_analysis, run_project_analysis, scan_project
 from dependency_graph import extract_public_api, find_api_breaks
@@ -334,6 +335,16 @@ def run_improvement(
             result["source_file_path"] = source_file_path
             result["project_key"] = project_key
             result["project_root"] = project_root
+
+            # Binds the approval to exactly this proposal.
+            result["review_id"] = create_file_review_id(
+                result["proposed_code"],
+                result["generated_tests"],
+                original_code_hash,
+                source_file_path,
+                project_key,
+                project_root
+            )
 
             return result
 
@@ -834,7 +845,7 @@ def create_review_payload(project_root, project_key, candidates, manifest, gener
     by Claude after the user approves.
     """
 
-    return {
+    payload = {
         "changes": [
             {
                 "path": path,
@@ -850,6 +861,16 @@ def create_review_payload(project_root, project_key, candidates, manifest, gener
         "project_key": project_key,
         "project_root": str(project_root)
     }
+
+    # Binds the approval to exactly this change set.
+    payload["review_id"] = create_project_review_id(
+        payload["changes"],
+        payload["generated_tests"],
+        project_key,
+        project_root
+    )
+
+    return payload
 
 def run_parallel(function, items, max_workers):
     """
