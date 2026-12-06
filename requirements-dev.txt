@@ -1,0 +1,2 @@
+-r plugins/refinery/engine/requirements.txt
+pytest==9.2.0

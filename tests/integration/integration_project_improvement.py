@@ -1,3 +1,4 @@
+import paths  # noqa: F401  (makes the engine importable; must come first)
 import asyncio
 import json
 import os
@@ -10,14 +11,14 @@ from mcp.client.stdio import stdio_client
 # Real integration check: starts the MCP server and improves the sample
 # multi-file project with the real LLM, Docker sandbox and SonarQube.
 # The sample project files are modified. Restore them afterwards with:
-#     git checkout -- external-multi-project
+#     git checkout -- examples/shop-project
 # Run manually: python integration_project_improvement.py
 
 async def test_project_improvement():
 
-    engine_root = Path(__file__).resolve().parent
+    engine_root = paths.ENGINE_ROOT
 
-    project_root = engine_root.parents[2] / "external-multi-project"
+    project_root = paths.SAMPLE_PROJECT
 
     server_params = StdioServerParameters(
         command=sys.executable,
@@ -36,7 +37,7 @@ async def test_project_improvement():
                 "improve_project",
                 arguments={
                     "project_root": str(project_root),
-                    "project_key": "external-multi-project"
+                    "project_key": paths.SAMPLE_PROJECT_KEY
                 }
             )
 

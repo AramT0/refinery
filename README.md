@@ -247,34 +247,32 @@ Logs go to stderr. In Claude Code they are in the MCP server log (`claude --debu
 
 ## Development
 
-Work from a clone of this repository:
+Work from a clone of this repository, in its root folder:
 
 ```powershell
-cd plugins\refinery\engine
 py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python -m pytest -q
 ```
 
-The unit tests mock SonarQube, Claude and Docker, and run in a few seconds. Each test gets its own data folder. A source checkout also reads `SONAR_TOKEN` from a `.env` file in the repository root.
+The unit tests in `tests/` mock SonarQube, Claude and Docker, and run in a few seconds. Each test gets its own data folder. A source checkout also reads `SONAR_TOKEN` from a `.env` file in the repository root.
 
 To try the plugin from your clone without installing it, start Claude Code with `claude --plugin-dir plugins/refinery`, and run `/reload-plugins` after changes. `claude plugin validate plugins/refinery` checks the plugin.
 
-The `integration_*.py` scripts run against the real SonarQube, Claude CLI and Docker, and are run by hand. Some of them modify the sample project `external-multi-project`. Restore it afterwards with:
+The scripts in `tests/integration/` run against the real SonarQube, Claude CLI and Docker, and are run by hand, for example `.venv\Scripts\python tests\integration\integration_project_analysis.py`. Some of them modify the sample project in `examples/shop-project`. Restore it afterwards with:
 
 ```powershell
-git checkout -- external-multi-project
+git checkout -- examples/shop-project
 ```
+
+How the engine is designed, and why, is described in [docs/DESIGN.md](docs/DESIGN.md).
 
 ### Repository layout
 
 ```
 .claude-plugin/marketplace.json   The marketplace that lists the plugin
-compose.yaml                      SonarQube + PostgreSQL
-external-multi-project/           Sample project with known issues, used by the integration scripts
-.github/workflows/tests.yml       Unit tests on Windows, Linux and macOS
-plugins/refinery/                 The plugin
-  .claude-plugin/plugin.json      Name, version, settings (SonarQube token and URL)
+plugins/refinery/                 The plugin: everything a user installs
+  .claude-plugin/plugin.json      Name, version, icon, settings (SonarQube token and URL)
   .mcp.json                       The MCP server
   bin/                            Start scripts that find Python and run the launcher
   skills/                         The analyze and improve Skills
@@ -299,7 +297,12 @@ plugins/refinery/                 The plugin
     file_manager.py               Reading, writing, encodings, backups, manifests
     validation.py                 Input and generated-code checks
     config.py / config.json       Settings and the data folder
-    docs/DESIGN_v2.md             Design notes
+tests/                            Unit tests (pytest)
+  integration/                    Scripts that use the real SonarQube, Claude CLI and Docker
+examples/shop-project/            Sample project with known issues, used by the integration scripts
+docs/DESIGN.md                    Design notes
+compose.yaml                      SonarQube + PostgreSQL
+.github/workflows/tests.yml       Unit tests on Windows, Linux and macOS
 ```
 
 ## License

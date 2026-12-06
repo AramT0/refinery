@@ -1,5 +1,5 @@
 [project]
-name = "external-multi-project"
+name = "shop-project"
 version = "0.1.0"
 
 [tool.pytest.ini_options]

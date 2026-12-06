@@ -1,3 +1,4 @@
+import paths  # noqa: F401  (makes the engine importable; must come first)
 import asyncio
 import json
 import os
@@ -13,7 +14,7 @@ from mcp.client.stdio import stdio_client
 # improve_project generates tests for it and asks for a review.
 # This script plays the user and approves the change set as returned.
 # The sample project files are modified. Restore them afterwards with:
-#     git checkout -- external-multi-project
+#     git checkout -- examples/shop-project
 # Run manually: python integration_project_review.py
 
 def read_result(result):
@@ -26,9 +27,9 @@ def read_result(result):
 
 async def test_project_review():
 
-    engine_root = Path(__file__).resolve().parent
+    engine_root = paths.ENGINE_ROOT
 
-    project_root = engine_root.parents[2] / "external-multi-project"
+    project_root = paths.SAMPLE_PROJECT
 
     server_params = StdioServerParameters(
         command=sys.executable,
@@ -48,7 +49,7 @@ async def test_project_review():
                     "improve_project",
                     arguments={
                         "project_root": str(project_root),
-                        "project_key": "external-multi-project"
+                        "project_key": paths.SAMPLE_PROJECT_KEY
                     }
                 )
             )

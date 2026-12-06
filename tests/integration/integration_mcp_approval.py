@@ -1,3 +1,4 @@
+import paths  # noqa: F401  (makes the engine importable; must come first)
 import asyncio
 import sys
 import json
@@ -26,7 +27,7 @@ async def test_real_approval():
     project_root = Path(__file__).resolve().parent
 
     load_dotenv(
-        project_root.parents[2] / ".env",
+        paths.REPO_ROOT / ".env",
         override=True
     )
 

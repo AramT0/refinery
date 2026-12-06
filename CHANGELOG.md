@@ -5,6 +5,7 @@
 Release preparation: the engine is meant to be installed by other people now.
 
 ### Claude Code plugin
+- **Tidy repository.** The plugin folder holds only what runs. Unit tests moved to `tests/`, the integration scripts and their demo files to `tests/integration/`, the sample project to `examples/shop-project/`, and the design notes, now in English, to `docs/DESIGN.md`. Development uses a virtual environment in the repository root.
 - **New name: Refinery.** The plugin is `refinery` in the `aramt0` marketplace (repository `AramT0/refinery`). The environment variables are now `REFINERY_HOME`, `REFINERY_ENV` and `REFINERY_PYTHON`, a project's settings file is `.refinery.json`, and the data folder is called `refinery`.
 - **Installed as a plugin.** The repository is a plugin marketplace (`.claude-plugin/marketplace.json`) with one plugin, `refinery`, in `plugins/refinery`. It brings the MCP server and the Skills, which are now called `/refinery:analyze` and `/refinery:improve`.
 - **Settings in Claude Code.** The SonarQube token and URL are plugin settings, asked for during the install; the token is kept in the system's secure credential store.

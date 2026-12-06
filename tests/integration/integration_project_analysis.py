@@ -1,3 +1,4 @@
+import paths  # noqa: F401  (makes the engine importable; must come first)
 import asyncio
 import json
 import os
@@ -13,9 +14,9 @@ from mcp.client.stdio import stdio_client
 
 async def test_project_analysis():
 
-    engine_root = Path(__file__).resolve().parent
+    engine_root = paths.ENGINE_ROOT
 
-    project_root = engine_root.parents[2] / "external-multi-project"
+    project_root = paths.SAMPLE_PROJECT
 
     server_params = StdioServerParameters(
         command=sys.executable,
@@ -39,7 +40,7 @@ async def test_project_analysis():
                 "analyze_project",
                 arguments={
                     "project_root": str(project_root),
-                    "project_key": "external-multi-project"
+                    "project_key": paths.SAMPLE_PROJECT_KEY
                 }
             )
 

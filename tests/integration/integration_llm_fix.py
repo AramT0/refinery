@@ -1,3 +1,4 @@
+import paths  # noqa: F401  (makes the engine importable; must come first)
 import logging
 from llm import create_fix_prompt, call_llm
 

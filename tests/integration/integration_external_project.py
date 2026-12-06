@@ -1,3 +1,4 @@
+import paths  # noqa: F401  (makes the engine importable; must come first)
 import asyncio
 import os
 import sys
@@ -61,7 +62,7 @@ def read_result(result):
 
 async def test_single_file_tools(project_root):
 
-    engine_root = Path(__file__).resolve().parent
+    engine_root = paths.ENGINE_ROOT
 
     source_file_path = project_root / "calculator.py"
 
