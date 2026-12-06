@@ -1,12 +1,12 @@
 @echo off
-rem Starts the code-quality MCP server through engine\launcher.py.
-rem Picks CODE_QUALITY_PYTHON, or the first Python 3.12+ found. With no
+rem Starts the refinery MCP server through engine\launcher.py.
+rem Picks REFINERY_PYTHON, or the first Python 3.12+ found. With no
 rem such Python, any Python runs the launcher so it can report the problem.
 setlocal
 set "LAUNCHER=%~dp0..\engine\launcher.py"
 
-if defined CODE_QUALITY_PYTHON (
-    "%CODE_QUALITY_PYTHON%" "%LAUNCHER%" %*
+if defined REFINERY_PYTHON (
+    "%REFINERY_PYTHON%" "%LAUNCHER%" %*
     exit /b
 )
 
@@ -21,7 +21,7 @@ py -c "%CHECK%" >nul 2>&1 && goto py
 rem No Python 3.12+: let any Python report the problem.
 py -c "pass" >nul 2>&1 && goto py
 python -c "pass" >nul 2>&1 && goto python
-echo code-quality: Python 3.12 or newer was not found. Install it, or set CODE_QUALITY_PYTHON to its path. 1>&2
+echo refinery: Python 3.12 or newer was not found. Install it, or set REFINERY_PYTHON to its path. 1>&2
 exit /b 1
 
 :py313

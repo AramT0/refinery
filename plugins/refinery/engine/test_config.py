@@ -33,7 +33,7 @@ def test_user_config_overrides_defaults(data_dir):
     assert config["sandbox"]["image"] == "python-test-sandbox"
 
 def test_project_settings_applied(tmp_path):
-    write_json(tmp_path / ".code-quality.json", {"threshold": 80, "severity_weights": {"LOW": 0}})
+    write_json(tmp_path / ".refinery.json", {"threshold": 80, "severity_weights": {"LOW": 0}})
 
     config = get_config(tmp_path)
 
@@ -43,7 +43,7 @@ def test_project_settings_applied(tmp_path):
 
 def test_project_cannot_change_how_code_runs(tmp_path):
     # A project's files are not trusted, so it cannot pick the sandbox image.
-    write_json(tmp_path / ".code-quality.json", {
+    write_json(tmp_path / ".refinery.json", {
         "sandbox": {"image": "evil"},
         "llm_timeout": 1,
         "install_project_dependencies": False
@@ -64,13 +64,13 @@ def test_project_cannot_change_how_code_runs(tmp_path):
     {"severity_weights": {"LOW": -1}},
 ])
 def test_invalid_project_settings(tmp_path, settings):
-    write_json(tmp_path / ".code-quality.json", settings)
+    write_json(tmp_path / ".refinery.json", settings)
 
     with pytest.raises(SetupError):
         get_config(tmp_path)
 
 def test_unreadable_project_settings(tmp_path):
-    (tmp_path / ".code-quality.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / ".refinery.json").write_text("{not json", encoding="utf-8")
 
     with pytest.raises(SetupError, match="cannot be read"):
         get_config(tmp_path)
@@ -106,7 +106,7 @@ def test_missing_token_explains_fix(data_dir, monkeypatch):
         initialize_environment()
 
 def test_env_file_order(data_dir, monkeypatch):
-    monkeypatch.setenv("CODE_QUALITY_ENV", str(data_dir / "custom.env"))
+    monkeypatch.setenv("REFINERY_ENV", str(data_dir / "custom.env"))
 
     files = get_env_files()
 
@@ -125,7 +125,7 @@ def test_project_cannot_raise_user_limits(tmp_path):
 
     project = tmp_path / "project"
     project.mkdir()
-    (project / ".code-quality.json").write_text(
+    (project / ".refinery.json").write_text(
         json.dumps({"max_attempts": 50, "test_timeout": 5}),
         encoding="utf-8"
     )
@@ -147,7 +147,7 @@ def test_exclude_from_user_and_project(tmp_path, monkeypatch):
 
     project = tmp_path / "project"
     project.mkdir()
-    (project / ".code-quality.json").write_text(json.dumps({"exclude": ["typing_tests/*"]}), encoding="utf-8")
+    (project / ".refinery.json").write_text(json.dumps({"exclude": ["typing_tests/*"]}), encoding="utf-8")
 
     # A project adds its patterns to the user's.
     assert get_config(project)["exclude"] == ["docs", "typing_tests/*"]
@@ -167,7 +167,7 @@ def test_invalid_exclude_rejected(tmp_path, patterns):
 
     project = tmp_path / "project"
     project.mkdir()
-    (project / ".code-quality.json").write_text(json.dumps({"exclude": patterns}), encoding="utf-8")
+    (project / ".refinery.json").write_text(json.dumps({"exclude": patterns}), encoding="utf-8")
 
     with pytest.raises(SetupError):
         get_config(project)

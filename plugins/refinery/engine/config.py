@@ -4,15 +4,15 @@ Settings and data locations.
 - Defaults ship with the engine in config.json and sonar-project.properties.
 - User settings override them from the data folder (config.json,
   sonar-project.properties, .env).
-- A project can override a few safe settings in .code-quality.json
+- A project can override a few safe settings in .refinery.json
   at its root, e.g. a different threshold.
 
 The data folder holds backups, reports and scanner files, so nothing
 is written into the engine folder or the analyzed project:
-- CODE_QUALITY_HOME, when set
-- Windows: %LOCALAPPDATA%\\code-quality
-- macOS: ~/Library/Application Support/code-quality
-- Linux: $XDG_DATA_HOME/code-quality or ~/.local/share/code-quality
+- REFINERY_HOME, when set
+- Windows: %LOCALAPPDATA%\\refinery
+- macOS: ~/Library/Application Support/refinery
+- Linux: $XDG_DATA_HOME/refinery or ~/.local/share/refinery
 """
 
 import json
@@ -26,8 +26,8 @@ logger = logging.getLogger(__name__)
 
 ENGINE_ROOT = Path(__file__).resolve().parent
 
-APP_FOLDER_NAME = "code-quality"
-PROJECT_CONFIG_NAME = ".code-quality.json"
+APP_FOLDER_NAME = "refinery"
+PROJECT_CONFIG_NAME = ".refinery.json"
 
 # Settings a project may change for itself. Anything that decides how
 # code is run or installed (sandbox image, dependency installation,
@@ -50,7 +50,7 @@ class SetupError(RuntimeError):
     """A setup problem with a message that tells the user how to fix it."""
 
 def get_data_dir():
-    configured = os.getenv("CODE_QUALITY_HOME")
+    configured = os.getenv("REFINERY_HOME")
 
     if configured:
         return Path(configured).expanduser().resolve()
@@ -73,7 +73,7 @@ def get_env_files():
 
     files = []
 
-    configured = os.getenv("CODE_QUALITY_ENV")
+    configured = os.getenv("REFINERY_ENV")
 
     if configured:
         files.append(Path(configured).expanduser())
@@ -81,7 +81,7 @@ def get_env_files():
     files.append(get_data_dir() / ".env")
 
     # A source checkout keeps .env in the repository root
-    # (<repo>/plugins/code-quality/engine).
+    # (<repo>/plugins/refinery/engine).
     files.append(ENGINE_ROOT.parents[2] / ".env")
 
     return files
@@ -89,7 +89,7 @@ def get_env_files():
 # Variables the plugin passes from its settings. An option the user left
 # empty arrives as an empty string (or, in some versions, as the
 # unreplaced "${user_config...}" text); both mean "not set".
-PLUGIN_VARIABLES = ("SONAR_TOKEN", "SONAR_HOST_URL", "CLAUDE_PATH", "CODE_QUALITY_HOME")
+PLUGIN_VARIABLES = ("SONAR_TOKEN", "SONAR_HOST_URL", "CLAUDE_PATH", "REFINERY_HOME")
 
 def clear_unset_variables():
     for name in PLUGIN_VARIABLES:
@@ -123,7 +123,7 @@ def initialize_environment():
         raise SetupError(
             "SONAR_TOKEN is not configured. Create a token in SonarQube "
             "(My Account > Security) and enter it in the plugin settings "
-            "(run /plugin, open code-quality and choose Configure), or set "
+            "(run /plugin, open refinery and choose Configure), or set "
             f"SONAR_TOKEN in {get_data_dir() / '.env'}."
         )
 

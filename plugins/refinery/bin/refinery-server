@@ -1,12 +1,12 @@
 #!/bin/sh
-# Starts the code-quality MCP server through engine/launcher.py.
-# Picks CODE_QUALITY_PYTHON, or the first Python 3.12+ on PATH. With no
+# Starts the refinery MCP server through engine/launcher.py.
+# Picks REFINERY_PYTHON, or the first Python 3.12+ on PATH. With no
 # such Python, any Python runs the launcher so it can report the problem.
 
 LAUNCHER="$(dirname "$0")/../engine/launcher.py"
 
-if [ -n "$CODE_QUALITY_PYTHON" ]; then
-    exec "$CODE_QUALITY_PYTHON" "$LAUNCHER" "$@"
+if [ -n "$REFINERY_PYTHON" ]; then
+    exec "$REFINERY_PYTHON" "$LAUNCHER" "$@"
 fi
 
 for candidate in python3.13 python3.12 python3 python; do
@@ -22,5 +22,5 @@ for candidate in python3 python; do
     fi
 done
 
-echo "code-quality: Python 3.12 or newer was not found. Install it, or set CODE_QUALITY_PYTHON to its path." >&2
+echo "refinery: Python 3.12 or newer was not found. Install it, or set REFINERY_PYTHON to its path." >&2
 exit 1

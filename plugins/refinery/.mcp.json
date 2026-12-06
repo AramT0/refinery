@@ -1,7 +1,7 @@
 {
     "mcpServers": {
         "engine": {
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/code-quality-server",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/refinery-server",
             "args": ["${CLAUDE_PLUGIN_DATA}"],
             "env": {
                 "SONAR_TOKEN": "${user_config.sonar_token}",

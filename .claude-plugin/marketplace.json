@@ -1,17 +1,21 @@
 {
-    "name": "code-quality-marketplace",
+    "name": "aramt0",
     "description": "Python code quality tools for Claude Code",
     "owner": {
         "name": "AramT0"
     },
     "plugins": [
         {
-            "name": "code-quality",
-            "source": "./plugins/code-quality",
+            "name": "refinery",
+            "source": "./plugins/refinery",
             "description": "Analyze Python code with SonarQube and improve it with Claude, checked by the project's tests in a Docker sandbox.",
             "version": "2.7.0",
             "category": "development",
-            "tags": ["python", "sonarqube", "code-quality"]
+            "tags": [
+                "python",
+                "sonarqube",
+                "code-quality"
+            ]
         }
     ]
 }

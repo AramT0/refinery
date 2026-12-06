@@ -5,7 +5,7 @@ def data_dir(tmp_path, monkeypatch):
     # Every test writes backups, reports and scanner files into its own
     # temporary data folder, never into the user's real data folder.
     path = tmp_path / "data"
-    monkeypatch.setenv("CODE_QUALITY_HOME", str(path))
+    monkeypatch.setenv("REFINERY_HOME", str(path))
     # Tests never need the user's real token; a set variable also keeps
     # .env files from adding one.
     monkeypatch.setenv("SONAR_TOKEN", "test-token")

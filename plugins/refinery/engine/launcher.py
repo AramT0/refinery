@@ -17,7 +17,7 @@ So this launcher:
 If the environment cannot be prepared, the launcher stays connected and
 its check_setup tool explains why.
 
-Started by bin/code-quality-server(.cmd), which finds a Python 3.12+,
+Started by bin/refinery-server(.cmd), which finds a Python 3.12+,
 with the plugin's data folder as its argument.
 Nothing but MCP messages may be written to stdout; logs go to stderr.
 """
@@ -35,31 +35,31 @@ import bootstrap
 
 SERVER_SCRIPT = Path(__file__).resolve().parent / "mcp_server.py"
 SERVER_NAME = "Python Code Analyzer"
-HANDSHAKE_ID = "code-quality-launcher-initialize"
+HANDSHAKE_ID = "refinery-launcher-initialize"
 SERVER_START_TIMEOUT = 120
 
 INSTALLING_TEXT = (
-    "The code-quality MCP server is preparing its Python environment "
+    "The refinery MCP server is preparing its Python environment "
     "(first start only, about half a minute). Its tools appear "
     "automatically when it is ready; there is nothing to do."
 )
 
 FAILED_TEXT = (
-    "The code-quality MCP server could not start: {problem}\n\n"
-    "After fixing this, run /mcp and reconnect plugin:code-quality:engine, "
+    "The refinery MCP server could not start: {problem}\n\n"
+    "After fixing this, run /mcp and reconnect plugin:refinery:engine, "
     "or start a new session."
 )
 
 SETUP_TOOL = {
     "name": "check_setup",
-    "description": "Reports the state of the code-quality MCP server while it prepares its Python environment.",
+    "description": "Reports the state of the refinery MCP server while it prepares its Python environment.",
     "inputSchema": {"type": "object", "properties": {}}
 }
 
 METHOD_NOT_FOUND = -32601
 
 def log(message):
-    sys.stderr.write(f"code-quality launcher: {message}\n")
+    sys.stderr.write(f"refinery launcher: {message}\n")
     sys.stderr.flush()
 
 class Launcher:

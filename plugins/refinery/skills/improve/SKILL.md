@@ -1,20 +1,20 @@
 ---
 name: improve
-description: Improve Python code quality using the code-quality MCP server, for a single file or a whole project whose files are changed together, and undo applied changes from backups. Use when the user requests code quality improvement, project or directory improvement, automatic issue fixing, SonarQube issue resolution, quality score improvement, or undoing or restoring changes the engine made.
+description: Improve Python code quality using the refinery MCP server, for a single file or a whole project whose files are changed together, and undo applied changes from backups. Use when the user requests code quality improvement, project or directory improvement, automatic issue fixing, SonarQube issue resolution, quality score improvement, or undoing or restoring changes the engine made.
 ---
 
 # Code Quality Improvement
 
 ## Objective
 
-Improve the quality of Python code using the code-quality MCP server while preserving its existing functionality. The server supports two modes:
+Improve the quality of Python code using the refinery MCP server while preserving its existing functionality. The server supports two modes:
 
 - **File mode** improves a single Python source file with the improve_code tool.
 - **Project mode** improves every failing file of a project with the improve_project tool. Each file's fix is made with the files it imports and the files that import it in view, and all changes of one attempt are applied together or not at all.
 
 ## Rules
 
-- Use the code-quality MCP server for code improvement.
+- Use the refinery MCP server for code improvement.
 - Only improve Python source files.
 - In file mode, improve only one source file per request.
 - Do not modify source code directly.
@@ -103,7 +103,7 @@ Improve the quality of Python code using the code-quality MCP server while prese
 
 ## MCP Tool Invocation (file mode)
 
-- Use the improve_code tool from the code-quality MCP server.
+- Use the improve_code tool from the refinery MCP server.
 - Pass the following arguments:
   - source_file_path: Absolute path of the selected Python source file.
   - project_root: Absolute path of the project root directory.
@@ -235,7 +235,7 @@ Improve the quality of Python code using the code-quality MCP server while prese
 
 ### Approved Code Application
 
-- After explicit user approval, call apply_approved_code from the code-quality MCP server.
+- After explicit user approval, call apply_approved_code from the refinery MCP server.
 - Pass the following arguments exactly as returned by improve_code:
   - proposed_code
   - generated_tests
@@ -267,7 +267,7 @@ Improve the quality of Python code using the code-quality MCP server while prese
 
 ### MCP Tool Invocation (project mode)
 
-- Use the improve_project tool from the code-quality MCP server.
+- Use the improve_project tool from the refinery MCP server.
 - Pass the following arguments:
   - project_root: Absolute path of the project root directory.
   - project_key: Validated SonarQube project key.

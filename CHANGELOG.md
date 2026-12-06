@@ -5,17 +5,18 @@
 Release preparation: the engine is meant to be installed by other people now.
 
 ### Claude Code plugin
-- **Installed as a plugin.** The repository is a plugin marketplace (`.claude-plugin/marketplace.json`) with one plugin, `code-quality`, in `plugins/code-quality`. It brings the MCP server and the Skills, which are now called `/code-quality:analyze` and `/code-quality:improve`.
+- **New name: Refinery.** The plugin is `refinery` in the `aramt0` marketplace (repository `AramT0/refinery`). The environment variables are now `REFINERY_HOME`, `REFINERY_ENV` and `REFINERY_PYTHON`, a project's settings file is `.refinery.json`, and the data folder is called `refinery`.
+- **Installed as a plugin.** The repository is a plugin marketplace (`.claude-plugin/marketplace.json`) with one plugin, `refinery`, in `plugins/refinery`. It brings the MCP server and the Skills, which are now called `/refinery:analyze` and `/refinery:improve`.
 - **Settings in Claude Code.** The SonarQube token and URL are plugin settings, asked for during the install; the token is kept in the system's secure credential store.
-- **Python environment.** The server's launcher creates a virtual environment in the plugin's data folder and installs the requirements; it does so again only when they change. Needs Python 3.12+ on `PATH` or `CODE_QUALITY_PYTHON`.
+- **Python environment.** The server's launcher creates a virtual environment in the plugin's data folder and installs the requirements; it does so again only when they change. Needs Python 3.12+ on `PATH` or `REFINERY_PYTHON`.
 - **Works in the first session.** While the environment is prepared, the launcher already answers Claude Code and offers a `check_setup` that reports the progress or the reason for a failure; then it switches to the real server, whose tools appear in the same session. Before, the first session's server failed and Claude Code did not retry it for 15 minutes.
-- The engine moved from `python-analysis-demo/` to `plugins/code-quality/engine/`, the Skills to `plugins/code-quality/skills/`.
+- The engine moved from `python-analysis-demo/` to `plugins/refinery/engine/`, the Skills to `plugins/refinery/skills/`.
 - MIT license.
 
 ### Setup and data
-- **Data folder.** Backups, reports, scanner files and locks go to a per-user data folder (`CODE_QUALITY_HOME`, or `%LOCALAPPDATA%\code-quality`, `~/Library/Application Support/code-quality`, `~/.local/share/code-quality`). Nothing is written into the engine folder or the analyzed project.
-- **Layered settings.** Engine defaults < user `config.json` and `sonar-project.properties` in the data folder < a project's `.code-quality.json`. A project may only change safe settings, and may lower limits but never raise them above the user's.
-- **`.env` lookup.** `CODE_QUALITY_ENV`, then `<data folder>/.env`, then the checkout's `.env`. Environment variables win over files.
+- **Data folder.** Backups, reports, scanner files and locks go to a per-user data folder (`REFINERY_HOME`, or `%LOCALAPPDATA%\refinery`, `~/Library/Application Support/refinery`, `~/.local/share/refinery`). Nothing is written into the engine folder or the analyzed project.
+- **Layered settings.** Engine defaults < user `config.json` and `sonar-project.properties` in the data folder < a project's `.refinery.json`. A project may only change safe settings, and may lower limits but never raise them above the user's.
+- **`.env` lookup.** `REFINERY_ENV`, then `<data folder>/.env`, then the checkout's `.env`. Environment variables win over files.
 - **`check_setup` tool.** Checks Python, the data folder, the token, SonarQube, the scanner, Docker and Claude Code, and says how to fix each problem.
 - **Clear errors.** Setup problems (missing token, SonarQube down, Docker not running, Claude not signed in) reach Claude as readable messages instead of "Error executing tool".
 
@@ -55,7 +56,7 @@ Release preparation: the engine is meant to be installed by other people now.
 - Modules tested through their package (`import attr; attr.asdict(...)`) count as tested. Found by running the engine on python-attrs/attrs, as were the known test failures.
 
 ### Upgrading from 2.6
-- Install the plugin (see the README), then remove the old registration with `claude mcp remove code-quality -s user` and delete the old Skill copies in `~/.claude/skills/analyze` and `~/.claude/skills/improve`.
+- Install the plugin (see the README), then remove the old registration with `claude mcp remove refinery -s user` and delete the old Skill copies in `~/.claude/skills/analyze` and `~/.claude/skills/improve`.
 - Old backups and reports in `python-analysis-demo/backups` and `python-analysis-demo/reports` are not moved. Delete that folder when you no longer need them.
 
 ## 2.6

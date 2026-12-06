@@ -1,7 +1,7 @@
 {
-    "name": "code-quality",
+    "name": "refinery",
     "version": "2.7.0",
-    "description": "Analyze Python code with SonarQube and improve it with Claude, checked by the project's tests in a Docker sandbox, for a single file or a whole project with its linked files.",
+    "description": "Refinery: Analyze Python code with SonarQube and improve it with Claude, checked by the project's tests in a Docker sandbox, for a single file or a whole project with its linked files.",
     "author": {
         "name": "AramT0"
     },

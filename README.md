@@ -1,6 +1,6 @@
-# Code Quality Engine for Claude Code
+# Refinery
 
-An MCP server and two Claude Code Skills that analyze Python code with SonarQube and improve it with Claude, without breaking it.
+Code quality for Claude Code: an MCP server and two Claude Code Skills that analyze Python code with SonarQube and improve it with Claude, without breaking it.
 
 - **Analyze** a single file, or a whole project with the import links between its files.
 - **Improve** failing code. Each fix is checked by running the project's tests in an isolated Docker sandbox and by re-analyzing it. A fix is kept only if the tests pass and the result gets better.
@@ -12,7 +12,7 @@ An MCP server and two Claude Code Skills that analyze Python code with SonarQube
 ## How it works
 
 ```
-Claude Code ──► Skill (analyze / improve) ──► code-quality MCP server
+Claude Code ──► Skill (analyze / improve) ──► refinery MCP server
                                                  │
                      ┌───────────────────────────┼─────────────────────────────┐
                      ▼                           ▼                             ▼
@@ -62,18 +62,18 @@ SonarQube runs on <http://localhost:9000> and is only reachable from your machin
 In Claude Code:
 
 ```
-/plugin marketplace add <owner>/<repo>
-/plugin install code-quality@code-quality-marketplace
+/plugin marketplace add AramT0/refinery
+/plugin install refinery@aramt0
 ```
 
-Replace `<owner>/<repo>` with the GitHub repository that holds this marketplace. During the install, Claude Code asks for the plugin settings:
+The repository is private for now, so this works only for accounts with access to it. During the install, Claude Code asks for the plugin settings:
 
 | Setting | Value |
 |---|---|
 | SonarQube token | The token from step 1. It is kept in your system's secure credential store. |
 | SonarQube URL | `http://localhost:9000`, unless your server runs elsewhere |
 
-To change them later, run `/plugin`, open **code-quality** and choose **Configure**.
+To change them later, run `/plugin`, open **refinery** and choose **Configure**.
 
 ### 3. First start
 
@@ -81,23 +81,23 @@ The plugin needs Python 3.12 or newer on your `PATH` (as `python3.12`, `python3`
 
 Meanwhile the server is already connected and offers only `check_setup`, which says that it is still preparing. When the environment is ready, the real tools appear in the same session by themselves.
 
-If Python is installed under another name, set `CODE_QUALITY_PYTHON` to its full path before starting Claude Code.
+If Python is installed under another name, set `REFINERY_PYTHON` to its full path before starting Claude Code.
 
 The test sandbox image is built automatically the first time it is needed.
 
 ### 4. Check the setup
 
-Ask Claude Code: *"Check the code-quality setup."* It calls `check_setup`, which tests Python, the data folder, the token, SonarQube, the scanner, Docker and Claude Code, and says how to fix anything that is missing.
+Ask Claude Code: *"Check the refinery setup."* It calls `check_setup`, which tests Python, the data folder, the token, SonarQube, the scanner, Docker and Claude Code, and says how to fix anything that is missing.
 
 ## Usage
 
 Ask Claude Code in plain language, or call the Skills directly:
 
 ```
-/code-quality:analyze shop/cart.py
-/code-quality:analyze this project
-/code-quality:improve shop/cart.py
-/code-quality:improve the whole project
+/refinery:analyze shop/cart.py
+/refinery:analyze this project
+/refinery:improve shop/cart.py
+/refinery:improve the whole project
 ```
 
 The Skills pick file mode or project mode from your request. They ask when the project root, the project key, or the target is unclear.
@@ -141,11 +141,11 @@ Backups, reports, scanner files, locks and the review key are kept in a per-user
 
 | System | Default |
 |---|---|
-| Windows | `%LOCALAPPDATA%\code-quality` |
-| macOS | `~/Library/Application Support/code-quality` |
-| Linux | `$XDG_DATA_HOME/code-quality` or `~/.local/share/code-quality` |
+| Windows | `%LOCALAPPDATA%\refinery` |
+| macOS | `~/Library/Application Support/refinery` |
+| Linux | `$XDG_DATA_HOME/refinery` or `~/.local/share/refinery` |
 
-Set `CODE_QUALITY_HOME` to use another folder.
+Set `REFINERY_HOME` to use another folder.
 
 - **Backups:** `backups/<project>/score_<n>.<timestamp>/` for project change sets (with a `manifest.json` of file hashes), `backups/<project>/files/` for single files. Use `list_backups` and `restore_backup` to undo a change. A restore first backs up the current files.
 - **Reports:** `reports/<project>/`; project reports are in the `_project` subfolder. Every run writes its own file.
@@ -156,7 +156,7 @@ Settings are read in three layers; later layers override earlier ones:
 
 1. **Engine defaults:** `config.json` and `sonar-project.properties` in the plugin's `engine` folder
 2. **Your settings:** `config.json` and `sonar-project.properties` in the data folder. Only the keys you set are changed. `SONAR_HOST_URL` in the environment overrides `sonar.host.url`.
-3. **Project settings:** `.code-quality.json` in a project's root. Because a project's files are not trusted, it may only set `threshold`, `severity_weights`, `max_attempts`, `max_files_per_run`, `test_timeout`, `project_test_timeout` and `exclude`. Limits can only be lowered below your own values, never raised, and a project's `exclude` patterns are added to yours.
+3. **Project settings:** `.refinery.json` in a project's root. Because a project's files are not trusted, it may only set `threshold`, `severity_weights`, `max_attempts`, `max_files_per_run`, `test_timeout`, `project_test_timeout` and `exclude`. Limits can only be lowered below your own values, never raised, and a project's `exclude` patterns are added to yours.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -179,7 +179,7 @@ Settings are read in three layers; later layers override earlier ones:
 
 ### Excluding files
 
-Some folders hold code that should not be scored or changed, such as type-checker fixtures, documentation configuration or generated code. List them in `exclude`, for example in the project's `.code-quality.json`:
+Some folders hold code that should not be scored or changed, such as type-checker fixtures, documentation configuration or generated code. List them in `exclude`, for example in the project's `.refinery.json`:
 
 ```json
 {
@@ -221,12 +221,12 @@ Start with `check_setup`. It names the failing part and the fix.
 
 | Problem | Fix |
 |---|---|
-| `SONAR_TOKEN is not configured` | Create a token in SonarQube (My Account → Security) and enter it in the plugin settings (`/plugin` → code-quality → Configure). |
+| `SONAR_TOKEN is not configured` | Create a token in SonarQube (My Account → Security) and enter it in the plugin settings (`/plugin` → refinery → Configure). |
 | `SonarQube is not reachable` | Start it with `docker compose up -d` and wait until <http://localhost:9000> shows the login page. For another server, change the SonarQube URL in the plugin settings. |
 | `SonarQube rejected the token` | The token was revoked or mistyped. Create a new one. |
 | Only `check_setup` is available, and it says the environment is being prepared | First start: wait about half a minute; the other tools appear by themselves. |
-| `check_setup` says the server could not start | It names the reason, such as a missing Python 3.12+ or a failed dependency install. Fix it, then run `/mcp` and reconnect plugin:code-quality:engine, or start a new session. |
-| `Python 3.12 or newer was not found` | Install Python 3.12+, or set `CODE_QUALITY_PYTHON` to the full path of a Python 3.12+ executable, then start a new session. |
+| `check_setup` says the server could not start | It names the reason, such as a missing Python 3.12+ or a failed dependency install. Fix it, then run `/mcp` and reconnect plugin:refinery:engine, or start a new session. |
+| `Python 3.12 or newer was not found` | Install Python 3.12+, or set `REFINERY_PYTHON` to the full path of a Python 3.12+ executable, then start a new session. |
 | `Docker is not running` | Start Docker Desktop (or the Docker service) and try again. |
 | `Claude Code is not signed in` | Run `claude` in a terminal and sign in. If `claude` is not on the PATH of the MCP server, set `CLAUDE_PATH` to its full path. |
 | `baseline_failed` | Read `failed_tests` and `test_output` in the result. Tests that need services or the network cannot pass in the sandbox. Tests that simply fail before any change are accepted as known failures (`known_test_failures`). |
@@ -250,7 +250,7 @@ Logs go to stderr. In Claude Code they are in the MCP server log (`claude --debu
 Work from a clone of this repository:
 
 ```powershell
-cd plugins\code-quality\engine
+cd plugins\refinery\engine
 py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python -m pytest -q
@@ -258,7 +258,7 @@ py -3.12 -m venv .venv
 
 The unit tests mock SonarQube, Claude and Docker, and run in a few seconds. Each test gets its own data folder. A source checkout also reads `SONAR_TOKEN` from a `.env` file in the repository root.
 
-To try the plugin from your clone without installing it, start Claude Code with `claude --plugin-dir plugins/code-quality`, and run `/reload-plugins` after changes. `claude plugin validate plugins/code-quality` checks the plugin.
+To try the plugin from your clone without installing it, start Claude Code with `claude --plugin-dir plugins/refinery`, and run `/reload-plugins` after changes. `claude plugin validate plugins/refinery` checks the plugin.
 
 The `integration_*.py` scripts run against the real SonarQube, Claude CLI and Docker, and are run by hand. Some of them modify the sample project `external-multi-project`. Restore it afterwards with:
 
@@ -273,7 +273,7 @@ git checkout -- external-multi-project
 compose.yaml                      SonarQube + PostgreSQL
 external-multi-project/           Sample project with known issues, used by the integration scripts
 .github/workflows/tests.yml       Unit tests on Windows, Linux and macOS
-plugins/code-quality/             The plugin
+plugins/refinery/                 The plugin
   .claude-plugin/plugin.json      Name, version, settings (SonarQube token and URL)
   .mcp.json                       The MCP server
   bin/                            Start scripts that find Python and run the launcher

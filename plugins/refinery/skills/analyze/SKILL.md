@@ -1,20 +1,20 @@
 ---
 name: analyze
-description: Analyze Python code quality using the code-quality MCP server, for a single file or a whole project with its linked files. Use when the user requests code analysis, project or directory analysis, static analysis, quality scoring, dependency or import analysis, or SonarQube issue detection.
+description: Analyze Python code quality using the refinery MCP server, for a single file or a whole project with its linked files. Use when the user requests code analysis, project or directory analysis, static analysis, quality scoring, dependency or import analysis, or SonarQube issue detection.
 ---
 
 # Code Quality Analysis
 
 ## Objective
 
-Analyze Python code using the code-quality MCP server and present the analysis results to the user. The server supports two modes:
+Analyze Python code using the refinery MCP server and present the analysis results to the user. The server supports two modes:
 
 - **File mode** analyzes a single Python source file with the analyze_code tool.
 - **Project mode** analyzes every Python file of a project together with the analyze_project tool, including how the files import each other.
 
 ## Rules
 
-- Use the code-quality MCP server for code analysis.
+- Use the refinery MCP server for code analysis.
 - Do not perform static analysis manually.
 - Do not modify the source code.
 - Do not call improve_code or improve_project.
@@ -75,7 +75,7 @@ Analyze Python code using the code-quality MCP server and present the analysis r
 
 ### File mode
 
-- Use the analyze_code tool from the code-quality MCP server.
+- Use the analyze_code tool from the refinery MCP server.
 - Pass the following required arguments:
   - source_file_path: Absolute path of the selected Python source file.
   - project_root: Absolute path of the project root directory.
@@ -83,7 +83,7 @@ Analyze Python code using the code-quality MCP server and present the analysis r
 
 ### Project mode
 
-- Use the analyze_project tool from the code-quality MCP server.
+- Use the analyze_project tool from the refinery MCP server.
 - Pass the following required arguments:
   - project_root: Absolute path of the project root directory.
   - project_key: Validated SonarQube project key.

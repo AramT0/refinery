@@ -42,7 +42,7 @@ TEST_GROUPS = {"test", "tests", "testing", "dev"}
 
 BASE_DOCKERFILE = ENGINE_ROOT / "Dockerfile.test"
 
-IMAGE_LABEL = "code-quality.sandbox=1"
+IMAGE_LABEL = "refinery.sandbox=1"
 
 # A requirement starts with a distribution name: letters, digits, ".", "_", "-".
 REQUIREMENT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,\s-]+\])?\s*([<>=!~;@ ].*)?$")

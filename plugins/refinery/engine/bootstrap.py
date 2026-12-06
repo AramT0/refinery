@@ -28,7 +28,7 @@ from pathlib import Path
 MINIMUM_PYTHON = (3, 12)
 ENGINE_ROOT = Path(__file__).resolve().parent
 REQUIREMENTS = ENGINE_ROOT / "requirements.txt"
-STAMP_NAME = "code-quality-stamp.json"
+STAMP_NAME = "refinery-stamp.json"
 INSTALL_TIMEOUT = 15 * 60
 
 class SetupFailed(Exception):
@@ -142,7 +142,7 @@ def acquire_lock(lock_path):
                 continue
 
             if time.monotonic() > deadline:
-                raise SetupFailed("Another installation of the code-quality environment is still running.")
+                raise SetupFailed("Another installation of the refinery environment is still running.")
 
             time.sleep(1)
 
@@ -218,9 +218,9 @@ def install(venv):
 def check_python():
     if sys.version_info < MINIMUM_PYTHON:
         raise SetupFailed(
-            f"code-quality needs Python {'.'.join(map(str, MINIMUM_PYTHON))} or newer; "
+            f"refinery needs Python {'.'.join(map(str, MINIMUM_PYTHON))} or newer; "
             f"found {sys.version.split()[0]} at {sys.executable}. Install it, or set "
-            "CODE_QUALITY_PYTHON to the full path of a Python 3.12+ executable."
+            "REFINERY_PYTHON to the full path of a Python 3.12+ executable."
         )
 
 def prepare(data_dir):
@@ -254,10 +254,10 @@ def main():
         started = time.monotonic()
         python = prepare(get_data_dir())
     except SetupFailed as error:
-        print(f"code-quality setup failed: {error}")
+        print(f"refinery setup failed: {error}")
         return 1
 
-    print(f"code-quality environment ready in {time.monotonic() - started:.0f} s: {python}")
+    print(f"refinery environment ready in {time.monotonic() - started:.0f} s: {python}")
     return 0
 
 if __name__ == "__main__":
