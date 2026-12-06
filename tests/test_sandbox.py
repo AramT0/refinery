@@ -1,3 +1,4 @@
+import os
 import subprocess
 from unittest.mock import patch, MagicMock
 import pytest
@@ -373,3 +374,33 @@ def test_generated_tests_get_no_known_failures(tmp_path):
     )
 
     assert passed is False
+
+def test_parse_failed_line_edge_cases():
+    from sandbox import parse_failed_line
+
+    assert parse_failed_line("FAILED a.py::t - x - y") == "a.py::t"
+    assert parse_failed_line("ERROR a.py") == "a.py"
+    assert parse_failed_line("FAILED  - reason") == " - reason"
+    assert parse_failed_line("FAILED") is None
+    assert parse_failed_line("PASSED a.py::t") is None
+
+def test_passed_count_with_long_digit_runs():
+    from sandbox import parse_pytest_output
+
+    failed, passed = parse_pytest_output("1" * 50_000 + " failed\n3 passed in 0.1s\n")
+
+    assert failed == frozenset()
+    assert passed == 3
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_sandbox_directory_is_private(tmp_path):
+    from sandbox import sandbox_directory, make_readable
+
+    with sandbox_directory() as mount_dir:
+        (Path(mount_dir) / "a.py").write_text("x = 1\n", encoding="utf-8")
+        make_readable(mount_dir)
+
+        assert os.stat(os.path.dirname(mount_dir)).st_mode & 0o077 == 0
+        assert os.stat(mount_dir).st_mode & 0o777 == 0o755
+
+    assert not os.path.exists(mount_dir)

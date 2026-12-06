@@ -28,10 +28,8 @@ CLAUDE_ARGUMENTS = [
     "--system-prompt", SYSTEM_PROMPT
 ]
 
-CODE_FENCE_PATTERN = re.compile(
-    r"^\s*```[a-zA-Z0-9_-]*\s*\n(.*?)\n\s*```\s*$",
-    re.DOTALL
-)
+# The opening line of a Markdown code fence: ``` and an optional language.
+OPENING_FENCE = re.compile(r"```[A-Za-z0-9_-]*")
 
 def create_fix_prompt(source_code, report):
     issues = report["issues"]
@@ -111,13 +109,30 @@ def create_test_prompt(source_code, source_file_path, module_name=None):
     return prompt
 
 def strip_code_fences(response):
-    match = CODE_FENCE_PATTERN.match(response)
+    """
+    Returns the code inside a response that is one Markdown code fence,
+    without blank lines around it. Other responses are returned unchanged.
+    The response is parsed line by line, so its length does not matter.
+    """
 
-    if match is None:
+    lines = response.strip().split("\n")
+
+    if len(lines) < 3:
         return response
 
+    if not OPENING_FENCE.fullmatch(lines[0].rstrip()) or lines[-1].strip() != "```":
+        return response
+
+    body = lines[1:-1]
+
+    while body and not body[0].strip():
+        body.pop(0)
+
+    while body and not body[-1].strip():
+        body.pop()
+
     logger.debug("Markdown code fences removed from LLM response.")
-    return match.group(1) + "\n"
+    return "\n".join(body) + "\n"
 
 # Phrases in the CLI output that mean the user is not signed in.
 SIGN_IN_HINTS = ("/login", "not logged in", "invalid api key", "authentication", "please log in")

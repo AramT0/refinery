@@ -81,3 +81,23 @@ def test_other_llm_errors_unchanged():
         pytest.raises(subprocess.CalledProcessError)
     ):
         call_llm("prompt", 10)
+
+import pytest
+
+@pytest.mark.parametrize("response, expected", [
+    ("```\nx = 1\n```", "x = 1\n"),
+    ("  ```py  \n\n   \n    x = 1\n\n  ```  \n", "    x = 1\n"),
+    ("```python\r\nx = 1\r\n```\r\n", "x = 1\r\n"),
+    ("```\n\n```", "\n"),
+    ("```\n```", "```\n```"),
+    ("``` python\nx = 1\n```", "``` python\nx = 1\n```"),
+    ("```python\nx = 1\n```\ntrailing text", "```python\nx = 1\n```\ntrailing text"),
+    ("text\n```python\nx = 1\n```", "text\n```python\nx = 1\n```"),
+])
+def test_code_fence_edge_cases(response, expected):
+    assert strip_code_fences(response) == expected
+
+def test_long_response_without_closing_fence():
+    response = "```python\n" + "\n" * 100_000 + "x"
+
+    assert strip_code_fences(response) == response

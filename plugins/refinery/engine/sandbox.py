@@ -11,7 +11,7 @@ import shutil
 import tempfile
 import uuid
 import logging
-import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from file_manager import write_source_code, resolve_project_path, read_source_code
@@ -31,8 +31,8 @@ PYTEST_NO_TESTS = 5
 PYTEST_SOME_FAILED = 1
 
 # "FAILED tests/test_x.py::test_y - AssertionError" in pytest's summary
-FAILED_LINE = re.compile(r"^(FAILED|ERROR) (.+?)(?: - .*)?$")
-PASSED_COUNT = re.compile(r"(\d+) passed")
+FAILED_PREFIXES = ("FAILED ", "ERROR ")
+FAILED_REASON = " - "
 
 # Generated tests live here in the sandbox copy; they are never written
 # into the user's project.
@@ -87,20 +87,46 @@ class TestRun:
     def output_tail(self, max_lines=40):
         return "\n".join(self.output.splitlines()[-max_lines:])
 
+def parse_failed_line(line):
+    """The test id of a "FAILED <id> - <reason>" or "ERROR <id>" line, else None."""
+
+    for prefix in FAILED_PREFIXES:
+        if line.startswith(prefix):
+            rest = line[len(prefix):]
+            # The id is at least one character, so the search starts at 1.
+            end = rest.find(FAILED_REASON, 1)
+            return rest if end < 0 else rest[:end]
+
+    return None
+
 def parse_pytest_output(output):
     """Failed and errored test ids and the number of passed tests."""
 
     failed_tests = set()
 
     for line in output.splitlines():
-        match = FAILED_LINE.match(line.strip())
+        test_id = parse_failed_line(line.strip())
 
-        if match:
-            failed_tests.add(match.group(2))
+        if test_id:
+            failed_tests.add(test_id)
 
-    passed = PASSED_COUNT.findall(output)
+    return frozenset(failed_tests), parse_passed_count(output)
 
-    return frozenset(failed_tests), int(passed[-1]) if passed else 0
+def parse_passed_count(output):
+    """The last "<n> passed" in the output, as in "2 failed, 120 passed in 3.2s"."""
+
+    passed = 0
+
+    for line in output.splitlines():
+        words = line.replace(",", " ").split()
+
+        for index in range(1, len(words)):
+            count = words[index - 1]
+
+            if words[index] == "passed" and count.isascii() and count.isdigit():
+                passed = int(count)
+
+    return passed
 
 def execute_container(command, container_name, test_timeout, sandbox_config):
     """
@@ -222,7 +248,7 @@ def run_sandbox_tests(source_code, source_file_path, test_file_path, test_timeou
 
     logger.info("Starting sandbox tests.")
 
-    with tempfile.TemporaryDirectory() as temp_dir:
+    with sandbox_directory() as temp_dir:
         source_name = os.path.basename(source_file_path)
         test_name = os.path.basename(test_file_path)
         sandbox_source_path = os.path.join(temp_dir, source_name)
@@ -319,21 +345,36 @@ def copy_data_files(root_path, target_path):
             shutil.copy2(source, destination)
             total_bytes += size
 
+@contextmanager
+def sandbox_directory():
+    """
+    A folder for the files the container reads. It is created inside a
+    private temporary folder (mode 0700), so other users on the host cannot
+    reach it, even after make_readable opens it for the container's user.
+    """
+
+    with tempfile.TemporaryDirectory(prefix="refinery-sandbox-") as private_dir:
+        mount_dir = os.path.join(private_dir, "app")
+        os.mkdir(mount_dir)
+        yield mount_dir
+
 def make_readable(directory):
     """
-    Temporary folders are private to the user who creates them, but the
-    container runs as another user. On Linux the bind mount keeps the
-    host permissions, so the copy is made readable for everyone.
+    The container runs as another user than the one who made the copy. On
+    Linux the bind mount keeps the host permissions, so the copy is made
+    readable for all users. Only the container can reach it: the copy lies
+    in a private folder (see sandbox_directory) and is mounted read-only.
     """
 
     if os.name == "nt":
         return
 
+    # Safe: the folder is inside a private 0700 folder, see sandbox_directory.
     for current, directory_names, file_names in os.walk(directory):
-        os.chmod(current, 0o755)
+        os.chmod(current, 0o755)  # NOSONAR
 
         for name in file_names:
-            os.chmod(os.path.join(current, name), 0o644)
+            os.chmod(os.path.join(current, name), 0o644)  # NOSONAR
 
 def get_python_path(project_root):
     # Imports work from the project root and, for a src layout, from src/.
@@ -485,7 +526,7 @@ def check_project_tests(project_root, project_files, overrides, test_timeout, sa
 
     suite_run = None
 
-    with tempfile.TemporaryDirectory() as temp_dir:
+    with sandbox_directory() as temp_dir:
         copy_project(project_root, project_files, overrides, temp_dir)
 
         if project_files.test_files:
@@ -550,7 +591,7 @@ def run_single_file_in_project(source_code, source_file_path, test_file_path, te
 
     logger.info("Starting single file sandbox tests in a project copy: %s", relative_test)
 
-    with tempfile.TemporaryDirectory() as temp_dir:
+    with sandbox_directory() as temp_dir:
         copy_project(root_path, project_files, overrides, temp_dir)
 
         return run_pytest(

@@ -5,6 +5,7 @@
 Release preparation: the engine is meant to be installed by other people now.
 
 ### Claude Code plugin
+- **Engine passes its own analysis.** Code fences, pytest summaries and requirement lines are parsed in linear time; the old regular expressions could backtrack on long input. On Linux and macOS the sandbox copy now lies in a private folder, so other users on the host cannot read it. Lines like `pkg junk` in a requirements file are no longer accepted.
 - **SonarQube port.** `compose.yaml` takes the port from `SONAR_PORT` (default 9000) and stops with a clear message when `SONAR_DB_PASSWORD` is missing.
 - **Tidy repository.** The plugin folder holds only what runs. Unit tests moved to `tests/`, the integration scripts and their demo files to `tests/integration/`, the sample project to `examples/shop-project/`, and the design notes, now in English, to `docs/DESIGN.md`. Development uses a virtual environment in the repository root.
 - **New name: Refinery.** The plugin is `refinery` in the `aramt0` marketplace (repository `AramT0/refinery`). The environment variables are now `REFINERY_HOME`, `REFINERY_ENV` and `REFINERY_PYTHON`, a project's settings file is `.refinery.json`, and the data folder is called `refinery`.

@@ -178,3 +178,15 @@ def test_docker_not_running(tmp_path):
         pytest.raises(SetupError, match="not running")
     ):
         prepare_sandbox(tmp_path, CONFIG)
+
+@pytest.mark.parametrize("line, expected", [
+    ("Django >= 4.2", "Django >= 4.2"),
+    ("attrs [tests] ~= 23.1", "attrs [tests] ~= 23.1"),
+    ("pkg not-a-specifier", None),
+    ("pkg[unclosed", None),
+])
+def test_clean_requirement_specifiers(line, expected):
+    assert clean_requirement(line) == expected
+
+def test_clean_requirement_long_line():
+    assert clean_requirement("a" * 50_000 + "[" + " " * 50_000) is None

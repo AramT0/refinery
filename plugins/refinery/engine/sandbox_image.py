@@ -44,8 +44,10 @@ BASE_DOCKERFILE = ENGINE_ROOT / "Dockerfile.test"
 
 IMAGE_LABEL = "refinery.sandbox=1"
 
-# A requirement starts with a distribution name: letters, digits, ".", "_", "-".
-REQUIREMENT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,\s-]+\])?\s*([<>=!~;@ ].*)?$")
+# A requirement starts with a distribution name: letters, digits, ".", "_", "-",
+# then optional extras, then a version specifier or marker. Possessive
+# quantifiers (*+, ++, ?+) never backtrack, so long lines stay fast.
+REQUIREMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*+\s*+(?:\[[A-Za-z0-9._,\s-]++\])?+\s*+(?:[<>=!~;@].*)?")
 
 def clean_requirement(line):
     """Returns a usable requirement, or None for comments, options and local paths."""
@@ -60,7 +62,7 @@ def clean_requirement(line):
     if "@" in line.split(";", 1)[0]:
         return None
 
-    if not REQUIREMENT_PATTERN.match(line):
+    if not REQUIREMENT_PATTERN.fullmatch(line):
         return None
 
     return line
