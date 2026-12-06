@@ -68,7 +68,7 @@ In Claude Code:
 /plugin install refinery@aramt0
 ```
 
-The repository is private for now, so this works only for accounts with access to it. During the install, Claude Code asks for the plugin settings:
+During the install, Claude Code asks for the plugin settings:
 
 | Setting | Value |
 |---|---|
