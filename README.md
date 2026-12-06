@@ -267,7 +267,7 @@ The scripts in `tests/integration/` run against the real SonarQube, Claude CLI a
 git checkout -- examples/shop-project
 ```
 
-How the engine is designed, and why, is described in [docs/DESIGN.md](docs/DESIGN.md).
+How the engine is designed, and why, is described in [docs/DESIGN.md](docs/DESIGN.md). A proposal for supporting other languages is in [docs/MULTI_LANGUAGE.md](docs/MULTI_LANGUAGE.md).
 
 ### Repository layout
 
@@ -303,6 +303,7 @@ tests/                            Unit tests (pytest)
   integration/                    Scripts that use the real SonarQube, Claude CLI and Docker
 examples/shop-project/            Sample project with known issues, used by the integration scripts
 docs/DESIGN.md                    Design notes
+docs/MULTI_LANGUAGE.md            Proposal: support for other languages
 compose.yaml                      SonarQube + PostgreSQL
 .github/workflows/tests.yml       Unit tests on Windows, Linux and macOS
 ```
