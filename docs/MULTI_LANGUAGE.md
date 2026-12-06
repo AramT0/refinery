@@ -20,7 +20,7 @@ These parts work on any code and do not change:
 |---|---|
 | SonarQube analysis | SonarQube analyzes many languages. The scanner (`pysonar`) detects the language of each file by its extension, so a scan copy with `.js` files is analyzed as JavaScript. |
 | `scoring.py`, `reporting.py` | Work on SonarQube issues, which look the same in every language |
-| `backups.py`, `file_manager.py` (backups, manifests, atomic writes), `review_token.py`, `run_lock.py`, `progress.py`, `config.py` | File and workflow handling only |
+| `backups.py`, `file_manager.py` (backups, manifests, atomic writes), `pending_reviews.py`, `run_lock.py`, `progress.py`, `config.py` | File and workflow handling only |
 | The approval flow (`approval.py`) | Works on file paths and contents |
 | `launcher.py`, `bootstrap.py` | Start the engine itself, which stays Python |
 | Claude | Writes fixes and tests in any language |

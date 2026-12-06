@@ -11,7 +11,7 @@ from pathlib import Path
 from sandbox_image import prepare_sandbox
 from config import get_config, get_sonar_properties
 from validation import validate_test_code
-from review_token import is_valid_file_review, is_valid_project_review
+from pending_reviews import load_review, delete_review
 from file_manager import (
     read_source_code,
     write_source_code,
@@ -26,40 +26,56 @@ from improvement import (
     validate_candidate,
     apply_and_analyze,
     check_candidate,
-    apply_project_changes,
-    GENERATED_TESTS_DIR
+    apply_project_changes
 )
 
 logger = logging.getLogger(__name__)
 
-def apply_approved_code(
+# Results after which a review cannot be applied again: the files were
+# written (or restored), or they changed since the review.
+FINAL_STATUSES = {"completed", "rolled_back", "source_changed"}
+
+def review_mismatch(tool):
+    logger.warning("Unknown review id or a review of another project.")
+
+    return {
+        "status": "review_mismatch",
+        "applied": False,
+        "reason": f"No pending review with this review_id for this project. Run {tool} again and review the new result."
+    }
+
+def apply_approved_code(project_root, review_id):
+    """Applies a single file proposal saved by improve_code under review_id."""
+
+    logger.info("Starting approved code application.")
+
+    proposal = load_review(review_id, "file", project_root)
+
+    if proposal is None:
+        return review_mismatch("improve_code")
+
+    result = apply_file_proposal(
+        proposal["proposed_code"],
+        proposal["generated_tests"],
+        proposal["original_code_hash"],
+        proposal["source_file_path"],
+        proposal["project_key"],
+        project_root
+    )
+
+    if result["status"] in FINAL_STATUSES:
+        delete_review(review_id)
+
+    return result
+
+def apply_file_proposal(
     proposed_code,
     generated_tests,
     original_code_hash,
     source_file_path,
     project_key,
-    project_root,
-    review_id
+    project_root
 ):
-    logger.info("Starting approved code application.")
-
-    if not is_valid_file_review(
-        review_id,
-        proposed_code,
-        generated_tests,
-        original_code_hash,
-        source_file_path,
-        project_key,
-        project_root
-    ):
-        logger.warning("Approved code does not match the reviewed proposal.")
-
-        return {
-            "status": "review_mismatch",
-            "applied": False,
-            "reason": "The code, tests or paths differ from the reviewed proposal. Run improve_code again and review the new result."
-        }
-
     config = prepare_sandbox(project_root, get_config(project_root))
     properties = get_sonar_properties()
 
@@ -186,69 +202,38 @@ def find_test_coverage_problem(changes, generated_tests, graph):
 
     return None
 
-def find_payload_problem(changes, generated_tests, project_files):
+def apply_approved_changes(project_root, review_id):
     """
-    Checks the shape of an approved payload. The payload passes through
-    Claude, so it is validated like any other external input.
-    Returns a description of the first problem, or None.
-    """
-
-    if not changes:
-        return "No changes to apply."
-
-    change_paths = []
-
-    for change in changes:
-        if not all(isinstance(change.get(key), str) for key in ("path", "proposed_code", "original_hash")):
-            return "Each change needs path, proposed_code and original_hash."
-
-        if change["path"] not in project_files.source_files:
-            return f"Not a source file of the project: {change['path']}"
-
-        change_paths.append(change["path"])
-
-    if len(change_paths) != len(set(change_paths)):
-        return "A file is listed more than once."
-
-    for test in generated_tests:
-        if not all(isinstance(test.get(key), str) for key in ("path", "code")):
-            return "Each generated test needs path and code."
-
-        test_path = test["path"]
-
-        # Only direct children like tests_generated/test_x.py are allowed,
-        # so the path cannot point anywhere else in the project.
-        parts = test_path.split("/")
-
-        if (
-            len(parts) != 2
-            or parts[0] != GENERATED_TESTS_DIR
-            or not parts[1].startswith("test_")
-            or not parts[1].endswith(".py")
-        ):
-            return f"Generated tests must be {GENERATED_TESTS_DIR}/test_*.py files: {test_path}"
-
-        if test_path in project_files.all_files:
-            return f"Generated test would replace a project file: {test_path}"
-
-    return None
-
-def apply_approved_changes(changes, generated_tests, project_key, project_root, review_id):
-    """
-    Applies a change set from an improve_project review after the user
-    approved it. Every check is repeated before anything is written,
-    and all files are applied together or not at all.
-    Generated tests are only used for validation; they are not saved
-    into the project.
+    Applies a change set saved by improve_project under review_id, after
+    the user approved it.
     """
 
     logger.info("Starting approved project change application.")
 
-    if not is_valid_project_review(review_id, changes, generated_tests, project_key, project_root):
-        return rejected_result(
-            "review_mismatch",
-            "The change set differs from the reviewed one. Run improve_project again and review the new result."
-        )
+    proposal = load_review(review_id, "project", project_root)
+
+    if proposal is None:
+        return review_mismatch("improve_project")
+
+    result = apply_change_set(
+        proposal["changes"],
+        proposal["generated_tests"],
+        proposal["project_key"],
+        project_root
+    )
+
+    if result["status"] in FINAL_STATUSES:
+        delete_review(review_id)
+
+    return result
+
+def apply_change_set(changes, generated_tests, project_key, project_root):
+    """
+    Every check is repeated before anything is written, because the
+    project may have changed since the review, and all files are applied
+    together or not at all. Generated tests are only used for validation;
+    they are not saved into the project.
+    """
 
     config = prepare_sandbox(project_root, get_config(project_root))
     properties = get_sonar_properties()
@@ -256,10 +241,7 @@ def apply_approved_changes(changes, generated_tests, project_key, project_root, 
     report_progress("Checking the approved change set again.")
     project_files, graph = scan_project(project_root, config)
 
-    problem = find_payload_problem(changes, generated_tests, project_files)
-
-    if problem is None:
-        problem = find_test_coverage_problem(changes, generated_tests, graph)
+    problem = find_test_coverage_problem(changes, generated_tests, graph)
 
     if problem is not None:
         return rejected_result("invalid_payload", problem)

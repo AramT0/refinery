@@ -362,16 +362,13 @@ def test_review_required_for_untested_file(tmp_path):
     ]
     assert result["project_key"] == "shop"
 
-    # The review id binds the approval to exactly this change set.
-    from review_token import is_valid_project_review
+    # The change set is kept under its review id for apply_approved_changes.
+    from pending_reviews import load_review
 
-    assert is_valid_project_review(
-        result["review_id"],
-        result["changes"],
-        result["generated_tests"],
-        result["project_key"],
-        result["project_root"]
-    )
+    saved = load_review(result["review_id"], "project", project_root)
+    assert saved["changes"] == result["changes"]
+    assert saved["generated_tests"] == result["generated_tests"]
+    assert saved["project_key"] == "shop"
 
     files = {file["path"]: file for file in result["files"]}
     assert files["shop/report.py"]["test_origin"] == "generated"

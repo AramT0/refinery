@@ -224,27 +224,13 @@ Improve the quality of Python code using the refinery MCP server while preservin
 - Approval applies only to the specific proposal presented to the user.
 - Do not reuse approval for a different proposal or source file.
 
-### Approval Payload
-
-- Preserve the exact approval payload returned by improve_code, including review_id.
-- Verify that all required approval fields are present.
-- Do not reconstruct, modify, or regenerate approval payload values.
-- Do not calculate a replacement original_code_hash.
-- If any required field is missing or unavailable, do not call apply_approved_code.
-- Inform the user that the approval payload is incomplete.
-
 ### Approved Code Application
 
-- After explicit user approval, call apply_approved_code from the refinery MCP server.
-- Pass the following arguments exactly as returned by improve_code:
-  - proposed_code
-  - generated_tests
-  - original_code_hash
-  - source_file_path
-  - project_key
-  - project_root
-  - review_id
-- Do not pass additional or unsupported arguments.
+- After explicit user approval, call apply_approved_code from the refinery MCP server with:
+  - project_root: the same project root as in improve_code
+  - review_id: the review_id returned by improve_code
+- The engine kept the proposal under its review_id. Do not pass the code, the tests or any other value back.
+- If review_id is missing, do not call apply_approved_code, and inform the user that the proposal cannot be applied.
 - Call apply_approved_code only once for the approved proposal.
 - Wait for the engine response.
 - Do not apply the approved code manually.
@@ -257,7 +243,7 @@ Improve the quality of Python code using the refinery MCP server while preservin
 - Report the initial score, final score, and threshold status when available.
 - If the engine returns source_changed, invalidate the previous proposal.
 - Do not reuse the previous approval after a source change.
-- If the engine returns review_mismatch, explain that the values passed were not exactly the reviewed proposal, so nothing was applied. Do not try to rebuild the payload; a new improve_code run and a new review are needed.
+- If the engine returns review_mismatch, explain that the engine has no pending proposal with this review_id for this project (it was already applied, or belongs to another project), so nothing was applied. A new improve_code run and a new review are needed.
 - If validation fails, report the failure without modifying the proposal.
 - If the engine rolls back the changes, report the rollback.
 - If a new improvement is requested, obtain a new proposal and repeat the review process.
@@ -305,7 +291,7 @@ Improve the quality of Python code using the refinery MCP server while preservin
 - Inform the user that at least one proposed change relies on tests that the engine generated, so explicit approval is required.
 - Explain that the proposed changes in this change set have not been applied.
 - If any file has changed set to true, explain that those files were already improved automatically in an earlier attempt, using the project's existing tests, and are not part of this review.
-- Preserve the review payload returned by the engine: changes, generated_tests, project_key, project_root, and review_id.
+- Keep the review_id returned by the engine; it is all apply_approved_changes needs.
 - Follow the User Approval (project mode) section.
 
 #### max_attempts_reached
@@ -379,16 +365,13 @@ Improve the quality of Python code using the refinery MCP server while preservin
 - If the user requests changes to the proposal, do not modify it manually. A new proposal requires a new improve_project run, a new review, and new approval.
 - Approval applies only to the specific change set presented to the user.
 
-#### Approval Payload
-
-- Pass changes, generated_tests, project_key, project_root, and review_id exactly as improve_project returned them.
-- Do not reconstruct, edit, reorder, filter, or regenerate any value, including proposed_code, original_hash, test code, and review_id.
-- If any of these fields is missing or unavailable, do not call apply_approved_changes, and inform the user that the review payload is incomplete.
-
 #### Approved Changes Application
 
-- After explicit user approval, call apply_approved_changes once with the preserved payload.
-- Do not pass additional or unsupported arguments.
+- After explicit user approval, call apply_approved_changes once with:
+  - project_root: the same project root as in improve_project
+  - review_id: the review_id returned by improve_project
+- The engine kept the change set under its review_id. Do not pass changes, tests or any other value back.
+- If review_id is missing, do not call apply_approved_changes, and inform the user that the change set cannot be applied.
 - Wait for the engine response.
 - Do not apply the approved changes manually.
 - Do not automatically retry a failed or interrupted approval call.
@@ -400,8 +383,8 @@ Improve the quality of Python code using the refinery MCP server while preservin
 - On completed: report the initial and final project scores, whether the project passed, the changed files, the files that still fail, the backup path, and the report path.
 - On rolled_back: explain that the changes were applied, made the result worse, and were restored from backup.
 - On source_changed: explain that files changed after the review; invalidate the previous change set and approval.
-- On review_mismatch: explain that the change set passed was not exactly the reviewed one, so nothing was written. A new improve_project run and a new review are needed.
-- On invalid_payload: explain that the review payload was not accepted, give the reason, and confirm nothing was written.
+- On review_mismatch: explain that the engine has no pending change set with this review_id for this project (it was already applied, or belongs to another project), so nothing was written. A new improve_project run and a new review are needed.
+- On invalid_payload: explain that the project changed so that the change set can no longer be checked, give the reason, and confirm nothing was written.
 - On invalid_tests or baseline_failed: explain that the generated tests are no longer valid or no longer pass on the current code, and confirm nothing was written.
 - On invalid_proposal or candidate_failed: explain that the change set no longer passes the engine's checks, give the reason, and confirm nothing was written.
 - In every case except completed, the project files were not changed by this call.

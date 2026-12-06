@@ -21,7 +21,7 @@ from llm import (
     find_claude
 )
 from validation import validate_code, validate_test_code
-from review_token import create_file_review_id, create_project_review_id
+from pending_reviews import save_review
 from sandbox import (
     run_sandbox_tests,
     run_project_tests,
@@ -344,15 +344,11 @@ def run_improvement(
             result["project_key"] = project_key
             result["project_root"] = project_root
 
-            # Binds the approval to exactly this proposal.
-            result["review_id"] = create_file_review_id(
-                result["proposed_code"],
-                result["generated_tests"],
-                original_code_hash,
-                source_file_path,
-                project_key,
-                project_root
-            )
+            # apply_approved_code reads the proposal back by this id.
+            result["review_id"] = save_review("file", project_root, {
+                key: result[key]
+                for key in ("proposed_code", "generated_tests", "original_code_hash", "source_file_path", "project_key")
+            })
 
             return result
 
@@ -866,8 +862,8 @@ def create_project_result(status, config, initial_report=None, report=None, deta
 
 def create_review_payload(project_root, project_key, candidates, manifest, generated_tests):
     """
-    Everything apply_approved_changes needs, passed back unchanged
-    by Claude after the user approves.
+    The change set for the user to review. It is saved under its
+    review_id, which is all apply_approved_changes needs.
     """
 
     payload = {
@@ -887,13 +883,7 @@ def create_review_payload(project_root, project_key, candidates, manifest, gener
         "project_root": str(project_root)
     }
 
-    # Binds the approval to exactly this change set.
-    payload["review_id"] = create_project_review_id(
-        payload["changes"],
-        payload["generated_tests"],
-        project_key,
-        project_root
-    )
+    payload["review_id"] = save_review("project", project_root, payload)
 
     return payload
 

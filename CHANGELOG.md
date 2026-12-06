@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **Approvals take only the review id.** `apply_approved_code(project_root, review_id)` and `apply_approved_changes(project_root, review_id)` replace the versions that took the whole proposal. The engine saves each `review_required` proposal in `<data folder>/reviews/`, so Claude no longer has to repeat long code exactly, and a change set costs its tokens once. A review can be applied once. **Breaking:** callers that pass the old arguments must pass only `project_root` and `review_id`.
+- `review.key` and the HMAC check are gone, and so is the shape check of the returned payload, which the engine now reads from its own folder.
+
 ## 2.7.0 (2026-12-06)
 
 The first public release: the engine is a Claude Code plugin that other people can install.

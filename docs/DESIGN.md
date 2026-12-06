@@ -218,7 +218,7 @@ The rule for applying:
 - **New statuses:** `invalid_payload`, `invalid_tests`, `invalid_proposal` (for example an API break), `candidate_failed`. In all of them, no file is written.
 - **Real end-to-end result:** an untested `shop/receipt.py` was added to the sample project. `improve_project` → `review_required` (5 files, 1 generated test file) → `apply_approved_changes` → `completed`, project score 85 → 100. About 2 minutes in total. The diffs were small and correct.
 
-**Later:** approvals carry a `review_id` that binds them to the exact proposal (2.7).
+**Later:** approvals carry a `review_id` that binds them to the exact proposal (2.7). Since 2.8 the engine keeps the proposal itself under that id, and the apply tools take only the id.
 
 ### 4.10 New MCP tools: `mcp_server.py`
 
@@ -333,7 +333,7 @@ Each stage is its own commit, and the unit tests run at the end of each stage.
 - **Scanner isolation.** pysonar reads `pyproject.toml [tool.sonar]`, `sonar-project.properties` and `.coveragerc` from its base folder, including the Java path. The scan therefore runs on a temporary copy that holds only the `.py` files, with `--toml-path` pointing at an empty `pyproject.toml`.
 - **Dependency images.** The sandbox has no network, so project dependencies are installed while building a cached image `python-test-sandbox-deps:<hash of the requirement lines>`. Only that build has network access.
 - **Two test runs per check.** The project's suite runs as configured (its `testpaths` and `addopts` are respected). Generated tests run separately with `addopts` cleared and explicit paths, and must collect at least one test (exit code 5 fails). Without this, a project's `testpaths` could silently skip the generated tests.
-- **Review ids.** The approval payload passes through the conversation. An HMAC over a canonical form of the payload (key in `<data>/review.key`) makes the apply tools refuse anything that is not the reviewed proposal. This protects against drift in transit, not against someone who can read the data folder.
+- **Review ids.** A proposal waiting for approval is saved as `<data>/reviews/<review_id>.json`, and the apply tools take only `project_root` and `review_id`. Claude never has to pass the code back, so a long change set cannot drift on the way, and it costs its tokens once instead of twice. (2.7 sent the whole payload back with an HMAC over it.) A review is deleted once it is applied, rolled back or out of date. This protects the proposal in the conversation, not against someone who can write the data folder.
 - **Errors for the user.** The MCP library only passes `ToolError` messages to the client. Setup, validation, lock and backup errors are converted to `ToolError`; any other exception stays generic, so internals do not leak.
 - **Long runs.** Claude Code stops a tool call after 30 minutes without a response or progress notification. The workflows report their steps, and a heartbeat repeats the last step every 5 minutes.
 - **Encodings.** Python's own rules (`tokenize.detect_encoding`) decide how a file is read; it is written back in the same encoding, keeping a BOM. Changes are encoded before any file is written, so an encoding problem in one file stops the run before the first write.

@@ -13,7 +13,7 @@ from config import get_config, get_sonar_properties
 from logger_config import setup_logging
 from analysis import run_analysis
 
-from review_token import create_file_review_id
+from pending_reviews import save_review
 from file_manager import (
     read_source_code,
     calculate_code_hash,
@@ -89,39 +89,29 @@ async def test_real_approval():
 
                 await session.initialize()
 
-                arguments = {
+                # This script builds the proposal itself, so it saves it
+                # the way improve_code would (same data folder).
+                review_id = save_review("file", str(project_root), {
                     "proposed_code": proposed_code,
                     "generated_tests": generated_tests,
                     "original_code_hash": original_hash,
                     "source_file_path": source_file_path,
-                    "project_key": project_key,
-                    "project_root": str(project_root)
-                }
+                    "project_key": project_key
+                })
 
-                # This script builds the proposal itself, so it signs it
-                # the way improve_code would (same data folder and key).
-                review_id = create_file_review_id(
-                    proposed_code,
-                    generated_tests,
-                    original_hash,
-                    source_file_path,
-                    project_key,
-                    str(project_root)
-                )
-
-                # A payload that differs from the reviewed one is refused.
-                tampered = await session.call_tool(
+                # An id the engine never issued is refused.
+                unknown = await session.call_tool(
                     "apply_approved_code",
-                    arguments={**arguments, "proposed_code": proposed_code + "\n# extra\n", "review_id": review_id}
+                    arguments={"project_root": str(project_root), "review_id": "0" * 32}
                 )
 
-                assert '"review_mismatch"' in tampered.content[0].text, tampered.content
+                assert '"review_mismatch"' in unknown.content[0].text, unknown.content
                 assert read_source_code(source_file_path) == original_code
-                print("Tampered payload refused: review_mismatch")
+                print("Unknown review id refused: review_mismatch")
 
                 result = await session.call_tool(
                     "apply_approved_code",
-                    arguments={**arguments, "review_id": review_id}
+                    arguments={"project_root": str(project_root), "review_id": review_id}
                 )
 
                 assert not result.is_error, result.content
