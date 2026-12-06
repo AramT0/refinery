@@ -1,3 +1,4 @@
+import pytest
 from project_scanner import discover_project_files
 from dependency_graph import (
     build_dependency_graph,
@@ -309,3 +310,85 @@ def test_excluded_files_keep_names_protected(tmp_path):
 
     # The excluded script still uses total(), so removing it is an API break.
     assert "total" in graph.used_names["shop.cart"]
+
+# ---------------------------------------------------------------------
+# Import names from pytest's pythonpath, nested projects and test folders
+# ---------------------------------------------------------------------
+
+def test_pytest_ini_pythonpath(tmp_path):
+    graph = create_project(tmp_path, {
+        "pytest.ini": "[pytest]\npythonpath = plugin/engine\n",
+        "plugin/engine/sandbox.py": "def run():\n    return 1\n",
+        "plugin/engine/llm.py": "from sandbox import run\n",
+        "tests/test_sandbox.py": "import sandbox\n\ndef test_run():\n    assert sandbox.run() == 1\n",
+    })
+
+    assert graph.import_names["sandbox"] == "plugin.engine.sandbox"
+    assert graph.tests_for["plugin.engine.sandbox"] == {"tests/test_sandbox.py"}
+    assert graph.dependents["plugin.engine.sandbox"] == {"plugin.engine.llm"}
+    assert graph.used_names["plugin.engine.sandbox"] == {"run"}
+    assert graph.untested_modules() == ["plugin.engine.llm"]
+
+def test_nested_project_pyproject(tmp_path):
+    graph = create_project(tmp_path, {
+        "examples/shop/pyproject.toml": '[tool.pytest.ini_options]\npythonpath = ["."]\n',
+        "examples/shop/shop/__init__.py": "",
+        "examples/shop/shop/cart.py": "X = 1\n",
+        "examples/shop/tests/test_cart.py": "from shop.cart import X\n\ndef test_x():\n    assert X\n",
+    })
+
+    assert graph.tests_for["examples.shop.shop.cart"] == {"examples/shop/tests/test_cart.py"}
+
+@pytest.mark.parametrize("config_file, content", [
+    ("pyproject.toml", '[tool.pytest]\npythonpath = ["lib"]\n'),
+    ("pyproject.toml", '[tool.pytest.ini_options]\npythonpath = "lib"\n'),
+    ("tox.ini", "[pytest]\npythonpath = lib\n"),
+    ("setup.cfg", "[tool:pytest]\npythonpath = ./lib/\n"),
+])
+def test_pytest_config_formats(tmp_path, config_file, content):
+    graph = create_project(tmp_path, {
+        config_file: content,
+        "lib/util.py": "X = 1\n",
+        "tests/test_util.py": "import util\n",
+    })
+
+    assert graph.tests_for["lib.util"] == {"tests/test_util.py"}
+
+def test_nested_src_layout(tmp_path):
+    graph = create_project(tmp_path, {
+        "packages/core/setup.cfg": "[metadata]\nname = core\n",
+        "packages/core/src/core/__init__.py": "",
+        "packages/core/src/core/math.py": "X = 1\n",
+        "packages/core/tests/test_math.py": "from core.math import X\n",
+    })
+
+    assert graph.tests_for["packages.core.src.core.math"] == {"packages/core/tests/test_math.py"}
+
+def test_test_file_next_to_its_module(tmp_path):
+    graph = create_project(tmp_path, {
+        "tools/util.py": "X = 1\n",
+        "tools/test_util.py": "from util import X\n",
+    })
+
+    assert graph.tests_for["tools.util"] == {"tools/test_util.py"}
+
+def test_ambiguous_and_outside_names_are_ignored(tmp_path):
+    graph = create_project(tmp_path, {
+        "pytest.ini": "[pytest]\npythonpath = a b ../outside\n",
+        "a/util.py": "X = 1\n",
+        "b/util.py": "X = 2\n",
+        "tests/test_util.py": "import util\n",
+    })
+
+    assert "util" not in graph.import_names
+    assert graph.untested_modules() == ["a.util", "b.util"]
+
+def test_broken_config_files_are_skipped(tmp_path):
+    graph = create_project(tmp_path, {
+        "pyproject.toml": "[tool.pytest\n",
+        "pytest.ini": "pythonpath = lib\n",
+        "lib/util.py": "X = 1\n",
+        "tests/test_util.py": "import util\n",
+    })
+
+    assert graph.untested_modules() == ["lib.util"]

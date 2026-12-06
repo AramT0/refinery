@@ -93,6 +93,7 @@ find_api_breaks(original_code, candidate_code, used_names) -> list[str]
 - **Dynamic imports:** `importlib` and `__import__` are not resolved. They are reported as warnings.
 - **Import cycles** are not errors; they are reported for information.
 - **Used names** (`used_names`) are the names that dependent modules import from a module, or reach as `module.name`.
+- **Other import names** (`import_names`, from 2.7). A module is named by its path from the project root (or `src/`), but tests often import it by a shorter name. These folders are also searched: the `pythonpath` setting of pytest (`pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`); nested projects, meaning folders with one of those files or `setup.py`, together with their `src/`; and the first folder above each test file that is not a package, which pytest puts on `sys.path`. A name that two files could have is ignored. Paths outside the project are ignored too.
 
 **Known limits (2.1 review):**
 

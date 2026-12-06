@@ -5,6 +5,7 @@
 Release preparation: the engine is meant to be installed by other people now.
 
 ### Claude Code plugin
+- **Tests found in more layouts.** Imports are also resolved through pytest's `pythonpath` setting, through nested projects (for example `examples/app/pyproject.toml`) and their `src/` folders, and through the folder of each test file. Before this, flat layouts such as the engine's own reported every file as untested, and `improve_project` generated tests for them.
 - **Engine passes its own analysis.** Code fences, pytest summaries and requirement lines are parsed in linear time; the old regular expressions could backtrack on long input. On Linux and macOS the sandbox copy now lies in a private folder, so other users on the host cannot read it. Lines like `pkg junk` in a requirements file are no longer accepted.
 - **SonarQube port.** `compose.yaml` takes the port from `SONAR_PORT` (default 9000) and stops with a clear message when `SONAR_DB_PASSWORD` is missing.
 - **Tidy repository.** The plugin folder holds only what runs. Unit tests moved to `tests/`, the integration scripts and their demo files to `tests/integration/`, the sample project to `examples/shop-project/`, and the design notes, now in English, to `docs/DESIGN.md`. Development uses a virtual environment in the repository root.

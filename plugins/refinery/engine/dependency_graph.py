@@ -1,5 +1,7 @@
 import ast
+import configparser
 import logging
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from file_manager import read_source_code, SourceEncodingError
@@ -12,6 +14,10 @@ ALL_NAMES = "*"
 class DependencyGraph:
     # Module name → relative path, e.g. "shop.cart" → "shop/cart.py"
     modules: dict[str, str] = field(default_factory=dict)
+
+    # Other import name → module name, e.g. "cart" → "shop.cart" when
+    # the tests put shop/ on sys.path.
+    import_names: dict[str, str] = field(default_factory=dict)
 
     # Module name → project modules it imports
     imports: dict[str, set[str]] = field(default_factory=dict)
@@ -72,10 +78,12 @@ def get_module_name(relative_path, import_roots):
     path = PurePosixPath(relative_path)
 
     for import_root in import_roots:
-        if import_root and path.parts[0] != import_root:
+        root_parts = PurePosixPath(import_root).parts if import_root else ()
+
+        if path.parts[:len(root_parts)] != root_parts or len(path.parts) == len(root_parts):
             continue
 
-        parts = list(path.parts[1:] if import_root else path.parts)
+        parts = list(path.parts[len(root_parts):])
         parts[-1] = path.stem
 
         if parts[-1] == "__init__":
@@ -89,6 +97,152 @@ def get_module_name(relative_path, import_roots):
         return ".".join(parts)
 
     return None
+
+# ---------------------------------------------------------------------
+# Other import names
+# ---------------------------------------------------------------------
+
+# Files that mark the folder pytest and Python tools run from.
+PROJECT_MARKERS = ("pyproject.toml", "pytest.ini", "tox.ini", "setup.cfg", "setup.py")
+
+def is_inside_project(relative_root):
+    path = PurePosixPath(relative_root)
+    return not path.is_absolute() and ".." not in path.parts and ":" not in relative_root
+
+def join_root(base, entry):
+    """A pythonpath entry relative to its config folder, as a project-relative root."""
+
+    entry = entry.strip().replace("\\", "/").strip("/")
+    joined = PurePosixPath(base, entry).as_posix() if base else entry
+    joined = "" if joined in (".", "") else joined.removeprefix("./")
+    # "a/./b" and "a/." normalize to "a/b" and "a".
+    joined = "/".join(part for part in joined.split("/") if part != ".")
+
+    return joined if is_inside_project(joined) else None
+
+def read_ini_pythonpath(path, section):
+    parser = configparser.ConfigParser(interpolation=None)
+
+    try:
+        parser.read(path, encoding="utf-8")
+    except (configparser.Error, UnicodeDecodeError) as error:
+        logger.debug("Cannot read %s: %s", path, error)
+        return []
+
+    if not parser.has_option(section, "pythonpath"):
+        return []
+
+    return parser.get(section, "pythonpath").split()
+
+def read_toml_pythonpath(path):
+    try:
+        with open(path, "rb") as file:
+            data = tomllib.load(file)
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        logger.debug("Cannot read %s: %s", path, error)
+        return []
+
+    pytest_settings = data.get("tool", {}).get("pytest", {})
+
+    # "[tool.pytest.ini_options]", or "[tool.pytest]" since pytest 9.
+    for settings in (pytest_settings.get("ini_options", {}), pytest_settings):
+        value = settings.get("pythonpath") if isinstance(settings, dict) else None
+
+        if isinstance(value, str):
+            return value.split()
+
+        if isinstance(value, list):
+            return [entry for entry in value if isinstance(entry, str)]
+
+    return []
+
+def read_pytest_pythonpath(folder):
+    """The pythonpath entries of the pytest configuration in one folder."""
+
+    entries = []
+    entries += read_ini_pythonpath(folder / "pytest.ini", "pytest")
+    entries += read_toml_pythonpath(folder / "pyproject.toml")
+    entries += read_ini_pythonpath(folder / "tox.ini", "pytest")
+    entries += read_ini_pythonpath(folder / "setup.cfg", "tool:pytest")
+
+    return entries
+
+def get_parent_folders(relative_path):
+    # "a/b/c.py" → ["a/b", "a", ""]
+    parents = [parent.as_posix() for parent in PurePosixPath(relative_path).parents]
+    return ["" if parent == "." else parent for parent in parents]
+
+def get_test_base_folder(root_path, relative_path):
+    """
+    pytest puts the first folder above a test file that is not a package
+    on sys.path, so the test can import the modules next to it.
+    """
+
+    for folder in get_parent_folders(relative_path):
+        if not (root_path / folder / "__init__.py").is_file():
+            return folder
+
+    return ""
+
+def get_extra_import_roots(project_root, project_files):
+    """
+    Folders, besides the project root and src/, that are on sys.path when
+    the project's tests run: the pytest pythonpath setting (also of nested
+    projects such as examples/app/pyproject.toml), their src/ folders and
+    the folder of each test file.
+    """
+
+    root_path = Path(project_root)
+    roots = []
+
+    folders = {
+        folder
+        for relative_path in project_files.all_files
+        for folder in get_parent_folders(relative_path)
+    }
+
+    for folder in sorted(folders):
+        if folder and not any((root_path / folder / marker).is_file() for marker in PROJECT_MARKERS):
+            continue
+
+        if folder:
+            roots.append(folder)
+
+        if folder and (root_path / folder / "src").is_dir():
+            roots.append(f"{folder}/src")
+
+        for entry in read_pytest_pythonpath(root_path / folder):
+            root = join_root(folder, entry)
+
+            if root is not None:
+                roots.append(root)
+
+    for relative_path in project_files.test_files:
+        roots.append(get_test_base_folder(root_path, relative_path))
+
+    return list(dict.fromkeys(roots))
+
+def add_import_names(graph, import_roots):
+    """
+    Records the other names a module is imported by, for example "sandbox"
+    for plugins/refinery/engine/sandbox.py when pytest's pythonpath lists
+    plugins/refinery/engine. A name two files could have is left out.
+    """
+
+    candidates = {}
+
+    for module_name, relative_path in graph.modules.items():
+        for import_root in import_roots:
+            name = get_module_name(relative_path, [import_root])
+
+            if name and name not in graph.modules:
+                candidates.setdefault(name, set()).add(module_name)
+
+    for name, module_names in candidates.items():
+        if len(module_names) == 1:
+            graph.import_names[name] = next(iter(module_names))
+        else:
+            logger.debug("Import name %s is ambiguous: %s", name, sorted(module_names))
 
 def get_package_name(module_name, relative_path):
     # The package used as the starting point of relative imports.
@@ -163,18 +317,24 @@ def is_dynamic_import(node):
 
     return False
 
-def collect_file_imports(tree, module_name, package_name, modules):
+def collect_file_imports(tree, module_name, package_name, modules, import_names=None):
     """
     Returns (imported_modules, used_names, has_dynamic_import) for one file.
     used_names maps each imported project module to the names used from it.
+    import_names maps other names of a module to its module name.
     """
+
+    # Every name a module can be imported by → its module name
+    modules = {**(import_names or {}), **{name: name for name in modules}}
 
     imported_modules = set()
     used_names = {}
     module_aliases = {}
     has_dynamic_import = False
 
-    def add_usage(target_module, name=None):
+    def add_usage(target_name, name=None):
+        target_module = modules[target_name]
+
         if target_module == module_name:
             return
 
@@ -246,7 +406,7 @@ def collect_file_imports(tree, module_name, package_name, modules):
 
         target_module = find_project_module(full_name, modules)
 
-        if target_module is None or target_module == module_name:
+        if target_module is None or modules[target_module] == module_name:
             continue
 
         remainder = full_name[len(target_module) + 1:]
@@ -394,6 +554,8 @@ def build_dependency_graph(project_root, project_files):
 
         graph.modules[module_name] = relative_path
 
+    add_import_names(graph, get_extra_import_roots(project_root, project_files))
+
     for module_name in graph.modules:
         graph.imports[module_name] = set()
         graph.dependents[module_name] = set()
@@ -419,7 +581,8 @@ def build_dependency_graph(project_root, project_files):
             tree,
             module_name,
             package_name,
-            graph.modules
+            graph.modules,
+            graph.import_names
         )
 
         if has_dynamic_import:
