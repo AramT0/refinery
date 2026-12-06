@@ -1,8 +1,8 @@
 # Changelog
 
-## 2.7 (unreleased)
+## 2.7.0 (2026-12-06)
 
-Release preparation: the engine is meant to be installed by other people now.
+The first public release: the engine is a Claude Code plugin that other people can install.
 
 ### Claude Code plugin
 - **Tests found in more layouts.** Imports are also resolved through pytest's `pythonpath` setting, through nested projects (for example `examples/app/pyproject.toml`) and their `src/` folders, and through the folder of each test file. Before this, flat layouts such as the engine's own reported every file as untested, and `improve_project` generated tests for them.
@@ -60,7 +60,7 @@ Release preparation: the engine is meant to be installed by other people now.
 - Modules tested through their package (`import attr; attr.asdict(...)`) count as tested. Found by running the engine on python-attrs/attrs, as were the known test failures.
 
 ### Upgrading from 2.6
-- Install the plugin (see the README), then remove the old registration with `claude mcp remove refinery -s user` and delete the old Skill copies in `~/.claude/skills/analyze` and `~/.claude/skills/improve`.
+- Install the plugin (see the README), then remove the old registration with `claude mcp remove code-quality -s user` and delete the old Skill copies in `~/.claude/skills/analyze` and `~/.claude/skills/improve`.
 - Old backups and reports in `python-analysis-demo/backups` and `python-analysis-demo/reports` are not moved. Delete that folder when you no longer need them.
 
 ## 2.6
