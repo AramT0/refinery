@@ -1,11 +1,16 @@
 
 
+# SonarQube for Refinery. Settings come from a .env file next to this file:
+#   SONAR_DB_PASSWORD  required: the database password, any value you choose
+#   SONAR_PORT         optional: the port on your machine (default 9000)
+# SonarQube is only reachable from this machine (127.0.0.1).
+
 services:
   db:
     image: postgres:17
     environment:
       POSTGRES_USER: sonar
-      POSTGRES_PASSWORD: ${SONAR_DB_PASSWORD}
+      POSTGRES_PASSWORD: ${SONAR_DB_PASSWORD:?Set SONAR_DB_PASSWORD in the .env file next to compose.yaml}
       POSTGRES_DB: sonarqube
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -21,11 +26,11 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:${SONAR_PORT:-9000}:9000"
     environment:
       SONAR_JDBC_URL: jdbc:postgresql://db:5432/sonarqube
       SONAR_JDBC_USERNAME: sonar
-      SONAR_JDBC_PASSWORD: ${SONAR_DB_PASSWORD}
+      SONAR_JDBC_PASSWORD: ${SONAR_DB_PASSWORD:?Set SONAR_DB_PASSWORD in the .env file next to compose.yaml}
     volumes:
       - sonar_data:/opt/sonarqube/data
       - sonar_extensions:/opt/sonarqube/extensions

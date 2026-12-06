@@ -51,11 +51,13 @@ Download [`compose.yaml`](compose.yaml) from this repository into an empty folde
 SONAR_DB_PASSWORD=<choose a database password>
 ```
 
+If port 9000 is already used on your machine, add another port, for example `SONAR_PORT=9100`.
+
 ```powershell
 docker compose up -d
 ```
 
-SonarQube runs on <http://localhost:9000> and is only reachable from your machine. Sign in (the first login is `admin` / `admin`, and you will be asked to change the password), then create a token under **My Account → Security** with permission to run analyses.
+SonarQube runs on <http://localhost:9000> (or the port you chose) and is only reachable from your machine. Sign in (the first login is `admin` / `admin`, and you will be asked to change the password), then create a token under **My Account → Security** with permission to run analyses.
 
 ### 2. Install the plugin
 
@@ -71,7 +73,7 @@ The repository is private for now, so this works only for accounts with access t
 | Setting | Value |
 |---|---|
 | SonarQube token | The token from step 1. It is kept in your system's secure credential store. |
-| SonarQube URL | `http://localhost:9000`, unless your server runs elsewhere |
+| SonarQube URL | `http://localhost:9000`, or the address of your server if you changed the port or run it elsewhere |
 
 To change them later, run `/plugin`, open **refinery** and choose **Configure**.
 
