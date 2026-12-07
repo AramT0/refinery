@@ -13,7 +13,7 @@
     },
     "report_dir": "reports",
     "llm_timeout": 120,
-    "llm_model": "haiku",
+    "llm_model": "sonnet",
     "test_generation_max_attempts": 3,
     "test_timeout": 30,
     "sandbox": {
