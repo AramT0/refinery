@@ -14,7 +14,7 @@ v1.0 analyzes and improves a single Python file. v2.0 treats all Python files in
 - The signatures of functions and classes that other files use are kept. The engine checks this with Python's `ast` module.
 - Changes are applied **all or nothing**. The whole project's test suite runs on them together. If anything goes wrong, every file is restored.
 
-The v1.0 tools (`analyze_code`, `improve_code`, `apply_approved_code`) stay as they are. v2.0 adds three project tools next to them.
+The v1.0 tools (`analyze_code`, `improve_code`, `apply_approved_code`) stay as they are. v2.0 adds three project tools next to them. **Later:** `improve_code` runs the project workflow limited to one file, and `apply_approved_code` is gone; one code path instead of two, and a single file is checked against the project's whole test suite (3.0).
 
 ## 2. Decisions
 
@@ -333,6 +333,7 @@ Each stage is its own commit, and the unit tests run at the end of each stage.
 - **Scanner isolation.** pysonar reads `pyproject.toml [tool.sonar]`, `sonar-project.properties` and `.coveragerc` from its base folder, including the Java path. The scan therefore runs on a temporary copy that holds only the `.py` files, with `--toml-path` pointing at an empty `pyproject.toml`.
 - **Dependency images.** The sandbox has no network, so project dependencies are installed while building a cached image `python-test-sandbox-deps:<hash of the requirement lines>`. Only that build has network access.
 - **Two test runs per check.** The project's suite runs as configured (its `testpaths` and `addopts` are respected). Generated tests run separately with `addopts` cleared and explicit paths, and must collect at least one test (exit code 5 fails). Without this, a project's `testpaths` could silently skip the generated tests.
+- **One workflow.** `improve_code` is `improve_project` with `only=[file]`. The single-file path had its own test runner, backups, reports and approval tool, and had drifted (it wrote files non-atomically). Running one file through the project workflow checks it with the whole test suite; the price is a slower run on a large project. The file limit does not apply to such a run, or to applying its change set.
 - **Review ids.** A proposal waiting for approval is saved as `<data>/reviews/<review_id>.json`, and the apply tools take only `project_root` and `review_id`. Claude never has to pass the code back, so a long change set cannot drift on the way, and it costs its tokens once instead of twice. (2.7 sent the whole payload back with an HMAC over it.) A review is deleted once it is applied, rolled back or out of date. This protects the proposal in the conversation, not against someone who can write the data folder.
 - **Errors for the user.** The MCP library only passes `ToolError` messages to the client. Setup, validation, lock and backup errors are converted to `ToolError`; any other exception stays generic, so internals do not leak.
 - **Long runs.** Claude Code stops a tool call after 30 minutes without a response or progress notification. The workflows report their steps, and a heartbeat repeats the last step every 5 minutes.

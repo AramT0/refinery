@@ -2,8 +2,8 @@
 Lists and restores the backups the engine makes before writing files.
 
 Two kinds exist under <data folder>/backups/<project_folder>/:
-- project sets (v2.0): score_<n>.<timestamp>/ with a manifest.json
-- single files (v1.0): files/<dir>/<name>.score_<n>.<timestamp>.bak
+- backup sets: score_<n>.<timestamp>/ with a manifest.json
+- single files, made before 3.0: files/<dir>/<name>.score_<n>.<timestamp>.bak
 
 A restore is itself a change to the user's files, so the current state
 is backed up first; that backup can be restored to undo the restore.
@@ -16,7 +16,6 @@ from pathlib import Path
 from file_manager import (
     MANIFEST_NAME,
     SINGLE_FILE_BACKUP_FOLDER,
-    create_backup_file,
     create_backup_set,
     get_backup_root,
     replace_file,
@@ -124,7 +123,7 @@ def restore_file_backup(project_root, project_key, backup_root, backup_path):
     safety_backup = None
 
     if file_path.is_file():
-        safety_backup = create_backup_file(str(file_path), project_root, project_key=project_key)
+        safety_backup = create_backup_set(project_root, project_key, [relative_path])
 
     file_path.parent.mkdir(parents=True, exist_ok=True)
     replace_file(file_path, source_path=backup_path)

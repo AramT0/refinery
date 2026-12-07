@@ -31,27 +31,6 @@ CLAUDE_ARGUMENTS = [
 # The opening line of a Markdown code fence: ``` and an optional language.
 OPENING_FENCE = re.compile(r"```[A-Za-z0-9_-]*")
 
-def create_fix_prompt(source_code, report):
-    issues = report["issues"]
-    issues_json = json.dumps(issues, indent=4)
-
-    prompt = (
-        "Project source code:\n"
-        "<source_code>\n"
-        f"{source_code}\n"
-        "</source_code>\n\n"
-        "Code quality report:\n"
-        "<quality_report>\n"
-        f"{issues_json}\n"
-        "</quality_report>\n\n"
-        "Fix the source code's issues without changing its functionality.\n"
-        "Do not apply any unnecessary changes to the source code.\n"
-        "Return only the corrected source code.\n"
-        "Do not include explanations or Markdown code fences."
-    )
-
-    return prompt
-
 def create_project_fix_prompt(file_path, source_code, issues, context):
     """
     Prompt for one file of a project. context (see
@@ -84,12 +63,8 @@ def create_project_fix_prompt(file_path, source_code, issues, context):
 
     return prompt
 
-def create_test_prompt(source_code, source_file_path, module_name=None):
-    # In a project the module is imported by its package path,
-    # e.g. "shop.checkout" instead of "checkout".
-    if module_name is None:
-        module_name = Path(source_file_path).stem
-
+def create_test_prompt(source_code, module_name):
+    # module_name is the package path, e.g. "shop.checkout".
     prompt = (
         "Original Python source code:\n"
         "<source_code>\n"
@@ -212,14 +187,10 @@ def call_llm(prompt, llm_timeout):
     logger.info("LLM response received successfully.")
     return strip_code_fences(result.stdout)
 
-def generate_tests(source_code, source_file_path, llm_timeout, module_name=None):
+def generate_tests(source_code, module_name, llm_timeout):
     logger.info("Generating functional tests.")
 
-    prompt = create_test_prompt(
-        source_code,
-        source_file_path,
-        module_name
-    )
+    prompt = create_test_prompt(source_code, module_name)
 
     test_code = call_llm(prompt, llm_timeout)
 

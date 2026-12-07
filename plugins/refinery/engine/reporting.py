@@ -9,18 +9,6 @@ logger = logging.getLogger(__name__)
 
 PROJECT_REPORT_FOLDER = "_project"
 
-def create_report(issues, score, total_penalty, severity_counts, issue_reports, threshold):
-    final_report = {
-        "total_issues": len(issues),
-        "score": score,
-        "threshold": threshold,
-        "passed": score >= threshold,
-        "total_penalty": total_penalty,
-        "severity_counts": severity_counts,
-        "issues": issue_reports
-    } 
-    return final_report
-
 def create_project_report(file_reports, graph, threshold, unscored_issue_count):
     """
     file_reports: relative source path → file report (see scoring.score_file).

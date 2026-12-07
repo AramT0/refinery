@@ -110,11 +110,10 @@ The Skills pick file mode or project mode from your request. They ask when the p
 |---|---|---|
 | `check_setup(include_claude_sign_in)` | Checks every requirement | No |
 | `analyze_code(source_file_path, project_key, project_root)` | Scores one file | No |
-| `improve_code(source_file_path, project_key, project_root, test_file_path)` | Improves one file | Yes, or returns `review_required` |
-| `apply_approved_code(project_root, review_id)` | Applies a reviewed single-file proposal | Yes |
+| `improve_code(source_file_path, project_key, project_root)` | Improves one file: the project workflow, limited to this file | Yes, or returns `review_required` |
 | `analyze_project(project_root, project_key)` | Scores every file and returns the dependency graph | No |
 | `improve_project(project_root, project_key)` | Improves every failing file | Yes, or returns `review_required` |
-| `apply_approved_changes(project_root, review_id)` | Applies a reviewed project change set | Yes |
+| `apply_approved_changes(project_root, review_id)` | Applies a reviewed change set from `improve_project` or `improve_code` | Yes |
 | `list_backups(project_key)` | Lists the backups made before changes, newest first | No |
 | `restore_backup(project_root, project_key, backup_id)` | Undoes a change by restoring a backup | Yes |
 
@@ -149,7 +148,7 @@ Backups, reports, scanner files, locks and proposals waiting for review are kept
 
 Set `REFINERY_HOME` to use another folder.
 
-- **Backups:** `backups/<project>/score_<n>.<timestamp>/` for project change sets (with a `manifest.json` of file hashes), `backups/<project>/files/` for single files. Use `list_backups` and `restore_backup` to undo a change. A restore first backs up the current files.
+- **Backups:** `backups/<project>/score_<n>.<timestamp>/` for every change set (with a `manifest.json` of file hashes). Single file backups in `backups/<project>/files/`, made before 3.0, can still be listed and restored. Use `list_backups` and `restore_backup` to undo a change. A restore first backs up the current files.
 - **Reports:** `reports/<project>/`; project reports are in the `_project` subfolder. Every run writes its own file.
 
 ## Configuration

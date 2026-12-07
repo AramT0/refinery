@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 BACKUP_DIR = "backups"
 MANIFEST_NAME = "manifest.json"
+# Single file backups made by versions before 3.0; they can still be
+# listed and restored (see backups.py).
 SINGLE_FILE_BACKUP_FOLDER = "files"
 
 class SourceEncodingError(ValueError):
@@ -92,82 +94,6 @@ def get_backup_root(project_key):
     # Backups are kept in the data folder, never inside the user's project.
     return get_data_dir() / BACKUP_DIR / get_project_folder_name(project_key)
 
-def create_backup_file(source_file_path, project_root, score=None, project_key=None):
-    """
-    Single file backup (v1.0):
-    <data folder>/backups/<project_folder>/files/<relative dir>/<name>.score_<n>.<timestamp>.bak
-    Without a project key, the project folder name is used.
-    """
-
-    source_path = Path(source_file_path).resolve()
-    root_path = Path(project_root).resolve()
-
-    if not source_path.is_relative_to(root_path):
-        raise ValueError("Source file is outside the project directory.")
-
-    relative_path = source_path.relative_to(root_path)
-
-    backup_dir = (
-        get_backup_root(project_key or root_path.name)
-        / SINGLE_FILE_BACKUP_FOLDER
-        / relative_path.parent
-    )
-
-    backup_dir.mkdir(parents=True, exist_ok=True)
-
-    source_name = source_path.name
-    source_content = source_path.read_bytes()
-
-    for existing_backup in sorted(backup_dir.iterdir()):
-
-        if not existing_backup.is_file():
-            continue
-
-        if not existing_backup.name.startswith(f"{source_name}.score_"):
-            continue
-
-        if existing_backup.suffix != ".bak":
-            continue
-
-        if existing_backup.read_bytes() == source_content:
-
-            logger.info(
-                "Existing backup reused: %s",
-                existing_backup
-            )
-
-            return str(existing_backup)
-
-    score_label = score if score is not None else "unknown"
-
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M")
-
-    backup_name = f"{source_name}.score_{score_label}.{timestamp}"
-
-    backup_path = backup_dir / f"{backup_name}.bak"
-
-    counter = 1
-
-    while backup_path.exists():
-
-        backup_path = backup_dir / f"{backup_name}_{counter}.bak"
-
-        counter += 1
-
-    shutil.copy2(source_path, backup_path)
-
-    logger.info("Backup created: %s", backup_path)
-
-    return str(backup_path)
-
-def restore_backup(backup_path, source_file_path):
-    shutil.copy2(backup_path, source_file_path)
-
-    logger.info(
-        "Source code restored from backup: %s",
-        backup_path
-    )
-
 def match_line_endings(new_code, reference_code):
     normalized_code = new_code.replace("\r\n", "\n")
 
@@ -180,10 +106,6 @@ def calculate_code_hash(source_code):
     return hashlib.sha256(
         source_code.encode("utf-8")
     ).hexdigest()
-
-# ---------------------------------------------------------------------
-# Project files (v2.0)
-# ---------------------------------------------------------------------
 
 def resolve_project_path(project_root, relative_path):
     # Paths come from manifests and MCP payloads, so a path such as

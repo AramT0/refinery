@@ -1,6 +1,6 @@
 import paths  # noqa: F401  (makes the engine importable; must come first)
 import logging
-from llm import create_fix_prompt, call_llm
+from llm import create_project_fix_prompt, call_llm
 
 logging.basicConfig(level=logging.INFO)
 
@@ -10,17 +10,15 @@ def add(a, b):
     return a + b
 """
 
-report = {
-    "issues": [
-        {
-            "rule": "python:S1481",
-            "message": "Remove the unused local variable 'unused'.",
-            "line": 3
-        }
-    ]
-}
+issues = [
+    {
+        "rule": "python:S1481",
+        "message": "Remove the unused local variable 'unused'.",
+        "line": 3
+    }
+]
 
-prompt = create_fix_prompt(source_code, report)
+prompt = create_project_fix_prompt("calculator.py", source_code, issues, "No project context.")
 
 corrected_code = call_llm(prompt, llm_timeout=120)
 

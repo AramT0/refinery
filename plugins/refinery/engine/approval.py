@@ -1,33 +1,21 @@
 """
-Applies improvements that the user approved after a review:
-a single file proposal (v1.0) or a project change set (v2.0).
+Applies a project change set that the user approved after a review.
 """
 
-import os
 import logging
 from progress import report_progress
-import tempfile
-from pathlib import Path
 from sandbox_image import prepare_sandbox
 from config import get_config, get_sonar_properties
 from validation import validate_test_code
 from pending_reviews import load_review, delete_review
 from file_manager import (
     read_source_code,
-    write_source_code,
-    calculate_code_hash,
     resolve_project_path,
     find_changed_files
 )
-from analysis import run_analysis, run_project_analysis, scan_project
+from analysis import run_project_analysis, scan_project, without_file_limit
 from sandbox import run_project_tests, run_project_baseline, with_known_failures
-from improvement import (
-    run_baseline_tests,
-    validate_candidate,
-    apply_and_analyze,
-    check_candidate,
-    apply_project_changes
-)
+from improvement import check_candidate, apply_project_changes
 
 logger = logging.getLogger(__name__)
 
@@ -35,142 +23,14 @@ logger = logging.getLogger(__name__)
 # written (or restored), or they changed since the review.
 FINAL_STATUSES = {"completed", "rolled_back", "source_changed"}
 
-def review_mismatch(tool):
+def review_mismatch():
     logger.warning("Unknown review id or a review of another project.")
 
     return {
         "status": "review_mismatch",
         "applied": False,
-        "reason": f"No pending review with this review_id for this project. Run {tool} again and review the new result."
+        "reason": "No pending review with this review_id for this project. Run the improvement again and review the new result."
     }
-
-def apply_approved_code(project_root, review_id):
-    """Applies a single file proposal saved by improve_code under review_id."""
-
-    logger.info("Starting approved code application.")
-
-    proposal = load_review(review_id, "file", project_root)
-
-    if proposal is None:
-        return review_mismatch("improve_code")
-
-    result = apply_file_proposal(
-        proposal["proposed_code"],
-        proposal["generated_tests"],
-        proposal["original_code_hash"],
-        proposal["source_file_path"],
-        proposal["project_key"],
-        project_root
-    )
-
-    if result["status"] in FINAL_STATUSES:
-        delete_review(review_id)
-
-    return result
-
-def apply_file_proposal(
-    proposed_code,
-    generated_tests,
-    original_code_hash,
-    source_file_path,
-    project_key,
-    project_root
-):
-    config = prepare_sandbox(project_root, get_config(project_root))
-    properties = get_sonar_properties()
-
-    source_code = read_source_code(source_file_path)
-
-    if calculate_code_hash(source_code) != original_code_hash:
-        logger.warning("Source code has changed since review.")
-
-        return {
-            "status": "source_changed",
-            "applied": False
-        }
-
-    module_name = Path(source_file_path).stem
-
-    if not validate_test_code(generated_tests, module_name):
-        return {
-            "status": "invalid_tests",
-            "applied": False
-        }
-
-    with tempfile.TemporaryDirectory() as temp_dir:
-
-        test_file_path = os.path.join(
-            temp_dir,
-            "test_approved.py"
-        )
-
-        write_source_code(test_file_path, generated_tests)
-
-        if not run_baseline_tests(
-            source_code,
-            source_file_path,
-            test_file_path,
-            config,
-            project_root
-        ):
-            return {
-                "status": "baseline_failed",
-                "applied": False
-            }
-
-        validation_status = validate_candidate(
-            proposed_code,
-            source_file_path,
-            test_file_path,
-            config,
-            project_root
-        )
-
-        if validation_status != "validated":
-            return {
-                "status": validation_status,
-                "applied": False
-            }
-
-        report = run_analysis(
-            source_file_path,
-            project_key,
-            project_root,
-            properties,
-            config
-        )
-
-        initial_score = report["score"]
-
-        status, final_report = apply_and_analyze(
-            proposed_code,
-            original_code_hash,
-            report,
-            source_file_path,
-            project_key,
-            project_root,
-            properties,
-            config
-        )
-
-        if status == "source_changed":
-            return {
-                "status": status,
-                "applied": False
-            }
-
-        return {
-            "status": status,
-            "applied": status == "completed",
-            "initial_score": initial_score,
-            "final_score": final_report["score"],
-            "passed": final_report["passed"],
-            "report": final_report
-        }
-
-# ---------------------------------------------------------------------
-# Project change sets (v2.0)
-# ---------------------------------------------------------------------
 
 def rejected_result(status, reason):
     logger.warning("Approved changes not applied. Status: %s | %s", status, reason)
@@ -213,7 +73,7 @@ def apply_approved_changes(project_root, review_id):
     proposal = load_review(review_id, "project", project_root)
 
     if proposal is None:
-        return review_mismatch("improve_project")
+        return review_mismatch()
 
     result = apply_change_set(
         proposal["changes"],
@@ -235,7 +95,9 @@ def apply_change_set(changes, generated_tests, project_key, project_root):
     they are not saved into the project.
     """
 
-    config = prepare_sandbox(project_root, get_config(project_root))
+    # The change set came from improve_project, which may have run with
+    # improve_code on a project above the file limit.
+    config = without_file_limit(prepare_sandbox(project_root, get_config(project_root)))
     properties = get_sonar_properties()
 
     report_progress("Checking the approved change set again.")

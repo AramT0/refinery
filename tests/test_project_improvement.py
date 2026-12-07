@@ -318,13 +318,15 @@ def run_improve_project(
     llm_responses,
     analysis_results,
     tests_pass=True,
-    generated_tests=None
+    generated_tests=None,
+    only=None,
+    config=CONFIG
 ):
     project_root = tmp_path / "project"
     create_project(project_root)
 
     with (
-        patch("improvement.get_config", return_value=CONFIG),
+        patch("improvement.get_config", return_value=config),
         patch("improvement.get_sonar_properties", return_value={}),
         patch("file_manager.get_data_dir", return_value=tmp_path / "engine"),
         patch("improvement.run_project_tests", return_value=tests_pass) as mock_tests,
@@ -333,7 +335,7 @@ def run_improve_project(
         patch("improvement.generate_tests", side_effect=generated_tests or []) as mock_generate
     ):
         with baseline_through("improvement", mock_tests):
-            result = improve_project(str(project_root), "shop")
+            result = improve_project(str(project_root), "shop", only)
 
     return result, mock_llm, mock_generate, mock_tests, project_root
 
@@ -347,7 +349,7 @@ def test_review_required_for_untested_file(tmp_path):
 
     assert result["status"] == "review_required"
     assert mock_generate.call_count == 1
-    assert mock_generate.call_args.args[3] == "shop.report"
+    assert mock_generate.call_args.args[1] == "shop.report"
 
     # Nothing is written before the user approves.
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
@@ -448,6 +450,47 @@ def test_improve_project_max_attempts(tmp_path):
     assert {item["reason"] for item in result["rejected_candidates"]} == {"unchanged"}
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
 
+
+# ---------------------------------------------------------------------
+# One file (improve_code)
+# ---------------------------------------------------------------------
+
+def test_only_the_named_file_is_improved(tmp_path):
+    # cart.py still fails, but only pricing.py was asked for.
+    after = {**TESTED_INITIAL_SCORES, "shop/pricing.py": 100}
+
+    result, mock_llm, _, _, project_root = run_improve_project(
+        tmp_path,
+        [PRICING_FIXED],
+        [create_report(TESTED_INITIAL_SCORES), create_report(after)],
+        only=["shop/pricing.py"]
+    )
+
+    assert result["status"] == "completed"
+    assert result["passed"] is True
+    assert mock_llm.call_count == 1
+    assert (project_root / "shop/pricing.py").read_text(encoding="utf-8") == PRICING_FIXED
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+
+def test_named_file_already_passing(tmp_path):
+    # Other files fail, but the named one passes: nothing to do. The
+    # file limit does not apply to a run on named files.
+    result, mock_llm, _, _, _ = run_improve_project(
+        tmp_path,
+        [],
+        [create_report(TESTED_INITIAL_SCORES)],
+        only=["shop/report.py"],
+        config={**CONFIG, "max_project_files": 1}
+    )
+
+    assert result["status"] == "already_passed"
+    assert result["passed"] is True
+    mock_llm.assert_not_called()
+
+@pytest.mark.parametrize("path", ["tests/test_cart.py", "shop/missing.py"])
+def test_named_file_must_be_a_source_file(tmp_path, path):
+    with pytest.raises(ValueError, match="Not a source file"):
+        run_improve_project(tmp_path, [], [], only=[path])
 
 def test_large_file_skipped(tmp_path):
     project_root = tmp_path

@@ -140,24 +140,3 @@ def validate_project_root(project_root: str) -> Path:
         )
 
     return resolved_path
-
-def validate_test_file(
-    test_file_path: str | None,
-    source_file_path: Path,
-    project_root: Path
-) -> Path | None:
-
-    if test_file_path is None:
-        return None
-
-    test_path = validate_file_path(
-        test_file_path,
-        project_root
-    )
-
-    if test_path == source_file_path:
-        raise ValueError(
-            "Source and test files cannot be the same."
-        )
-
-    return test_path

@@ -1,15 +1,15 @@
 """
-SonarQube analysis for a single file (v1.0) and for a whole project (v2.0).
+SonarQube analysis for a single file and for a whole project.
 This module never modifies source files.
 """
 
 import logging
+import sys
 from progress import report_progress
 from project_scanner import discover_project_files
 from dependency_graph import build_dependency_graph
-from scoring import analyze_issues, calculate_score, score_file
+from scoring import score_file
 from reporting import (
-    create_report,
     save_report,
     create_project_report,
     save_project_report
@@ -57,21 +57,10 @@ def run_analysis(
         config["api_timeout"]
     )
 
-    issue_reports, severity_counts = analyze_issues(issues)
-
-    score, total_penalty = calculate_score(
-        severity_counts,
-        config["severity_weights"]
-    )
-
-    final_report = create_report(
-        issues,
-        score,
-        total_penalty,
-        severity_counts,
-        issue_reports,
-        config["threshold"]
-    )
+    final_report = {
+        **score_file(issues, config["severity_weights"], config["threshold"]),
+        "threshold": config["threshold"]
+    }
 
     save_report(
         final_report,
@@ -83,7 +72,7 @@ def run_analysis(
 
     logger.info(
         "Quality score: %s/100 | Threshold: %s | Passed: %s",
-        score,
+        final_report["score"],
         config["threshold"],
         final_report["passed"]
     )
@@ -93,6 +82,17 @@ def run_analysis(
 # ---------------------------------------------------------------------
 # Project analysis
 # ---------------------------------------------------------------------
+
+def without_file_limit(config):
+    """
+    A copy of config without the max_project_files limit, for runs whose
+    size is bounded by the files they change: improve_code and approved
+    change sets.
+    """
+
+    # shortcut: such a run still scans and tests the whole project; on
+    # a very large repository, narrow it with the exclude setting.
+    return {**config, "max_project_files": sys.maxsize}
 
 def scan_project(project_root, config):
     """
