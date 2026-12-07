@@ -3,11 +3,13 @@
 ## Unreleased
 
 ### Added
+- **`review_all_changes` setting.** When `true`, every change set is returned for review (`review_required`), also for files that have tests. Default `false`.
 - **One-container quick start.** The README shows a single `docker run` command that starts SonarQube on its built-in database, for trying Refinery. `compose.yaml` with PostgreSQL stays the lasting setup.
 - **`check_setup` explains an unreachable SonarQube.** It looks for a local SonarQube container and says whether it is stopped (with the `docker start` command), still starting, or missing. A server that answers but is still starting or needs a database upgrade gets its own message too.
 
 ### Changed
 - **The engine's Claude calls use Sonnet by default.** The new `llm_model` setting picks the model (`haiku`, `sonnet`, `opus` or a full name); `null` uses Claude Code's default model, which is what earlier versions did.
+- **Fixes must keep behavior for every input.** The fix prompt says the behavior must stay the same also for inputs no test covers, and that an issue is better left unfixed than fixed with a change in behavior. A run on the shop sample showed why: a fix cleared a float equality issue by also changing what a negative discount rate does, and the tests did not notice.
 - **Retries say what went wrong.** When a fix is rejected (not valid Python, unchanged, a broken name other files use, failing tests), the next attempt's prompt says why. When generated tests are unusable or fail on the original code, the next try gets the reason and the end of the pytest output.
 - **`log_level` defaults to `INFO`** instead of `DEBUG`, so logs stay short. Set `DEBUG` in `config.json` when looking into a problem.
 

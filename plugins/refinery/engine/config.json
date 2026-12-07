@@ -34,5 +34,6 @@
     "max_parallel_llm_calls": 4,
     "max_file_size_kb": 512,
     "allow_known_test_failures": true,
+    "review_all_changes": false,
     "exclude": []
 }

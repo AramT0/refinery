@@ -746,8 +746,12 @@ def improve_project(project_root, project_key, only=None):
             logger.warning("No candidate passed validation in this attempt.")
             continue
 
-        if any(details["test_origins"][path] == "generated" for path in candidates):
-            logger.info("Generated tests passed. User review required.")
+        # The project's tests only check what they cover, so a user can
+        # choose to review every change, not just those on generated tests.
+        if config.get("review_all_changes") or any(
+            details["test_origins"][path] == "generated" for path in candidates
+        ):
+            logger.info("User review required.")
 
             result = finish("review_required")
             result.update(

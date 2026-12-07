@@ -206,3 +206,15 @@ def baseline_through(module, mock_tests):
         }
 
     return patch(f"{module}.run_project_baseline", side_effect=baseline)
+
+def test_change_set_without_generated_tests_applied(tmp_path):
+    # review_all_changes sends files with project tests to review too.
+    payload = create_payload()
+    payload["changes"] = payload["changes"][:1]
+    payload["generated_tests"] = []
+
+    result, _, project_root = run_approval(tmp_path, payload)
+
+    assert result["status"] == "completed"
+    assert result["changed_files"] == ["shop/cart.py"]
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART_FIXED

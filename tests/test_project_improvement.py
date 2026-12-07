@@ -431,6 +431,20 @@ def test_improve_project_completed(tmp_path):
     mock_generate.assert_not_called()
     assert (project_root / "shop/pricing.py").read_text(encoding="utf-8") == PRICING_FIXED
 
+def test_review_all_changes_reviews_files_with_tests(tmp_path):
+    result, _, mock_generate, _, project_root = run_improve_project(
+        tmp_path,
+        [CART_FIXED, PRICING_FIXED],
+        [create_report(TESTED_INITIAL_SCORES)],
+        config={**CONFIG, "review_all_changes": True}
+    )
+
+    assert result["status"] == "review_required"
+    assert [change["path"] for change in result["changes"]] == ["shop/cart.py", "shop/pricing.py"]
+    assert result["generated_tests"] == []
+    mock_generate.assert_not_called()
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+
 def test_improve_project_already_passed(tmp_path):
     passing_scores = {path: 100 for path in INITIAL_SCORES}
 

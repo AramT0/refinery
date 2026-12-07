@@ -139,7 +139,7 @@ In both modes each fix is made with the files it imports and the files that impo
 
 #### review_required
 
-- Inform the user that at least one proposed change relies on tests that the engine generated, so explicit approval is required.
+- Inform the user that explicit approval is required: at least one proposed change relies on tests that the engine generated, or the review_all_changes setting asks to review every change. When no file has test_origin "generated", it is the setting.
 - Explain that the proposed changes in this change set have not been applied.
 - If any file has changed set to true, explain that those files were already improved automatically in an earlier attempt, using the project's existing tests, and are not part of this review.
 - Keep the review_id returned by the engine; it is all apply_approved_changes needs.
