@@ -1,7 +1,7 @@
 """
-Code improvement for a single file (v1.0) and for a whole project (v2.0):
-test preparation, LLM correction attempts, candidate validation and safe
-application with rollback.
+Code improvement for a project: test preparation, LLM correction
+attempts, candidate validation and safe application with rollback.
+improve_code runs the same workflow for a single file of the project.
 """
 
 import logging
@@ -9,12 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 from progress import report_progress
 import os
 import subprocess
-import tempfile
-from pathlib import Path
 from sandbox_image import prepare_sandbox
 from config import get_sonar_properties, get_config
 from llm import (
-    create_fix_prompt,
     create_project_fix_prompt,
     call_llm,
     generate_tests,
@@ -23,21 +20,15 @@ from llm import (
 from validation import validate_code, validate_test_code
 from pending_reviews import save_review
 from sandbox import (
-    run_sandbox_tests,
     run_project_tests,
     run_project_baseline,
     with_known_failures,
     GENERATED_TESTS_DIR
 )
-from analysis import run_analysis, run_project_analysis, scan_project
+from analysis import run_project_analysis, scan_project, without_file_limit
 from dependency_graph import extract_public_api, find_api_breaks
 from file_manager import (
     read_source_code,
-    write_source_code,
-    calculate_code_hash,
-    create_backup_file,
-    restore_backup,
-    match_line_endings,
     resolve_project_path,
     create_manifest,
     find_changed_files,
@@ -54,418 +45,6 @@ LLM_ERRORS = (
     subprocess.CalledProcessError,
     subprocess.TimeoutExpired
 )
-
-# ---------------------------------------------------------------------
-# Validation and application steps
-# ---------------------------------------------------------------------
-
-def run_baseline_tests(source_code, source_file_path, test_file_path, config, project_root=None):
-    return run_sandbox_tests(
-        source_code,
-        source_file_path,
-        test_file_path,
-        config["test_timeout"],
-        config["sandbox"],
-        project_root
-    )
-
-def validate_candidate(proposed_code, source_file_path, test_file_path, config, project_root=None):
-    if not validate_code(proposed_code):
-        return "invalid_code"
-
-    candidate_passed = run_sandbox_tests(
-        proposed_code,
-        source_file_path,
-        test_file_path,
-        config["test_timeout"],
-        config["sandbox"],
-        project_root
-    )
-
-    if not candidate_passed:
-        return "candidate_failed"
-
-    return "validated"
-
-def apply_and_analyze(
-    proposed_code,
-    original_code_hash,
-    report,
-    source_file_path,
-    project_key,
-    project_root,
-    properties,
-    config
-):
-
-    current_code = read_source_code(source_file_path)
-
-    if calculate_code_hash(current_code) != original_code_hash:
-        logger.warning("Source code has changed.")
-
-        return "source_changed", report
-
-    backup_path = create_backup_file(
-        source_file_path,
-        project_root,
-        report["score"],
-        project_key
-    )
-
-    try:
-        write_source_code(
-            source_file_path,
-            match_line_endings(proposed_code, current_code)
-        )
-
-        new_report = run_analysis(
-            source_file_path,
-            project_key,
-            project_root,
-            properties,
-            config
-        )
-
-    except Exception:
-        logger.error(
-            "Failed to apply or analyze changes. Rolling back."
-        )
-
-        restore_backup(backup_path, source_file_path)
-        raise
-
-    # The penalty is compared because the score stops at 0, where a
-    # worse file would still look equal.
-    if new_report["total_penalty"] > report["total_penalty"]:
-        logger.warning(
-            "Quality penalty increased from %s to %s. Rolling back.",
-            report["total_penalty"],
-            new_report["total_penalty"]
-        )
-
-        restore_backup(backup_path, source_file_path)
-
-        restored_report = run_analysis(
-            source_file_path,
-            project_key,
-            project_root,
-            properties,
-            config
-        )
-
-        return "rolled_back", restored_report
-
-    logger.info("Changes applied successfully.")
-
-    return "completed", new_report
-
-# ---------------------------------------------------------------------
-# Improvement workflow
-# ---------------------------------------------------------------------
-
-def prepare_test_file(
-    source_code,
-    source_file_path,
-    test_file_path,
-    config,
-    temp_dir
-):
-    if test_file_path is not None:
-        if not os.path.isfile(test_file_path):
-            raise FileNotFoundError(
-                f"Test file not found: {test_file_path}"
-            )
-
-        logger.info("Using existing test file.")
-        return test_file_path
-
-    max_attempts = config["test_generation_max_attempts"]
-
-    for attempt in range(1, max_attempts + 1):
-        logger.info(
-            "Test generation attempt %s/%s.",
-            attempt,
-            max_attempts
-        )
-
-        try:
-            test_code = generate_tests(
-                source_code,
-                source_file_path,
-                config["llm_timeout"]
-            )
-        except LLM_ERRORS:
-            logger.warning("Test generation request failed.")
-            continue
-
-        logger.debug("Generated test code: %r", test_code)
-
-        module_name = Path(source_file_path).stem
-
-        if not validate_test_code(test_code, module_name):
-            continue
-
-        test_file_path = os.path.join(
-            temp_dir,
-            "test_generated.py"
-        )
-
-        write_source_code(test_file_path, test_code)
-
-        logger.info("Generated test file prepared successfully.")
-        return test_file_path
-
-    logger.warning("Test generation attempts exhausted.")
-    return None
-
-def create_workflow_result(
-    status,
-    initial_score,
-    report,
-    attempt,
-    max_attempts,
-    test_origin,
-    rollbacks=0
-):
-    return {
-        "status": status,
-        "initial_score": initial_score,
-        "final_score": report["score"] if report is not None else None,
-        "passed": report["passed"] if report is not None else False,
-        "attempts": attempt,
-        "max_attempts": max_attempts,
-        "test_origin": test_origin,
-        "rollbacks": rollbacks,
-        "report": report
-    }
-
-def run_improvement(
-    source_file_path,
-    project_key,
-    project_root,
-    properties,
-    config,
-    test_file_path,
-    test_origin
-):
-    max_attempts = config["max_attempts"]
-    attempt = 0
-    rollbacks = 0
-
-    source_code = read_source_code(source_file_path)
-
-    baseline_passed = run_baseline_tests(
-        source_code,
-        source_file_path,
-        test_file_path,
-        config,
-        project_root
-    )
-
-    if not baseline_passed:
-        logger.warning(
-            "Workflow stopped because baseline tests failed."
-        )
-
-        return create_workflow_result(
-            "baseline_failed",
-            None,
-            None,
-            attempt,
-            max_attempts,
-            test_origin
-        )
-
-    report = run_analysis(
-        source_file_path,
-        project_key,
-        project_root,
-        properties,
-        config
-    )
-
-    initial_score = report["score"]
-
-    while not report["passed"] and attempt < max_attempts:
-        attempt += 1
-
-        logger.info(
-            "Starting correction attempt %s/%s.",
-            attempt,
-            max_attempts
-        )
-
-        source_code = read_source_code(source_file_path)
-        original_code_hash = calculate_code_hash(source_code)
-
-        prompt = create_fix_prompt(source_code, report)
-
-        try:
-            corrected_code = call_llm(
-                prompt,
-                config["llm_timeout"]
-            )
-        except LLM_ERRORS:
-            logger.warning("Correction request failed.")
-            continue
-
-        validation_status = validate_candidate(
-            corrected_code,
-            source_file_path,
-            test_file_path,
-            config,
-            project_root
-        )
-
-        if validation_status != "validated":
-            continue
-
-        if test_origin == "generated":
-            logger.info(
-                "Generated tests passed. User review required."
-            )
-
-            result = create_workflow_result(
-                "review_required",
-                initial_score,
-                report,
-                attempt,
-                max_attempts,
-                test_origin
-            )
-
-            result["proposed_code"] = corrected_code
-            result["generated_tests"] = read_source_code(
-                test_file_path
-            )
-            result["original_code_hash"] = original_code_hash
-
-            result["source_file_path"] = source_file_path
-            result["project_key"] = project_key
-            result["project_root"] = project_root
-
-            # apply_approved_code reads the proposal back by this id.
-            result["review_id"] = save_review("file", project_root, {
-                key: result[key]
-                for key in ("proposed_code", "generated_tests", "original_code_hash", "source_file_path", "project_key")
-            })
-
-            return result
-
-        application_status, report = apply_and_analyze(
-            corrected_code,
-            original_code_hash,
-            report,
-            source_file_path,
-            project_key,
-            project_root,
-            properties,
-            config
-        )
-
-        if application_status == "source_changed":
-            return create_workflow_result(
-                "source_changed",
-                initial_score,
-                None,
-                attempt,
-                max_attempts,
-                test_origin,
-                rollbacks
-            )
-
-        if application_status == "rolled_back":
-            rollbacks += 1
-
-    if report["passed"]:
-        if attempt == 0:
-            status = "already_passed"
-        else:
-            status = "completed"
-    else:
-        status = "max_attempts_reached"
-
-    logger.info(
-        "Workflow finished. Final score: %s/100 | Passed: %s | Attempts: %s/%s",
-        report["score"],
-        report["passed"],
-        attempt,
-        max_attempts
-    )
-
-    return create_workflow_result(
-        status,
-        initial_score,
-        report,
-        attempt,
-        max_attempts,
-        test_origin,
-        rollbacks
-    )
-
-def improve_file(
-    source_file_path: str,
-    project_key: str,
-    project_root: str,
-    test_file_path: str | None = None
-):
-    logger.info("Starting code improvement workflow.")
-
-    properties = get_sonar_properties()
-    # Setup problems are reported before any test or scan runs.
-    find_claude()
-    config = prepare_sandbox(project_root, get_config(project_root))
-
-    if is_too_large(source_file_path, config):
-        raise ValueError(
-            f"File is larger than max_file_size_kb ({config.get('max_file_size_kb', DEFAULT_MAX_FILE_SIZE_KB)} KB): "
-            f"{source_file_path}. Raise the limit in the user settings to improve it."
-        )
-
-    source_code = read_source_code(source_file_path)
-
-    test_origin = (
-        "generated"
-        if test_file_path is None
-        else "existing"
-    )
-
-    with tempfile.TemporaryDirectory() as temp_dir:
-
-        test_file_path = prepare_test_file(
-            source_code,
-            source_file_path,
-            test_file_path,
-            config,
-            temp_dir
-        )
-
-        if test_file_path is None:
-            return create_workflow_result(
-                "test_generation_failed",
-                None,
-                None,
-                0,
-                config["max_attempts"],
-                "generated"
-            )
-
-        return run_improvement(
-            source_file_path,
-            project_key,
-            project_root,
-            properties,
-            config,
-            test_file_path,
-            test_origin
-        )
-
-
-
-# ---------------------------------------------------------------------
-# Project improvement (v2.0)
-# ---------------------------------------------------------------------
-
 
 def read_project_file(project_root, relative_path):
     return read_source_code(resolve_project_path(project_root, relative_path))
@@ -533,18 +112,18 @@ def is_too_large(file_path, config):
     # Very large files do not fit an LLM answer and are slow to review.
     return os.path.getsize(file_path) > config.get("max_file_size_kb", DEFAULT_MAX_FILE_SIZE_KB) * 1024
 
-def select_target_files(report, graph, config, project_root=None):
+def select_target_files(report, graph, config, project_root=None, only=None):
     """
     Chooses the failing files to improve in this attempt, lowest score
-    first. Returns (targets, skipped); skipped explains why a failing
-    file is not improved.
+    first; with only, just those of them. Returns (targets, skipped);
+    skipped explains why a failing file is not improved.
     """
 
     targets = []
     skipped = {}
 
     failing_files = sorted(
-        report["failed_files"],
+        (path for path in report["failed_files"] if only is None or path in only),
         key=lambda path: (report["files"][path]["score"], path)
     )
 
@@ -607,9 +186,8 @@ def generate_project_tests(project_root, project_files, path, graph, config):
         try:
             test_code = generate_tests(
                 source_code,
-                path,
-                config["llm_timeout"],
-                module_name
+                module_name,
+                config["llm_timeout"]
             )
         except LLM_ERRORS:
             logger.warning("Test generation request failed.")
@@ -944,9 +522,10 @@ def prepare_attempt_targets(project_root, project_files, graph, targets, config,
 
     return ready_targets
 
-def improve_project(project_root, project_key):
+def improve_project(project_root, project_key, only=None):
     """
-    Improves every failing source file of a project.
+    Improves every failing source file of a project, or with only (a
+    list of relative paths, as improve_code passes one) just those files.
     The changes of one attempt are applied together or not at all.
     Files covered by existing tests are applied automatically; when an
     accepted change relies on generated tests, nothing is applied and
@@ -961,7 +540,27 @@ def improve_project(project_root, project_key):
     report_progress("Preparing the test sandbox.")
     config = prepare_sandbox(project_root, get_config(project_root))
 
+    if only is not None:
+        # The file limit keeps whole-project runs affordable; a run on
+        # named files only changes those, so it works in any repository.
+        config = without_file_limit(config)
+
     project_files, graph = scan_project(project_root, config)
+
+    if only is not None:
+        not_source = [path for path in only if path not in project_files.source_files]
+
+        if not_source:
+            raise ValueError(
+                "Not a source file of the project (a test file, or excluded by the "
+                f"exclude setting): {', '.join(not_source)}"
+            )
+
+    def is_done(report):
+        if only is None:
+            return report["passed"]
+
+        return all(report["files"][path]["passed"] for path in only)
 
     report_progress("Running the project's tests on the current code.")
     baseline = run_project_baseline(
@@ -1020,10 +619,13 @@ def improve_project(project_root, project_key):
             config["max_attempts"]
         )
 
-        return create_project_result(status, config, initial_report, report, details)
+        result = create_project_result(status, config, initial_report, report, details)
+        result["passed"] = is_done(report)
 
-    while not report["passed"] and details["attempt"] < config["max_attempts"]:
-        targets, details["skipped"] = select_target_files(report, graph, config, project_root)
+        return result
+
+    while not is_done(report) and details["attempt"] < config["max_attempts"]:
+        targets, details["skipped"] = select_target_files(report, graph, config, project_root, only)
 
         targets = prepare_attempt_targets(
             project_root,
@@ -1123,7 +725,7 @@ def improve_project(project_root, project_key):
 
         project_files, graph = scan_project(project_root, config)
 
-    if report["passed"]:
+    if is_done(report):
         status = "already_passed" if details["attempt"] == 0 else "completed"
     else:
         status = "max_attempts_reached"

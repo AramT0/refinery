@@ -3,7 +3,7 @@ import subprocess
 from unittest.mock import patch, MagicMock
 import pytest
 from pathlib import Path
-from sandbox import run_sandbox_tests, copy_project, run_project_tests, get_python_path
+from sandbox import copy_project, run_project_tests, get_python_path
 from project_scanner import discover_project_files
 
 SANDBOX_CONFIG = {
@@ -15,31 +15,29 @@ SANDBOX_CONFIG = {
     "cleanup_timeout": 10
 }
 
-def create_test_file(tmp_path):
-    test_file = tmp_path / "test_example.py"
-    test_file.write_text("def test_add():\n    assert True\n", encoding="utf-8")
-    return str(test_file)
-
 def run_with_result(tmp_path, pytest_result):
+    (tmp_path / "example.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    (tmp_path / "test_example.py").write_text("def test_add():\n    assert True\n", encoding="utf-8")
     cleanup_result = MagicMock(returncode=0, stderr="")
 
     with patch(
         "sandbox.subprocess.run",
         side_effect=[pytest_result, cleanup_result]
     ):
-        return run_sandbox_tests(
-            "def add(a, b):\n    return a + b\n",
-            "example.py",
-            create_test_file(tmp_path),
+        return run_project_tests(
+            tmp_path,
+            discover_project_files(tmp_path),
+            {},
             30,
             SANDBOX_CONFIG
         )
 
+# A project's own suite may collect no tests (5): nothing to break.
 @pytest.mark.parametrize("return_code, expected", [
     (0, True),
     (1, False),
     (2, False),
-    (5, False)
+    (5, True)
 ])
 def test_pytest_return_codes(tmp_path, return_code, expected):
     pytest_result = MagicMock(returncode=return_code, stdout="", stderr="")
@@ -211,43 +209,6 @@ def test_large_data_files_not_copied(tmp_path):
 
     assert not (target_dir / "big.bin").exists()
     assert (target_dir / "README.md").is_file()
-
-def test_single_file_in_project_copy(tmp_path):
-    # v1 with a project root: the whole project is copied and the
-    # source file's folder is on the path for "from cart import ...".
-    project_root = tmp_path / "project"
-    create_project(project_root)
-    generated_test = tmp_path / "outside" / "test_cart.py"
-    generated_test.parent.mkdir()
-    generated_test.write_text("from cart import total\n\ndef test_t():\n    assert total() == 2\n", encoding="utf-8")
-
-    seen = {}
-
-    def fake_run(command, **kwargs):
-        if "run" in command and not seen:
-            mount = next(part for part in command if part.startswith("type=bind,source="))
-            copy_root = Path(mount.split("source=")[1].split(",target=")[0])
-            seen["command"] = command
-            seen["cart"] = (copy_root / "shop/cart.py").read_text(encoding="utf-8")
-            seen["test"] = (copy_root / "tests_generated/test_cart.py").is_file()
-        return MagicMock(returncode=0, stdout="", stderr="")
-
-    with patch("sandbox.subprocess.run", side_effect=fake_run):
-        passed = run_sandbox_tests(
-            "def total():\n    return 2\n",
-            str(project_root / "shop/cart.py"),
-            str(generated_test),
-            30,
-            SANDBOX_CONFIG,
-            project_root=str(project_root)
-        )
-
-    assert passed is True
-    assert seen["cart"] == "def total():\n    return 2\n"
-    assert seen["test"] is True
-    assert any(part.startswith("PYTHONPATH=/app/shop") for part in seen["command"])
-    assert "addopts=" in seen["command"]
-
 
 # ---------------------------------------------------------------------
 # Known failures

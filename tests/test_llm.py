@@ -1,5 +1,5 @@
 from unittest.mock import patch, MagicMock
-from llm import strip_code_fences, call_llm, create_fix_prompt
+from llm import strip_code_fences, call_llm, create_project_fix_prompt
 
 def test_strip_python_code_fence():
     response = "```python\ndef add(a, b):\n    return a + b\n```\n"
@@ -27,7 +27,7 @@ def test_prompt_sent_through_stdin():
 def test_fix_prompt_keeps_source_indentation():
     source_code = "def add(a, b):\n    return a + b\n"
 
-    prompt = create_fix_prompt(source_code, {"issues": []})
+    prompt = create_project_fix_prompt("calc.py", source_code, [], "none")
 
     assert "<source_code>\ndef add(a, b):\n    return a + b\n" in prompt
 

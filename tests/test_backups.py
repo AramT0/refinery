@@ -1,6 +1,6 @@
 import pytest
 from backups import BackupError, list_backups, restore_backup
-from file_manager import create_backup_file, create_backup_set
+from file_manager import create_backup_set, get_backup_root
 
 def write(root, relative_path, content):
     path = root / relative_path
@@ -40,7 +40,8 @@ def test_project_backup_round_trip(project):
     assert backup
 
 def test_file_backup_round_trip(project):
-    create_backup_file(str(project / "shop/cart.py"), str(project), 90, project_key="shop")
+    # Single file backups were made before 3.0; they can still be restored.
+    write(get_backup_root("shop"), "files/shop/cart.py.score_90.20261201_1200.bak", "original cart\n")
     write(project, "shop/cart.py", "changed cart\n")
 
     backups = list_backups("shop")
@@ -53,7 +54,8 @@ def test_file_backup_round_trip(project):
 
     assert result["restored_files"] == ["shop/cart.py"]
     assert (project / "shop/cart.py").read_text(encoding="utf-8") == "original cart\n"
-    assert result["safety_backup_id"].startswith("files/")
+    # The state before the restore is kept as a backup set.
+    assert result["safety_backup_id"].startswith("score_")
 
 def test_no_backups():
     assert list_backups("nothing-here") == []

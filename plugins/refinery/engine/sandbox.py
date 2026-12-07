@@ -1,8 +1,6 @@
 """
-Runs pytest inside an isolated Docker container: no network, read-only
-file system, limited memory/CPU/processes, no Linux capabilities.
-Supports a single source file with one test file (v1.0) and a whole
-project with its full test suite (v2.0).
+Runs a project's tests inside an isolated Docker container: no network,
+read-only file system, limited memory/CPU/processes, no Linux capabilities.
 """
 
 import os
@@ -14,8 +12,8 @@ import logging
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from file_manager import write_source_code, resolve_project_path, read_source_code
-from project_scanner import discover_project_files, is_excluded_directory
+from file_manager import write_source_code, resolve_project_path
+from project_scanner import is_excluded_directory
 
 logger = logging.getLogger(__name__)
 
@@ -216,65 +214,6 @@ def judge_run(run, no_tests_ok=False, known_failures=frozenset()):
     )
     return False
 
-def run_container(command, container_name, test_timeout, sandbox_config, no_tests_ok=False):
-    """Runs the pytest container and returns True when all tests pass."""
-
-    run = execute_container(command, container_name, test_timeout, sandbox_config)
-
-    return judge_run(run, no_tests_ok)
-
-# ---------------------------------------------------------------------
-# Single file (v1.0)
-# ---------------------------------------------------------------------
-
-def run_sandbox_tests(source_code, source_file_path, test_file_path, test_timeout, sandbox_config, project_root=None):
-    """
-    Runs one test file against source_code. With project_root, the whole
-    project is copied, so tests that import packages, conftest.py or data
-    files work; otherwise only the two files are copied.
-    """
-
-    if project_root is not None:
-        return run_single_file_in_project(
-            source_code,
-            source_file_path,
-            test_file_path,
-            test_timeout,
-            sandbox_config,
-            project_root
-        )
-
-    container_name = f"python-test-{uuid.uuid4().hex}"
-
-    logger.info("Starting sandbox tests.")
-
-    with sandbox_directory() as temp_dir:
-        source_name = os.path.basename(source_file_path)
-        test_name = os.path.basename(test_file_path)
-        sandbox_source_path = os.path.join(temp_dir, source_name)
-        write_source_code(sandbox_source_path, source_code)
-        shutil.copy2(test_file_path, temp_dir)
-
-        make_readable(temp_dir)
-
-        command = build_docker_command(
-            container_name,
-            temp_dir,
-            sandbox_config,
-            [test_name, "-v"]
-        )
-
-        return run_container(
-            command,
-            container_name,
-            test_timeout,
-            sandbox_config
-        )
-
-# ---------------------------------------------------------------------
-# Whole project (v2.0)
-# ---------------------------------------------------------------------
-
 def copy_project(project_root, project_files, overrides, target_dir):
     """
     Copies the project's Python files into target_dir, keeping the
@@ -383,7 +322,7 @@ def get_python_path(project_root):
 
     return "/app"
 
-def run_pytest(temp_dir, project_root, pytest_args, test_timeout, sandbox_config, no_tests_ok, python_path=None, known_failures=frozenset()):
+def run_pytest(temp_dir, project_root, pytest_args, test_timeout, sandbox_config, no_tests_ok, known_failures=frozenset()):
     container_name = f"python-project-test-{uuid.uuid4().hex}"
 
     command = build_docker_command(
@@ -391,7 +330,7 @@ def run_pytest(temp_dir, project_root, pytest_args, test_timeout, sandbox_config
         temp_dir,
         sandbox_config,
         pytest_args,
-        environment={"PYTHONPATH": python_path or get_python_path(project_root)}
+        environment={"PYTHONPATH": get_python_path(project_root)}
     )
 
     run = execute_container(command, container_name, test_timeout, sandbox_config)
@@ -565,41 +504,3 @@ def check_project_tests(project_root, project_files, overrides, test_timeout, sa
             return generated_run.ok, suite_run, generated_run
 
         return True, suite_run, None
-
-def run_single_file_in_project(source_code, source_file_path, test_file_path, test_timeout, sandbox_config, project_root):
-    root_path = Path(project_root).resolve()
-    source_path = Path(source_file_path).resolve()
-    test_path = Path(test_file_path).resolve()
-
-    project_files = discover_project_files(root_path, max_project_files=100000)
-    relative_source = source_path.relative_to(root_path).as_posix()
-    overrides = {relative_source: source_code}
-
-    if test_path.is_relative_to(root_path):
-        relative_test = test_path.relative_to(root_path).as_posix()
-        pytest_args = ["-v", relative_test]
-    else:
-        # A generated test lives outside the project until it is approved.
-        relative_test = f"{GENERATED_TESTS_DIR}/{test_path.name}"
-        overrides[relative_test] = read_source_code(test_path)
-        pytest_args = ["-v", "-o", "addopts=", relative_test]
-
-    # Single file tests import the module by its file name, e.g.
-    # "from calculator import ...", so its folder is on the path too.
-    source_dir = "/app/" + source_path.parent.relative_to(root_path).as_posix()
-    python_path = ":".join(dict.fromkeys([source_dir.rstrip("/.") or "/app", *get_python_path(root_path).split(":")]))
-
-    logger.info("Starting single file sandbox tests in a project copy: %s", relative_test)
-
-    with sandbox_directory() as temp_dir:
-        copy_project(root_path, project_files, overrides, temp_dir)
-
-        return run_pytest(
-            temp_dir,
-            root_path,
-            pytest_args,
-            test_timeout,
-            sandbox_config,
-            no_tests_ok=False,
-            python_path=python_path
-        ).ok

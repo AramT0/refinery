@@ -8,11 +8,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from progress import progress_reporter
 from logger_config import setup_logging
 from analysis import run_analysis, run_project_analysis
-from improvement import improve_file, improve_project as run_project_improvement
-from approval import (
-    apply_approved_code as apply_code,
-    apply_approved_changes as apply_changes
-)
+from improvement import improve_project as run_project_improvement
+from approval import apply_approved_changes as apply_changes
 from config import (
     get_config,
     get_sonar_properties,
@@ -29,8 +26,7 @@ from backups import (
 from validation import (
     validate_project_key,
     validate_project_root,
-    validate_file_path,
-    validate_test_file
+    validate_file_path
 )
 
 logger = logging.getLogger(__name__)
@@ -138,21 +134,22 @@ def improve_code(
     source_file_path: str,
     project_key: str,
     project_root: str,
-    test_file_path: str | None = None,
     ctx: Context | None = None
 ) -> dict:
     """
-    Improve a Python source file using SonarQube and LLM.
+    Improve one Python source file of a project using SonarQube and LLM.
 
-    May modify the source file when existing tests are used.
-    Returns proposed code for review when generated tests are used.
+    Runs the improve_project workflow on this file only: the project's
+    full test suite must pass, and tests are generated when no project
+    test imports the file. Returns the same result as improve_project.
+    A review_required result is applied with apply_approved_changes.
+
+    May modify the source file when existing tests cover it.
 
     Args:
         source_file_path: Absolute path to the Python source file.
         project_key: SonarQube project identifier.
         project_root: Absolute path to the project directory.
-        test_file_path: Optional absolute path to an existing test file.
-            If omitted, tests will be generated automatically.
     """
 
     logger.info("Code improvement tool requested.")
@@ -169,57 +166,11 @@ def improve_code(
         root_path
     )
 
-    test_path = validate_test_file(
-        test_file_path,
-        source_path,
-        root_path
+    return run_project_improvement(
+        str(root_path),
+        project_key,
+        only=[source_path.relative_to(root_path).as_posix()]
     )
-
-    result = improve_file(
-        source_file_path=str(source_path),
-        project_key=project_key,
-        project_root=str(root_path),
-        test_file_path=(
-            str(test_path)
-            if test_path is not None
-            else None
-        )
-    )
-
-    return result
-
-
-@mcp.tool()
-@user_errors
-@locked("approval")
-def apply_approved_code(
-    project_root: str,
-    review_id: str,
-    ctx: Context | None = None
-) -> dict:
-    """
-    Apply a single file proposal from an improve_code review_required
-    result, after the user explicitly approved the proposed code and
-    the generated tests.
-
-    The engine kept the proposal under its review_id; only the id is
-    passed back. An unknown id or one from another project is refused
-    (status review_mismatch). All checks are repeated before writing.
-    This tool may modify the source file.
-
-    Args:
-        project_root: Absolute path to the project directory.
-        review_id: review_id from the improve_code result.
-    """
-
-    logger.info("Approved code application tool requested.")
-
-    # Reports a missing SONAR_TOKEN with instructions instead of failing later.
-    initialize_environment()
-
-    root_path = validate_project_root(project_root)
-
-    return apply_code(project_root=str(root_path), review_id=review_id)
 
 
 @mcp.tool()
@@ -314,9 +265,9 @@ def apply_approved_changes(
     ctx: Context | None = None
 ) -> dict:
     """
-    Apply a project change set from an improve_project review_required
-    result, after the user explicitly approved all proposed files and
-    generated tests.
+    Apply a change set from an improve_project or improve_code
+    review_required result, after the user explicitly approved all
+    proposed files and generated tests.
 
     The engine kept the change set under its review_id; only the id is
     passed back. An unknown id or one from another project is refused
@@ -326,7 +277,7 @@ def apply_approved_changes(
 
     Args:
         project_root: Absolute path to the project directory.
-        review_id: review_id from the improve_project result.
+        review_id: review_id from the improve_project or improve_code result.
     """
 
     logger.info("Approved project changes tool requested.")

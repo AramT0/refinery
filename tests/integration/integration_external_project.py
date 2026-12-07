@@ -9,7 +9,7 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-# Real integration check of the single-file tools (v1.0):
+# Real integration check of the single-file tools:
 # analyze_code and improve_code with the real LLM, Docker sandbox
 # and SonarQube. The sample project is created in a temporary
 # directory, so nothing in the repository is modified.
@@ -66,8 +66,6 @@ async def test_single_file_tools(project_root):
 
     source_file_path = project_root / "calculator.py"
 
-    test_file_path = project_root / "test_calculator.py"
-
     server_params = StdioServerParameters(
         command=sys.executable,
         args=[str(engine_root / "mcp_server.py")],
@@ -103,7 +101,6 @@ async def test_single_file_tools(project_root):
                     "improve_code",
                     arguments={
                         "source_file_path": str(source_file_path),
-                        "test_file_path": str(test_file_path),
                         "project_key": PROJECT_KEY,
                         "project_root": str(project_root)
                     }
@@ -112,7 +109,10 @@ async def test_single_file_tools(project_root):
 
             print(json.dumps(improvement_result, indent=4))
 
+            # test_calculator.py imports calculator, so the project's own
+            # tests check the change and no review is needed.
             assert improvement_result["status"] == "completed", improvement_result
+            assert improvement_result["passed"] is True, improvement_result
 
             print("\nImproved code:\n" + source_file_path.read_text(encoding="utf-8"))
             print("Single file improvement test passed.")

@@ -7,10 +7,12 @@ description: Improve Python code quality using the refinery MCP server, for a si
 
 ## Objective
 
-Improve the quality of Python code using the refinery MCP server while preserving its existing functionality. The server supports two modes:
+Improve the quality of Python code using the refinery MCP server while preserving its existing functionality. The server supports two modes, which run the same workflow:
 
-- **File mode** improves a single Python source file with the improve_code tool.
-- **Project mode** improves every failing file of a project with the improve_project tool. Each file's fix is made with the files it imports and the files that import it in view, and all changes of one attempt are applied together or not at all.
+- **File mode** improves a single Python source file of a project with the improve_code tool.
+- **Project mode** improves every failing file of a project with the improve_project tool.
+
+In both modes each fix is made with the files it imports and the files that import it in view, the project's full test suite must pass, and all changes of one attempt are applied together or not at all. Both return the same kind of result and use the same approval tool, apply_approved_changes.
 
 ## Rules
 
@@ -22,7 +24,7 @@ Improve the quality of Python code using the refinery MCP server while preservin
 - Do not generate test code manually.
 - Do not bypass the engine's validation mechanisms.
 - Do not bypass the user approval mechanism.
-- Do not call apply_approved_code or apply_approved_changes without explicit user approval.
+- Do not call apply_approved_changes without explicit user approval.
 - Do not fabricate scores, test results, or improvement results.
 - Use the engine response as the source of truth.
 
@@ -33,7 +35,7 @@ Improve the quality of Python code using the refinery MCP server while preservin
 - If the user names several specific files, explain that project mode improves all failing files of the project, and ask whether to continue in project mode.
 - If the request could mean either one file or the whole project, ask the user.
 - Do not run both modes for one request.
-- The Test File Resolution section applies to file mode only. In project mode the engine finds existing tests itself and generates tests for files without tests.
+- In both modes the engine finds the project's tests itself and generates tests for files that no project test imports. Do not look for or pass test files.
 
 ## Source File Resolution (file mode)
 
@@ -78,29 +80,6 @@ Improve the quality of Python code using the refinery MCP server while preservin
 - Use the same project key for different source files within the same project.
 - If a project key conflict is known or suspected, ask the user before proceeding.
 
-## Test File Resolution (file mode)
-
-- Prefer the test file explicitly provided by the user.
-- Accept absolute paths, relative paths, and file names.
-- Search within the project root for existing test files.
-- Look for common test naming patterns such as test_<module>.py and <module>_test.py.
-- Search the source file directory and common test directories such as tests/.
-- Exclude virtual environments, dependency directories, backups, and cache directories from the search.
-- Inspect candidate test files to verify their relationship to the selected source file.
-- Do not select a test file based only on its name.
-- Verify that the selected test file exists.
-- Verify that the test file has a .py extension.
-- Verify that the test file is located within the project root.
-- Verify that the source file and test file are different files.
-- If multiple suitable test files are found, ask the user to select one.
-- If the user-provided test file is invalid or unrelated, ask the user to correct it.
-- Do not silently replace an invalid user-provided test file with null.
-- Resolve the selected test file to an absolute path.
-- If no suitable existing test file is found, set test_file_path to null.
-- Inform the user when no existing test file is found and the engine will handle test generation.
-- Do not create, modify, or execute test files directly.
-- Leave test generation and execution to the engine.
-
 ## MCP Tool Invocation (file mode)
 
 - Use the improve_code tool from the refinery MCP server.
@@ -108,146 +87,18 @@ Improve the quality of Python code using the refinery MCP server while preservin
   - source_file_path: Absolute path of the selected Python source file.
   - project_root: Absolute path of the project root directory.
   - project_key: Validated SonarQube project key.
-  - test_file_path: Absolute path of the selected test file or null.
 - Do not call the tool until all arguments are resolved and validated.
 - Do not pass additional or unsupported arguments.
 - Do not call analyze_code before improve_code.
 - Call improve_code once per improvement request.
 - Leave improvement attempts and retries to the engine.
-- Wait for the engine response before taking further action.
-- If the tool returns an error, explain the error to the user.
+- Wait for the engine response before taking further action. The engine runs the project's whole test suite, so this can take a few minutes.
+- If the tool returns an error, explain the error to the user. An error saying the file is not a source file of the project means it is a test file or excluded by the project's exclude setting.
 - If the MCP server is unavailable, inform the user.
 - Do not automatically retry failed or interrupted MCP calls.
 - Do not replace failed MCP improvement with manual code modification.
-- Do not call apply_approved_code unless the engine requires review and the user explicitly approves the proposal.
+- Handle the result with the Engine Response Handling and User Approval sections below, as in project mode. In file mode, passed tells whether the requested file reached the threshold; the files list still covers the whole project, so report the requested file's row.
 - Use the engine response as the source of truth.
-
-## Engine Response Handling (file mode)
-
-- Inspect the engine response before taking further action.
-- Determine the next action using the returned status.
-- Handle known statuses according to the following rules:
-
-### completed
-
-- Present the improvement results.
-- Report whether changes were applied using the returned information.
-- Report the initial and final quality scores when available.
-- Report whether the quality threshold was reached.
-- Do not request approval for changes that have already been applied.
-
-### already_passed
-
-- Inform the user that the source code already meets the quality threshold.
-- Explain that further improvement was not required.
-- Do not initiate another improvement attempt.
-
-### review_required
-
-- Inform the user that explicit approval is required.
-- Present the proposed source code and generated tests.
-- Preserve the original approval payload returned by the engine.
-- Do not modify the proposed code or generated tests.
-- Do not claim that the proposed changes have been applied.
-- Follow the User Approval section.
-- Distinguish the current source code score from any explicitly measured proposed code score.
-
-### max_attempts_reached
-
-- Inform the user that the engine reached its maximum improvement attempts.
-- Present the final quality score and threshold status when available.
-- Do not assume that the source code remained unchanged.
-- Do not automatically start another improvement request.
-
-### source_changed
-
-- Inform the user that the source code changed during the operation.
-- Do not apply the previous proposal.
-- Do not automatically restart the improvement process.
-
-### rolled_back
-
-- Inform the user that the engine rolled back the changes.
-- Present the restored quality score when available.
-- Do not claim that the rejected changes were successfully applied.
-
-### baseline_failed
-
-- Inform the user that the original source code failed baseline tests.
-- Explain that the operation was stopped.
-- Do not bypass the failed tests.
-
-### test_generation_failed
-
-- Inform the user that the engine could not generate valid tests.
-- Do not generate replacement tests manually.
-- Do not bypass test validation.
-
-### invalid_tests
-
-- Inform the user that the generated tests failed validation.
-- Do not apply the proposed source code.
-- Do not modify the generated tests manually.
-
-### Errors and Unknown Statuses
-
-- Report engine errors accurately.
-- If the status is missing or unrecognized, explain that the result cannot be interpreted reliably.
-- Do not assume that an unknown status represents success.
-- Do not assume that a failed operation left the source file unchanged.
-- Do not automatically retry the operation.
-- Do not invent missing response fields.
-
-## User Approval (file mode)
-
-### Review Requirements
-
-- Request approval only when the engine returns review_required.
-- Present the complete proposed source code.
-- Present the complete generated test code.
-- Identify the source file and project key associated with the proposal.
-- Explain that the generated tests do not guarantee complete behavioral coverage.
-- Explain that the proposed changes have not been applied.
-- Explain that the engine will validate the approved proposal again before applying it.
-- Ask the user to explicitly approve both the proposed code and generated tests.
-- Wait for the user's response.
-
-### Approval Decision
-
-- Accept approval only when the user's response clearly authorizes applying the displayed proposal.
-- Do not interpret silence, ambiguous responses, or unrelated messages as approval.
-- Do not treat the initial improvement request as approval of a generated proposal.
-- If the user's response is ambiguous, ask for clarification.
-- If the user rejects the proposal, do not call apply_approved_code.
-- If the user requests changes to the proposal, do not modify it manually.
-- A new proposal requires a new review and explicit approval.
-- Approval applies only to the specific proposal presented to the user.
-- Do not reuse approval for a different proposal or source file.
-
-### Approved Code Application
-
-- After explicit user approval, call apply_approved_code from the refinery MCP server with:
-  - project_root: the same project root as in improve_code
-  - review_id: the review_id returned by improve_code
-- The engine kept the proposal under its review_id. Do not pass the code, the tests or any other value back.
-- If review_id is missing, do not call apply_approved_code, and inform the user that the proposal cannot be applied.
-- Call apply_approved_code only once for the approved proposal.
-- Wait for the engine response.
-- Do not apply the approved code manually.
-- Do not automatically retry a failed or interrupted approval call.
-
-### Approval Response Handling
-
-- Inspect the returned status and applied field.
-- Report successful application only when the engine confirms it.
-- Report the initial score, final score, and threshold status when available.
-- If the engine returns source_changed, invalidate the previous proposal.
-- Do not reuse the previous approval after a source change.
-- If the engine returns review_mismatch, explain that the engine has no pending proposal with this review_id for this project (it was already applied, or belongs to another project), so nothing was applied. A new improve_code run and a new review are needed.
-- If validation fails, report the failure without modifying the proposal.
-- If the engine rolls back the changes, report the rollback.
-- If a new improvement is requested, obtain a new proposal and repeat the review process.
-- Do not claim that generated tests were saved to the project unless the engine explicitly confirms it.
 
 ## Project Mode
 
@@ -267,7 +118,7 @@ Improve the quality of Python code using the refinery MCP server while preservin
 - Do not replace failed MCP improvement with manual code modification.
 - Use the engine response as the source of truth.
 
-### Engine Response Handling (project mode)
+### Engine Response Handling (both modes)
 
 - Inspect the returned status, files, rejected_candidates, rollbacks, and backup_paths.
 - Files with changed set to true were written to disk during this run, whatever the final status is.
@@ -292,7 +143,7 @@ Improve the quality of Python code using the refinery MCP server while preservin
 - Explain that the proposed changes in this change set have not been applied.
 - If any file has changed set to true, explain that those files were already improved automatically in an earlier attempt, using the project's existing tests, and are not part of this review.
 - Keep the review_id returned by the engine; it is all apply_approved_changes needs.
-- Follow the User Approval (project mode) section.
+- Follow the User Approval (both modes) section.
 
 #### max_attempts_reached
 
@@ -341,11 +192,11 @@ Improve the quality of Python code using the refinery MCP server while preservin
 - Do not assume that a failed operation left the project unchanged.
 - Do not automatically retry the operation.
 
-### User Approval (project mode)
+### User Approval (both modes)
 
 #### Review Requirements
 
-- Request approval only when improve_project returns review_required.
+- Request approval only when improve_project or improve_code returns review_required.
 - For each entry in changes, present the file path and the proposed change. Read the current file and show the change as a diff; show the complete proposed code when the user asks for it.
 - For each entry in generated_tests, present the test file path and the complete test code. Do not replace the test code with a summary, even when it is long; a short summary may be added before the code.
 - Explain which proposed files are covered by existing tests and which rely on generated tests, using the test_origin of each file.
@@ -362,14 +213,14 @@ Improve the quality of Python code using the refinery MCP server while preservin
 - Do not treat the initial improvement request as approval of a generated change set.
 - If the user approves only some files, explain that the change set can only be applied as a whole, and do not call apply_approved_changes with a partial set.
 - If the user rejects the change set, do not call apply_approved_changes.
-- If the user requests changes to the proposal, do not modify it manually. A new proposal requires a new improve_project run, a new review, and new approval.
+- If the user requests changes to the proposal, do not modify it manually. A new proposal requires a new improvement run, a new review, and new approval.
 - Approval applies only to the specific change set presented to the user.
 
 #### Approved Changes Application
 
 - After explicit user approval, call apply_approved_changes once with:
-  - project_root: the same project root as in improve_project
-  - review_id: the review_id returned by improve_project
+  - project_root: the same project root as in the improvement call
+  - review_id: the review_id returned by improve_project or improve_code
 - The engine kept the change set under its review_id. Do not pass changes, tests or any other value back.
 - If review_id is missing, do not call apply_approved_changes, and inform the user that the change set cannot be applied.
 - Wait for the engine response.
@@ -383,14 +234,14 @@ Improve the quality of Python code using the refinery MCP server while preservin
 - On completed: report the initial and final project scores, whether the project passed, the changed files, the files that still fail, the backup path, and the report path.
 - On rolled_back: explain that the changes were applied, made the result worse, and were restored from backup.
 - On source_changed: explain that files changed after the review; invalidate the previous change set and approval.
-- On review_mismatch: explain that the engine has no pending change set with this review_id for this project (it was already applied, or belongs to another project), so nothing was written. A new improve_project run and a new review are needed.
+- On review_mismatch: explain that the engine has no pending change set with this review_id for this project (it was already applied, or belongs to another project), so nothing was written. A new improvement run and a new review are needed.
 - On invalid_payload: explain that the project changed so that the change set can no longer be checked, give the reason, and confirm nothing was written.
 - On invalid_tests or baseline_failed: explain that the generated tests are no longer valid or no longer pass on the current code, and confirm nothing was written.
 - On invalid_proposal or candidate_failed: explain that the change set no longer passes the engine's checks, give the reason, and confirm nothing was written.
 - In every case except completed, the project files were not changed by this call.
-- If a new improvement is requested, run improve_project again and repeat the review process.
+- If a new improvement is requested, run the same tool again and repeat the review process.
 
-### Project Mode Output
+### Improvement Results
 
 Report the following information when available:
 
@@ -411,7 +262,7 @@ Report the following information when available:
 
 - Use this section when the user asks to undo, revert, or restore changes that the engine applied.
 - Call list_backups with the project key to list the backups, newest first. It does not change anything.
-- Present the backups: backup_id, kind (project change set or single file), time, score, and files.
+- Present the backups: backup_id, kind ("project" for a change set, "file" for a single file backup made before version 3.0), time, score, and files.
 - Ask the user which backup to restore, unless the request clearly names one (for example "undo the last change"). Then confirm the choice: name the backup and the files it will overwrite, and ask for explicit confirmation.
 - Call restore_backup with project_root, project_key, and the chosen backup_id only after explicit confirmation.
 - Report the restored files and the safety_backup_id. Explain that the files as they were before the restore were backed up under safety_backup_id, so the restore can be undone too.
@@ -438,52 +289,10 @@ Report the following information when available:
 - Do not expose internal approval payloads or hash values unless requested.
 - Do not perform additional analysis solely to populate missing output fields.
 
-### Improvement Results (file mode)
-
-Report the following information when available:
-
-- Source file
-- Project key
-- Operation status
-- Initial quality score
-- Final quality score
-- Quality score improvement
-- Quality threshold
-- Passed or failed status
-- Improvement attempts
-- Maximum improvement attempts
-- Test file path
-- Test origin
-- Test validation results
-- Whether changes were applied
-- Remaining total penalty
-- Remaining total issues
-- Remaining severity counts
-- Remaining detected issues and line numbers
-- Backup file path
-- Report file path
-
-- Calculate quality score improvement only when both initial and final scores are available.
-- Do not claim that specific issues were resolved unless supported by the engine response.
-- Do not claim that all tests passed unless the engine confirms it.
-- Do not claim that the quality threshold was reached based only on a completed status.
-
-### Review Required Output (file mode)
-
-- Identify the source file and project key.
-- Present the current quality score when available.
-- Explain that the tests were generated by the engine.
-- Present the complete proposed source code.
-- Present the complete generated tests.
-- Clearly state that the proposed changes have not been applied.
-- Do not present an unmeasured proposed quality score.
-- Explain the limitations of generated tests.
-- Request explicit user approval.
-
 ### Rejection Output
 
 - Inform the user that the proposal was rejected.
-- Confirm that apply_approved_code was not called.
+- Confirm that apply_approved_changes was not called and nothing was written.
 - Do not initiate another improvement automatically.
 
 ### Failure Output
@@ -492,7 +301,7 @@ Report the following information when available:
 - Explain why the operation stopped when the reason is known.
 - Report the latest confirmed quality score when available.
 - Report whether changes were applied or rolled back when confirmed.
-- Clearly indicate when the final source file state is unknown.
+- Clearly indicate when the final state of the files is unknown.
 - Do not present a failed operation as successful.
 
 ## Workflow
@@ -502,14 +311,8 @@ Report the following information when available:
 1. Identify and resolve the requested source file.
 2. Determine and validate the project root.
 3. Determine and validate the project key.
-4. Identify and validate an existing test file when available.
-5. Call the improve_code MCP tool.
-6. Evaluate the engine response.
-7. If review is required, present the proposal and generated tests.
-8. Wait for explicit user approval.
-9. Call apply_approved_code only after explicit approval.
-10. Evaluate the approval response when applicable.
-11. Present the final results to the user.
+4. Call the improve_code MCP tool.
+5. Continue with step 4 of the project mode workflow.
 
 ### Project mode
 

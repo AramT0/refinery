@@ -1,7 +1,7 @@
 from unittest.mock import patch
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp_server import analyze_code, improve_code, apply_approved_code
+from mcp_server import analyze_code, improve_code
 
 
 def test_analyze_code_success(tmp_path):
@@ -103,98 +103,41 @@ def test_analyze_code_outside_project(tmp_path):
 
         mock_analysis.assert_not_called()
 
-def test_improve_code_existing_tests(tmp_path):
-    source_file = tmp_path / "example.py"
-    test_file = tmp_path / "test_example.py"
+def test_improve_code_runs_the_project_workflow_on_one_file(tmp_path):
+    source_file = tmp_path / "shop" / "cart.py"
+    source_file.parent.mkdir()
+    source_file.write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
 
-    source_file.write_text(
-        "def add(a, b):\n    return a + b\n",
-        encoding="utf-8"
-    )
-
-    test_file.write_text(
-        "from example import add\n\n"
-        "def test_add():\n"
-        "    assert add(2, 3) == 5\n",
-        encoding="utf-8"
-    )
-
-    project_key = "mcp-improvement-test"
     project_root = str(tmp_path.resolve())
+    expected_result = {"status": "review_required", "review_id": "rid"}
 
-    expected_result = {
-        "status": "completed",
-        "initial_score": 98,
-        "final_score": 100,
-        "passed": True
-    }
-
-    with patch(
-        "mcp_server.improve_file",
-        return_value=expected_result
-    ) as mock_main:
-
+    with patch("mcp_server.run_project_improvement", return_value=expected_result) as mock_improvement:
         result = improve_code(
             source_file_path=str(source_file),
-            project_key=project_key,
-            project_root=project_root,
-            test_file_path=str(test_file)
-        )
-
-        assert result == expected_result
-
-        mock_main.assert_called_once_with(
-            source_file_path=str(source_file.resolve()),
-            project_key=project_key,
-            project_root=project_root,
-            test_file_path=str(test_file.resolve())
-        )
-
-def test_improve_code_generated_tests(tmp_path):
-    source_file = tmp_path / "example.py"
-
-    source_file.write_text(
-        "def add(a, b):\n    return a + b\n",
-        encoding="utf-8"
-    )
-
-    project_key = "mcp-generated-tests"
-    project_root = str(tmp_path.resolve())
-
-    expected_result = {
-        "status": "review_required",
-        "test_origin": "generated"
-    }
-
-    with patch(
-        "mcp_server.improve_file",
-        return_value=expected_result
-    ) as mock_main:
-
-        result = improve_code(
-            source_file_path=str(source_file),
-            project_key=project_key,
+            project_key="mcp-improvement-test",
             project_root=project_root
         )
 
-        assert result == expected_result
+    assert result == expected_result
+    mock_improvement.assert_called_once_with(project_root, "mcp-improvement-test", only=["shop/cart.py"])
 
-        mock_main.assert_called_once_with(
-            source_file_path=str(source_file.resolve()),
-            project_key=project_key,
-            project_root=project_root,
-            test_file_path=None
+def test_improve_code_outside_project(tmp_path):
+    outside = tmp_path / "outside.py"
+    outside.write_text("x = 1\n", encoding="utf-8")
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+
+    with (
+        patch("mcp_server.run_project_improvement") as mock_improvement,
+        pytest.raises(ToolError, match="outside the project")
+    ):
+        improve_code(
+            source_file_path=str(outside),
+            project_key="shop",
+            project_root=str(project_root.resolve())
         )
 
-def test_apply_approved_code_success(tmp_path):
-    project_root = str(tmp_path.resolve())
-    expected_result = {"status": "completed", "applied": True}
-
-    with patch("mcp_server.apply_code", return_value=expected_result) as mock_apply:
-        result = apply_approved_code(project_root=project_root, review_id="rid")
-
-    assert result == expected_result
-    mock_apply.assert_called_once_with(project_root=project_root, review_id="rid")
+    mock_improvement.assert_not_called()
 
 def test_analyze_project_success(tmp_path):
     from mcp_server import analyze_project
