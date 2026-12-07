@@ -239,7 +239,6 @@ def test_tools_report_missing_token(tmp_path, monkeypatch):
     from config import SetupError
 
     monkeypatch.delenv("SONAR_TOKEN", raising=False)
-    monkeypatch.setattr("config.get_env_files", lambda: [])
 
     with pytest.raises(ToolError, match="SONAR_TOKEN is not configured"):
         analyze_project(project_root=str(tmp_path.resolve()), project_key="shop")

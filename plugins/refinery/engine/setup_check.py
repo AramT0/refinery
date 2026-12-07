@@ -8,7 +8,6 @@ import os
 import subprocess
 import sys
 import uuid
-import config
 from bootstrap import MINIMUM_PYTHON
 from sonar import get_scanner_path
 from config import (
@@ -60,10 +59,7 @@ def check_data_dir():
 def check_token():
     initialize_environment()
 
-    if config.token_source in (None, "environment"):
-        return "SONAR_TOKEN is set (from the plugin settings or the environment)"
-
-    return f"SONAR_TOKEN is set (from {config.token_source})"
+    return "SONAR_TOKEN is set"
 
 def check_sonarqube():
     config = get_config()

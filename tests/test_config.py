@@ -3,7 +3,6 @@ import pytest
 from config import (
     get_config,
     get_data_dir,
-    get_env_files,
     get_sonar_properties,
     initialize_environment,
     SetupError
@@ -75,43 +74,27 @@ def test_unreadable_project_settings(tmp_path):
     with pytest.raises(SetupError, match="cannot be read"):
         get_config(tmp_path)
 
-def test_environment_wins_over_env_files(data_dir, monkeypatch):
-    write_env = data_dir / ".env"
-    write_env.parent.mkdir(parents=True, exist_ok=True)
-    write_env.write_text("SONAR_TOKEN=from-file\n", encoding="utf-8")
-    monkeypatch.setenv("SONAR_TOKEN", "from-environment")
-
-    initialize_environment()
-
-    import os
-    assert os.environ["SONAR_TOKEN"] == "from-environment"
-
-def test_env_file_from_data_folder(data_dir, monkeypatch):
-    monkeypatch.delenv("SONAR_TOKEN", raising=False)
-    monkeypatch.setattr("config.ENGINE_ROOT", data_dir / "no-engine" / "engine")
-    (data_dir / ".env").parent.mkdir(parents=True, exist_ok=True)
-    (data_dir / ".env").write_text("SONAR_TOKEN=from-file\n", encoding="utf-8")
-
-    initialize_environment()
-
-    import os
-    assert os.environ["SONAR_TOKEN"] == "from-file"
-    monkeypatch.delenv("SONAR_TOKEN")
-
 def test_missing_token_explains_fix(data_dir, monkeypatch):
     monkeypatch.delenv("SONAR_TOKEN", raising=False)
-    monkeypatch.setattr("config.get_env_files", lambda: [])
 
-    with pytest.raises(SetupError, match="My Account > Security"):
+    with pytest.raises(SetupError, match="My Account > Security") as error:
         initialize_environment()
 
-def test_env_file_order(data_dir, monkeypatch):
-    monkeypatch.setenv("REFINERY_ENV", str(data_dir / "custom.env"))
+    assert ".env" not in str(error.value)
 
-    files = get_env_files()
+def test_old_env_file_is_not_read_but_named(data_dir, monkeypatch):
+    # Versions before 3.0 read the token from the data folder's .env.
+    monkeypatch.delenv("SONAR_TOKEN", raising=False)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / ".env").write_text("SONAR_TOKEN=from-file\n", encoding="utf-8")
 
-    assert files[0] == data_dir / "custom.env"
-    assert files[1] == data_dir.resolve() / ".env"
+    with pytest.raises(SetupError, match="no longer reads"):
+        initialize_environment()
+
+def test_sonar_host_default(monkeypatch):
+    monkeypatch.delenv("SONAR_HOST_URL", raising=False)
+
+    assert get_sonar_properties()["sonar.host.url"] == "http://localhost:9000"
 
 def test_sonar_host_from_environment(monkeypatch):
     monkeypatch.setenv("SONAR_HOST_URL", "http://sonar.local:9000/")
@@ -178,54 +161,6 @@ def test_empty_plugin_option_counts_as_unset(monkeypatch, tmp_path, value):
     from config import initialize_environment, SetupError
 
     monkeypatch.setenv("SONAR_TOKEN", value)
-    monkeypatch.setattr("config.get_env_files", lambda: [])
 
     with pytest.raises(SetupError, match="plugin settings"):
         initialize_environment()
-
-def test_env_file_used_when_plugin_option_empty(monkeypatch, tmp_path):
-    import os
-    from config import initialize_environment
-
-    env_file = tmp_path / ".env"
-    env_file.write_text("SONAR_TOKEN=from-file\n", encoding="utf-8")
-
-    monkeypatch.setenv("SONAR_TOKEN", "")
-    monkeypatch.setattr("config.get_env_files", lambda: [env_file])
-
-    initialize_environment()
-
-    assert os.environ["SONAR_TOKEN"] == "from-file"
-
-def test_token_source_is_the_environment_when_set_there(monkeypatch, tmp_path):
-    import setup_check
-
-    env_file = tmp_path / ".env"
-    env_file.write_text("SONAR_TOKEN=from-file\n", encoding="utf-8")
-
-    monkeypatch.setattr("config.token_source", None)
-    monkeypatch.setenv("SONAR_TOKEN", "from-plugin-settings")
-    monkeypatch.setattr("config.get_env_files", lambda: [env_file])
-
-    assert setup_check.check_token() == "SONAR_TOKEN is set (from the plugin settings or the environment)"
-
-def test_token_source_is_the_env_file_that_provided_it(monkeypatch, tmp_path):
-    import os
-    import setup_check
-
-    empty_file = tmp_path / "empty.env"
-    empty_file.write_text("OTHER=1\n", encoding="utf-8")
-    env_file = tmp_path / ".env"
-    env_file.write_text("SONAR_TOKEN=from-file\n", encoding="utf-8")
-
-    monkeypatch.setattr("config.token_source", None)
-    monkeypatch.setenv("SONAR_TOKEN", "${user_config.sonar_token}")
-    monkeypatch.setattr("config.get_env_files", lambda: [empty_file, env_file])
-
-    # The source stays the same on later calls, when the token is
-    # already in the environment.
-    assert setup_check.check_token() == f"SONAR_TOKEN is set (from {env_file})"
-    assert setup_check.check_token() == f"SONAR_TOKEN is set (from {env_file})"
-
-    monkeypatch.delenv("SONAR_TOKEN")
-    os.environ.pop("OTHER", None)
