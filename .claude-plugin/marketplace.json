@@ -9,7 +9,6 @@
             "name": "refinery",
             "source": "./plugins/refinery",
             "description": "Analyze Python code with SonarQube and improve it with Claude, checked by the project's tests in a Docker sandbox.",
-            "version": "2.7.0",
             "category": "development",
             "tags": [
                 "python",
