@@ -3,11 +3,10 @@ One run at a time per project.
 
 Two runs on the same project could interleave writes, backups and
 SonarQube results, so every tool that analyzes or changes a project
-takes a lock file in <data folder>/locks/. A lock left behind by a
+takes a lock file in <project>/.refinery/. A lock left behind by a
 process that no longer runs is taken over.
 """
 
-import hashlib
 import json
 import logging
 import os
@@ -15,20 +14,18 @@ import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from config import get_data_dir
+from config import get_project_data_dir
 from bootstrap import is_process_running
 
 logger = logging.getLogger(__name__)
 
-LOCK_DIR = "locks"
+LOCK_NAME = "run.lock"
 
 class ProjectBusyError(RuntimeError):
     pass
 
 def get_lock_path(project_root):
-    key = hashlib.sha256(str(Path(project_root).resolve()).lower().encode("utf-8")).hexdigest()[:24]
-
-    return get_data_dir() / LOCK_DIR / f"{key}.lock"
+    return get_project_data_dir(project_root) / LOCK_NAME
 
 def read_lock(lock_path):
     try:
@@ -50,7 +47,6 @@ def try_create_lock(lock_path, content):
 @contextmanager
 def project_lock(project_root, operation):
     lock_path = get_lock_path(project_root)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
 
     content = {
         "pid": os.getpid(),

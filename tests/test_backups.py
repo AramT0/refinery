@@ -1,6 +1,6 @@
 import pytest
 from backups import BackupError, list_backups, restore_backup
-from file_manager import create_backup_set, get_backup_root
+from file_manager import create_backup_set
 
 def write(root, relative_path, content):
     path = root / relative_path
@@ -16,65 +16,56 @@ def project(tmp_path):
     return root
 
 def test_project_backup_round_trip(project):
-    backup = create_backup_set(project, "shop", ["shop/cart.py", "shop/pricing.py"], score=80)
+    backup = create_backup_set(project, ["shop/cart.py", "shop/pricing.py"], score=80)
     write(project, "shop/cart.py", "changed cart\n")
     write(project, "shop/pricing.py", "changed pricing\n")
 
-    backups = list_backups("shop")
+    backups = list_backups(project)
 
     assert len(backups) == 1
-    assert backups[0]["kind"] == "project"
     assert backups[0]["score"] == 80
     assert backups[0]["files"] == ["shop/cart.py", "shop/pricing.py"]
 
-    result = restore_backup(str(project), "shop", backups[0]["backup_id"])
+    result = restore_backup(str(project), backups[0]["backup_id"])
 
     assert result["status"] == "restored"
     assert (project / "shop/cart.py").read_text(encoding="utf-8") == "original cart\n"
 
     # The restore can be undone with the safety backup.
-    undo = restore_backup(str(project), "shop", result["safety_backup_id"])
+    undo = restore_backup(str(project), result["safety_backup_id"])
 
     assert undo["status"] == "restored"
     assert (project / "shop/cart.py").read_text(encoding="utf-8") == "changed cart\n"
     assert backup
 
-def test_file_backup_round_trip(project):
-    # Single file backups were made before 3.0; they can still be restored.
-    write(get_backup_root("shop"), "files/shop/cart.py.score_90.20261201_1200.bak", "original cart\n")
-    write(project, "shop/cart.py", "changed cart\n")
+def test_backups_live_in_the_project_and_stay_out_of_git(project):
+    create_backup_set(project, ["shop/cart.py"], score=80)
 
-    backups = list_backups("shop")
+    data_dir = project / ".refinery"
 
-    assert backups[0]["kind"] == "file"
-    assert backups[0]["files"] == ["shop/cart.py"]
-    assert backups[0]["score"] == 90
+    assert (data_dir / "backups").is_dir()
+    assert (data_dir / ".gitignore").read_text(encoding="utf-8").splitlines()[-1] == "*"
 
-    result = restore_backup(str(project), "shop", backups[0]["backup_id"])
-
-    assert result["restored_files"] == ["shop/cart.py"]
-    assert (project / "shop/cart.py").read_text(encoding="utf-8") == "original cart\n"
-    # The state before the restore is kept as a backup set.
-    assert result["safety_backup_id"].startswith("score_")
-
-def test_no_backups():
-    assert list_backups("nothing-here") == []
+def test_no_backups(project):
+    assert list_backups(project) == []
 
 @pytest.mark.parametrize("backup_id", ["../other", "..", "", "C:/Windows", "/etc/passwd", "missing"])
 def test_backup_id_must_stay_inside_project_backups(project, backup_id):
-    create_backup_set(project, "shop", ["shop/cart.py"], score=80)
+    create_backup_set(project, ["shop/cart.py"], score=80)
 
     with pytest.raises(BackupError):
-        restore_backup(str(project), "shop", backup_id)
+        restore_backup(str(project), backup_id)
 
-def test_backup_of_other_project_refused(project, tmp_path):
-    create_backup_set(project, "shop", ["shop/cart.py"], score=80)
+def test_other_project_has_its_own_backups(project, tmp_path):
+    create_backup_set(project, ["shop/cart.py"], score=80)
     other = tmp_path / "other"
     write(other, "shop/cart.py", "other cart\n")
 
-    backup_id = list_backups("shop")[0]["backup_id"]
+    backup_id = list_backups(project)[0]["backup_id"]
 
-    with pytest.raises(BackupError, match="was made for"):
-        restore_backup(str(other), "shop", backup_id)
+    assert list_backups(other) == []
+
+    with pytest.raises(BackupError, match="not found"):
+        restore_backup(str(other), backup_id)
 
     assert (other / "shop/cart.py").read_text(encoding="utf-8") == "other cart\n"

@@ -47,8 +47,7 @@ def run_with_issues(tmp_path, issues):
     with (
         patch("analysis.run_sonar_scan", return_value="task-url") as mock_scan,
         patch("analysis.wait_for_analysis"),
-        patch("analysis.get_sonar_issues", return_value=issues),
-        patch("reporting.get_data_dir", return_value=tmp_path / "engine")
+        patch("analysis.get_sonar_issues", return_value=issues)
     ):
         report = run_project_analysis(str(project_root), "shop", PROPERTIES, CONFIG)
 

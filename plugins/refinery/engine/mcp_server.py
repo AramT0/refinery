@@ -188,7 +188,8 @@ def analyze_project(
     and analyzes every source file with SonarQube in a single run.
     Returns the project score, a score per file, the files each file
     imports and is imported by, and dependency graph findings.
-    Does not modify any file.
+    Does not modify any project file; the report is saved in the
+    project's .refinery folder.
 
     Args:
         project_root: Absolute path to the project directory.
@@ -292,23 +293,23 @@ def apply_approved_changes(
 
 @mcp.tool()
 @user_errors
-def list_backups(project_key: str) -> dict:
+def list_backups(project_root: str) -> dict:
     """
     List the backups the engine made for a project before changing files,
-    newest first. Each backup has a backup_id, its kind ("project" for a
-    whole change set, "file" for a single file), the time it was made,
-    the score at that time and the files it contains.
-    Does not modify any file.
+    newest first. Each backup has a backup_id, the time it was made, the
+    score at that time and the files it contains. Backups are kept in the
+    project's .refinery folder.
+    Does not modify any project file.
 
     Args:
-        project_key: SonarQube project identifier used when the files were changed.
+        project_root: Absolute path to the project directory.
     """
 
     logger.info("List backups tool requested.")
 
-    project_key = validate_project_key(project_key)
+    root_path = validate_project_root(project_root)
 
-    return {"project_key": project_key, "backups": find_backups(project_key)}
+    return {"project_root": str(root_path), "backups": find_backups(str(root_path))}
 
 
 @mcp.tool()
@@ -316,7 +317,6 @@ def list_backups(project_key: str) -> dict:
 @locked("restore")
 def restore_backup(
     project_root: str,
-    project_key: str,
     backup_id: str,
     ctx: Context | None = None
 ) -> dict:
@@ -330,17 +330,14 @@ def restore_backup(
 
     Args:
         project_root: Absolute path to the project directory.
-        project_key: SonarQube project identifier.
         backup_id: A backup_id returned by list_backups.
     """
 
     logger.info("Restore backup tool requested.")
 
-    project_key = validate_project_key(project_key)
-
     root_path = validate_project_root(project_root)
 
-    return restore_from_backup(str(root_path), project_key, backup_id)
+    return restore_from_backup(str(root_path), backup_id)
 
 
 @mcp.tool()

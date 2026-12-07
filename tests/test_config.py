@@ -3,6 +3,7 @@ import pytest
 from config import (
     get_config,
     get_data_dir,
+    get_project_data_dir,
     get_sonar_properties,
     initialize_environment,
     SetupError
@@ -82,14 +83,44 @@ def test_missing_token_explains_fix(data_dir, monkeypatch):
 
     assert ".env" not in str(error.value)
 
-def test_old_env_file_is_not_read_but_named(data_dir, monkeypatch):
-    # Versions before 3.0 read the token from the data folder's .env.
-    monkeypatch.delenv("SONAR_TOKEN", raising=False)
-    data_dir.mkdir(parents=True, exist_ok=True)
-    (data_dir / ".env").write_text("SONAR_TOKEN=from-file\n", encoding="utf-8")
+def test_data_dir_is_the_plugin_folder(monkeypatch, tmp_path):
+    monkeypatch.delenv("REFINERY_HOME")
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path))
 
-    with pytest.raises(SetupError, match="no longer reads"):
-        initialize_environment()
+    assert get_data_dir() == tmp_path.resolve()
+
+def test_data_dir_outside_the_plugin(monkeypatch, tmp_path):
+    monkeypatch.delenv("REFINERY_HOME")
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", "${CLAUDE_PLUGIN_DATA}")
+    monkeypatch.setattr("config.Path.home", lambda: tmp_path)
+
+    assert get_data_dir() == tmp_path / ".refinery"
+
+def test_project_data_dir_is_created_with_a_gitignore(tmp_path):
+    folder = get_project_data_dir(tmp_path, "reports", "_project")
+
+    assert folder == tmp_path.resolve() / ".refinery" / "reports" / "_project"
+    assert folder.is_dir()
+    assert (tmp_path / ".refinery" / ".gitignore").is_file()
+
+def test_project_data_dir_never_written_through_a_link(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    project = tmp_path / "project"
+    project.mkdir()
+
+    try:
+        (project / ".refinery").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        # Windows allows symlinks only with extra rights; a junction
+        # (the other kind of folder link) needs none.
+        _winapi = pytest.importorskip("_winapi")
+        _winapi.CreateJunction(str(outside), str(project / ".refinery"))
+
+    with pytest.raises(SetupError, match="is a link"):
+        get_project_data_dir(project, "backups")
+
+    assert list(outside.iterdir()) == []
 
 def test_sonar_host_default(monkeypatch):
     monkeypatch.delenv("SONAR_HOST_URL", raising=False)

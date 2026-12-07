@@ -1,6 +1,5 @@
 import os
 from pathlib import Path
-from unittest.mock import patch
 import pytest
 
 
@@ -76,23 +75,22 @@ def test_backup_set_and_restore(tmp_path):
     paths = create_project_files(project_root)
     original_bytes = {path: (project_root / path).read_bytes() for path in paths}
 
-    with patch("file_manager.get_data_dir", return_value=tmp_path / "engine"):
-        backup_set = Path(create_backup_set(project_root, "shop", paths, 85))
+    backup_set = Path(create_backup_set(project_root, paths, 85))
 
-        assert backup_set.parent == tmp_path / "engine" / "backups" / "shop"
-        assert backup_set.name.startswith("score_85.")
-        assert (backup_set / "manifest.json").is_file()
-        assert (backup_set / "shop/cart.py").read_bytes() == original_bytes["shop/cart.py"]
+    assert backup_set.parent == project_root.resolve() / ".refinery" / "backups"
+    assert backup_set.name.startswith("score_85.")
+    assert (backup_set / "manifest.json").is_file()
+    assert (backup_set / "shop/cart.py").read_bytes() == original_bytes["shop/cart.py"]
 
-        write_project_files(project_root, {
-            "shop/cart.py": "def total():\n    return 2\n",
-            "shop/pricing.py": "RATE = 0.3\n"
-        })
+    write_project_files(project_root, {
+        "shop/cart.py": "def total():\n    return 2\n",
+        "shop/pricing.py": "RATE = 0.3\n"
+    })
 
-        # The CRLF file keeps its line endings.
-        assert (project_root / "shop/pricing.py").read_bytes() == b"RATE = 0.3\r\n"
+    # The CRLF file keeps its line endings.
+    assert (project_root / "shop/pricing.py").read_bytes() == b"RATE = 0.3\r\n"
 
-        restore_backup_set(backup_set, project_root)
+    restore_backup_set(backup_set, project_root)
 
     for path in paths:
         assert (project_root / path).read_bytes() == original_bytes[path]
@@ -107,9 +105,8 @@ def test_backup_set_name_collision(tmp_path):
     project_root = tmp_path / "project"
     paths = create_project_files(project_root)
 
-    with patch("file_manager.get_data_dir", return_value=tmp_path / "engine"):
-        first = create_backup_set(project_root, "shop", paths, 85)
-        second = create_backup_set(project_root, "shop", paths, 85)
+    first = create_backup_set(project_root, paths, 85)
+    second = create_backup_set(project_root, paths, 85)
 
     assert first != second
     assert second.endswith("_1")

@@ -9,16 +9,12 @@ import logging
 import hashlib
 from pathlib import Path
 from datetime import datetime
-from config import get_data_dir
-from reporting import get_project_folder_name
+from config import get_project_data_dir
 
 logger = logging.getLogger(__name__)
 
 BACKUP_DIR = "backups"
 MANIFEST_NAME = "manifest.json"
-# Single file backups made by versions before 3.0; they can still be
-# listed and restored (see backups.py).
-SINGLE_FILE_BACKUP_FOLDER = "files"
 
 class SourceEncodingError(ValueError):
     pass
@@ -90,9 +86,8 @@ def write_source_code(source_file_path, source_code, encoding=None):
         source_file_path
     )
 
-def get_backup_root(project_key):
-    # Backups are kept in the data folder, never inside the user's project.
-    return get_data_dir() / BACKUP_DIR / get_project_folder_name(project_key)
+def get_backup_root(project_root):
+    return get_project_data_dir(project_root, BACKUP_DIR)
 
 def match_line_endings(new_code, reference_code):
     normalized_code = new_code.replace("\r\n", "\n")
@@ -146,19 +141,18 @@ def find_changed_files(project_root, manifest):
 
     return changed_files
 
-def create_backup_set(project_root, project_key, relative_paths, score=None):
+def create_backup_set(project_root, relative_paths, score=None):
     """
     Copies all given project files into one backup set:
-    <data folder>/backups/<project_folder>/score_<n>.<timestamp>/
+    <project>/.refinery/backups/score_<n>.<timestamp>/
     The set contains a manifest.json, so it can be restored as a whole.
-    Backups are kept outside the user's project.
     """
 
     score_label = score if score is not None else "unknown"
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     set_name = f"score_{score_label}.{timestamp}"
 
-    parent_dir = get_backup_root(project_key)
+    parent_dir = get_backup_root(project_root)
     backup_set_path = parent_dir / set_name
 
     counter = 1
@@ -175,8 +169,6 @@ def create_backup_set(project_root, project_key, relative_paths, score=None):
         shutil.copy2(resolve_project_path(project_root, relative_path), destination)
 
     manifest_content = {
-        "project_root": str(Path(project_root).resolve()),
-        "project_key": project_key,
         "score": score,
         "files": manifest
     }

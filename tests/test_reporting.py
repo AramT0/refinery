@@ -39,313 +39,72 @@ def test_invalid_project_folder_length(project_key):
     ):
         get_project_folder_name(project_key)
 
+def write_source(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x = 10", encoding="utf-8")
+    return path
+
+def reports_of(project_root):
+    return project_root.resolve() / ".refinery" / "reports"
+
 def test_create_report(tmp_path):
-
-    source = tmp_path / "example.py"
-    source.write_text("x = 10", encoding="utf-8")
-
+    source = write_source(tmp_path / "example.py")
     report = {"score": 98, "passed": False}
 
-    with patch("reporting.get_data_dir", return_value=tmp_path):
+    report_path = Path(save_report(report, str(tmp_path), str(source), "reports"))
 
-        report_path = Path(
-            save_report(
-                report,
-                "project-a",
-                str(tmp_path),
-                str(source),
-                "reports"
-            )
-        )
-
-    assert report_path.exists()
-
-    assert report_path.parent == (
-        tmp_path / "reports" / "project-a" / "example.py"
-    )
-
+    assert report_path.parent == reports_of(tmp_path) / "example.py"
     assert report_path.name.startswith("score_98.")
+    assert json.loads(report_path.read_text(encoding="utf-8")) == report
 
-    assert json.loads(
-        report_path.read_text(encoding="utf-8")
-    ) == report
+def test_every_run_gets_its_own_report(tmp_path):
+    source = write_source(tmp_path / "example.py")
 
-def test_duplicate_report(tmp_path):
+    first_path = save_report({"score": 98}, str(tmp_path), str(source), "reports")
+    second_path = save_report({"score": 98}, str(tmp_path), str(source), "reports")
 
-    source = tmp_path / "example.py"
-    source.write_text("x = 10", encoding="utf-8")
-
-    first_report = {"score": 98, "passed": False}
-    second_report = {"passed": False, "score": 98}
-
-    with patch("reporting.get_data_dir", return_value=tmp_path):
-
-        first_path = save_report(
-            first_report,
-            "project-a",
-            str(tmp_path),
-            str(source),
-            "reports"
-        )
-
-        second_path = save_report(
-            second_report,
-            "project-a",
-            str(tmp_path),
-            str(source),
-            "reports"
-        )
-
-    # Every run gets its own report file, so the returned path always
-    # belongs to this run.
+    # The returned path always belongs to this run.
     assert first_path != second_path
-
-    reports = list(
-        (tmp_path / "reports").rglob("*.json")
-    )
-
-    assert len(reports) == 2
-
-def test_different_report_content(tmp_path):
-
-    source = tmp_path / "example.py"
-    source.write_text("x = 10", encoding="utf-8")
-
-    first_report = {"score": 98, "passed": False}
-    second_report = {"score": 100, "passed": True}
-
-    with patch("reporting.get_data_dir", return_value=tmp_path):
-
-        first_path = save_report(
-            first_report,
-            "project-a",
-            str(tmp_path),
-            str(source),
-            "reports"
-        )
-
-        second_path = save_report(
-            second_report,
-            "project-a",
-            str(tmp_path),
-            str(source),
-            "reports"
-        )
-
-    assert first_path != second_path
-
-    reports = list(
-        (tmp_path / "reports").rglob("*.json")
-    )
-
-    assert len(reports) == 2
+    assert len(list(reports_of(tmp_path).rglob("*.json"))) == 2
 
 def test_report_name_collision(tmp_path):
+    source = write_source(tmp_path / "example.py")
 
-    source = tmp_path / "example.py"
-    source.write_text("x = 10", encoding="utf-8")
+    with patch("reporting.datetime") as mock_datetime:
+        mock_datetime.now.return_value = datetime(2026, 12, 2, 10, 30)
 
-    first_report = {"score": 98, "issues": ["Issue A"]}
-    second_report = {"score": 98, "issues": ["Issue B"]}
-
-    with patch("reporting.get_data_dir", return_value=tmp_path):
-
-        with patch("reporting.datetime") as mock_datetime:
-
-            mock_datetime.now.return_value = datetime(
-                2026, 12, 2, 10, 30
-            )
-
-            first_path = Path(
-                save_report(
-                    first_report,
-                    "project-a",
-                    str(tmp_path),
-                    str(source),
-                    "reports"
-                )
-            )
-
-            second_path = Path(
-                save_report(
-                    second_report,
-                    "project-a",
-                    str(tmp_path),
-                    str(source),
-                    "reports"
-                )
-            )
+        first_path = Path(save_report({"score": 98, "issues": ["A"]}, str(tmp_path), str(source), "reports"))
+        second_path = Path(save_report({"score": 98, "issues": ["B"]}, str(tmp_path), str(source), "reports"))
 
     assert first_path.name == "score_98.20261202_103000.json"
-
     assert second_path.name == "score_98.20261202_103000_1.json"
 
-    assert first_path.exists()
-    assert second_path.exists()
+def test_same_filename_in_two_folders(tmp_path):
+    frontend = write_source(tmp_path / "frontend" / "utils.py")
+    backend = write_source(tmp_path / "backend" / "utils.py")
 
-def test_nested_source_report(tmp_path):
+    first_path = Path(save_report({"score": 98}, str(tmp_path), str(frontend), "reports"))
+    second_path = Path(save_report({"score": 98}, str(tmp_path), str(backend), "reports"))
 
-    source_dir = tmp_path / "utils"
-    source_dir.mkdir()
+    assert first_path.parent == reports_of(tmp_path) / "frontend" / "utils.py"
+    assert second_path.parent == reports_of(tmp_path) / "backend" / "utils.py"
 
-    source = source_dir / "helper.py"
-    source.write_text("x = 10", encoding="utf-8")
+def test_each_project_keeps_its_own_reports(tmp_path):
+    first_source = write_source(tmp_path / "project-a" / "example.py")
+    second_source = write_source(tmp_path / "project-b" / "example.py")
 
-    report = {"score": 98, "passed": False}
+    first_path = Path(save_report({"score": 98}, str(tmp_path / "project-a"), str(first_source), "reports"))
+    second_path = Path(save_report({"score": 98}, str(tmp_path / "project-b"), str(second_source), "reports"))
 
-    with patch("reporting.get_data_dir", return_value=tmp_path):
-
-        report_path = Path(
-            save_report(
-                report,
-                "project-a",
-                str(tmp_path),
-                str(source),
-                "reports"
-            )
-        )
-
-    assert report_path.exists()
-
-    assert report_path.parent == (
-        tmp_path / "reports" / "project-a" / "utils" / "helper.py"
-    )
-
-def test_different_project_reports(tmp_path):
-
-    first_project = tmp_path / "project-a"
-    second_project = tmp_path / "project-b"
-
-    first_project.mkdir()
-    second_project.mkdir()
-
-    first_source = first_project / "example.py"
-    second_source = second_project / "example.py"
-
-    first_source.write_text("x = 10", encoding="utf-8")
-    second_source.write_text("x = 10", encoding="utf-8")
-
-    report = {"score": 98, "passed": False}
-
-    with patch("reporting.get_data_dir", return_value=tmp_path):
-
-        first_path = Path(
-            save_report(
-                report,
-                "project-a",
-                str(first_project),
-                str(first_source),
-                "reports"
-            )
-        )
-
-        second_path = Path(
-            save_report(
-                report,
-                "project-b",
-                str(second_project),
-                str(second_source),
-                "reports"
-            )
-        )
-
-    assert first_path.exists()
-    assert second_path.exists()
-
-    assert first_path != second_path
-
-    assert first_path.parent == (
-        tmp_path / "reports" / "project-a" / "example.py"
-    )
-
-    assert second_path.parent == (
-        tmp_path / "reports" / "project-b" / "example.py"
-    )
-
-    assert first_path.read_bytes() == second_path.read_bytes()
-
-def test_same_filename_reports(tmp_path):
-
-    frontend = tmp_path / "frontend"
-    backend = tmp_path / "backend"
-
-    frontend.mkdir()
-    backend.mkdir()
-
-    first_source = frontend / "utils.py"
-    second_source = backend / "utils.py"
-
-    first_source.write_text("x = 10", encoding="utf-8")
-    second_source.write_text("x = 10", encoding="utf-8")
-
-    report = {"score": 98, "passed": False}
-
-    with patch("reporting.get_data_dir", return_value=tmp_path):
-
-        first_path = Path(
-            save_report(
-                report,
-                "project-a",
-                str(tmp_path),
-                str(first_source),
-                "reports"
-            )
-        )
-
-        second_path = Path(
-            save_report(
-                report,
-                "project-a",
-                str(tmp_path),
-                str(second_source),
-                "reports"
-            )
-        )
-
-    assert first_path.exists()
-    assert second_path.exists()
-
-    assert first_path != second_path
-
-    assert first_path.parent == (
-        tmp_path / "reports" / "project-a" / "frontend" / "utils.py"
-    )
-
-    assert second_path.parent == (
-        tmp_path / "reports" / "project-a" / "backend" / "utils.py"
-    )
-
-    assert first_path.read_bytes() == second_path.read_bytes()
-
-    reports = list(
-        (tmp_path / "reports").rglob("*.json")
-    )
-
-    assert len(reports) == 2
+    assert first_path.parent == reports_of(tmp_path / "project-a") / "example.py"
+    assert second_path.parent == reports_of(tmp_path / "project-b") / "example.py"
 
 def test_source_outside_project_report(tmp_path):
-
     project_root = tmp_path / "project"
     project_root.mkdir()
+    source = write_source(tmp_path / "outside.py")
 
-    source = tmp_path / "outside.py"
-    source.write_text("x = 10", encoding="utf-8")
+    with pytest.raises(ValueError, match="Source file is outside the project directory."):
+        save_report({"score": 98}, str(project_root), str(source), "reports")
 
-    report = {"score": 98, "passed": False}
-
-    with patch("reporting.get_data_dir", return_value=tmp_path):
-
-        with pytest.raises(
-            ValueError,
-            match="Source file is outside the project directory."
-        ):
-
-            save_report(
-                report,
-                "project-a",
-                str(project_root),
-                str(source),
-                "reports"
-            )
-
-    assert not (tmp_path / "reports").exists()
+    assert not (project_root / ".refinery").exists()

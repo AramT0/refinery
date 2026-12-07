@@ -22,6 +22,9 @@ def test_second_run_refused(tmp_path):
                 pass
 
 def test_other_projects_not_blocked(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+
     with project_lock(tmp_path / "a", "improvement"), project_lock(tmp_path / "b", "improvement"):
         pass
 

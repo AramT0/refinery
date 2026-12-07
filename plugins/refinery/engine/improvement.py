@@ -345,7 +345,6 @@ def apply_project_changes(
 
     backup_path = create_backup_set(
         project_root,
-        project_key,
         sorted(candidates),
         report["project_score"]
     )

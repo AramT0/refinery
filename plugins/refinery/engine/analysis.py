@@ -64,7 +64,6 @@ def run_analysis(
 
     save_report(
         final_report,
-        project_key,
         project_root,
         source_file_path,
         config["report_dir"]
@@ -213,7 +212,7 @@ def run_project_analysis(
 
     report_path = save_project_report(
         project_report,
-        project_key,
+        project_root,
         config["report_dir"]
     )
 

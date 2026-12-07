@@ -246,15 +246,17 @@ def test_tools_report_missing_token(tmp_path, monkeypatch):
 def test_backup_tools(tmp_path):
     from mcp_server import list_backups, restore_backup
 
-    with patch("mcp_server.find_backups", return_value=[]) as mock_list:
-        assert list_backups(project_key="shop") == {"project_key": "shop", "backups": []}
+    root = str(tmp_path.resolve())
 
-    mock_list.assert_called_once_with("shop")
+    with patch("mcp_server.find_backups", return_value=[]) as mock_list:
+        assert list_backups(project_root=root) == {"project_root": root, "backups": []}
+
+    mock_list.assert_called_once_with(root)
 
     with patch("mcp_server.restore_from_backup", return_value={"status": "restored"}) as mock_restore:
-        assert restore_backup(project_root=str(tmp_path.resolve()), project_key="shop", backup_id="score_80.x") == {"status": "restored"}
+        assert restore_backup(project_root=root, backup_id="score_80.x") == {"status": "restored"}
 
-    mock_restore.assert_called_once_with(str(tmp_path.resolve()), "shop", "score_80.x")
+    mock_restore.assert_called_once_with(root, "score_80.x")
 
 
 def test_unexpected_errors_stay_generic(tmp_path):

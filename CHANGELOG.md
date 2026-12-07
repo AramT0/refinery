@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **Project data lives in the project.** Reports, backups and the run lock are kept in `<project>/.refinery/`. A `.gitignore` inside keeps the folder out of git, and Refinery never writes through a `.refinery` that is a link. Your `config.json`, proposals waiting for review and the scanner's work files are kept in the plugin's data folder, which Claude Code chooses. The engine no longer picks a folder per operating system.
+- **Breaking:** `list_backups` takes `project_root` instead of `project_key`, and `restore_backup` no longer takes `project_key`. Backups no longer have a `kind`.
+- **Breaking:** the old data folder (`%LOCALAPPDATA%\refinery`, `~/Library/Application Support/refinery` or `~/.local/share/refinery`) is no longer read. Move a `config.json` from there into the plugin's data folder. Old backups there are plain copies of your files and can be copied back by hand; single file `.bak` backups from before 3.0 can no longer be restored with `restore_backup`.
+
 ## 3.0.0 (2026-12-07)
 
 Fewer moving parts: one improvement workflow, one approval tool, one place for the token. Read the **Breaking** entries before updating.
