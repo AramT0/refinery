@@ -103,7 +103,7 @@ Languages that are installed but not wanted can be turned off with a new setting
 
 A repository can hold Python and JavaScript together. Each language builds its part of the graph separately; imports never cross languages. One SonarQube scan covers all files. The sandbox runs each language's tests in that language's image, and a change set passes only when every affected language's tests pass.
 
-Mixed projects come last (stage 5). Until then, a project with several languages is handled one language at a time: the tools get an optional `language` argument, and the engine refuses a mixed project without it.
+Mixed projects come last (stage 4). Until then, a project with several languages is handled one language at a time: the tools get an optional `language` argument, and the engine refuses a mixed project without it.
 
 ## 5. Key decisions
 
@@ -161,9 +161,8 @@ Each stage is its own release and leaves Refinery working.
 |---|---|---|---|
 | 1 | **Refactor.** Move all Python-specific code behind `Language`. No new language. | Nothing. All existing tests pass unchanged. | Large |
 | 2 | **JavaScript/TypeScript analysis.** File discovery, test detection, SonarQube. No import graph yet. | `/refinery:analyze` works on JS/TS projects. | Small |
-| 3 | **JavaScript/TypeScript single-file improvement.** Syntax check, Node.js sandbox image, test runner, JUnit results, Jest/Vitest test generation. | `/refinery:improve` works on one JS/TS file with its tests. | Medium |
-| 4 | **JavaScript/TypeScript project mode.** Import graph and public API check with tree-sitter (ES modules and CommonJS, `tsconfig` paths). | Project improvement for JS/TS, with the same safety as Python. | Large |
-| 5 | **Mixed projects.** Several languages in one run. | One run covers a repository with Python and JS. | Medium |
+| 3 | **JavaScript/TypeScript improvement.** Syntax check, Node.js sandbox image, test runner, JUnit results, Jest/Vitest test generation, and the import graph and public API check with tree-sitter (ES modules and CommonJS, `tsconfig` paths). All of it comes at once: since 3.0, `improve_code` runs the project workflow limited to one file, which finds a file's tests through the import graph. | `/refinery:improve` works on JS/TS files and projects, with the same safety as Python. | Large |
+| 4 | **Mixed projects.** Several languages in one run. | One run covers a repository with Python and JS. | Medium |
 
 Versions: stage 1 is 3.2 (no visible change). Stage 2 is 4.0, because Refinery is no longer Python-only.
 
