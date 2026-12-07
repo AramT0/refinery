@@ -65,3 +65,45 @@ def test_sonarqube_rejects_token(monkeypatch):
 
     assert result["ok"] is False
     assert "does not accept SONAR_TOKEN" in result["detail"]
+
+def unreachable(*args, **kwargs):
+    import requests
+
+    try:
+        raise requests.exceptions.ConnectionError("refused")
+    except requests.exceptions.ConnectionError as cause:
+        raise SetupError("SonarQube is not reachable at http://localhost:9000.") from cause
+
+def docker_ps(stdout):
+    return MagicMock(return_value=MagicMock(returncode=0, stdout=stdout))
+
+def test_unreachable_with_running_container_says_still_starting(monkeypatch):
+    monkeypatch.setattr("setup_check.subprocess.run", docker_ps("sonarqube\tsonarqube:community\trunning\n"))
+
+    with patch("setup_check.sonar_get", side_effect=unreachable):
+        result = check("SonarQube server", setup_check.check_sonarqube)
+
+    assert "still starting" in result["detail"]
+
+def test_unreachable_with_stopped_container_says_how_to_start(monkeypatch):
+    monkeypatch.setattr("setup_check.subprocess.run", docker_ps("other\tpostgres:17\trunning\nshop-sonarqube-1\tsonarqube:community\texited\n"))
+
+    with patch("setup_check.sonar_get", side_effect=unreachable):
+        result = check("SonarQube server", setup_check.check_sonarqube)
+
+    assert "docker start shop-sonarqube-1" in result["detail"]
+
+def test_unreachable_without_container_points_to_quick_start(monkeypatch):
+    monkeypatch.setattr("setup_check.subprocess.run", MagicMock(side_effect=FileNotFoundError))
+
+    with patch("setup_check.sonar_get", side_effect=unreachable):
+        result = check("SonarQube server", setup_check.check_sonarqube)
+
+    assert "not reachable" in result["detail"]
+    assert "quick start" in result["detail"]
+
+def test_starting_status_says_still_starting():
+    with patch("setup_check.sonar_get", return_value=MagicMock(json=lambda: {"status": "STARTING"})):
+        result = check("SonarQube server", setup_check.check_sonarqube)
+
+    assert "still starting" in result["detail"]

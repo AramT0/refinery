@@ -45,7 +45,15 @@ The engine is a Claude Code plugin. The plugin brings the MCP server and the two
 
 ### 1. Start SonarQube
 
-Download [`compose.yaml`](compose.yaml) from this repository into an empty folder, and create a `.env` file next to it:
+**Quick start (one container).** To try Refinery, run SonarQube on its built-in database:
+
+```powershell
+docker run -d --name sonarqube --restart unless-stopped -p 127.0.0.1:9000:9000 -v sonarqube_data:/opt/sonarqube/data -v sonarqube_extensions:/opt/sonarqube/extensions sonarqube:community
+```
+
+The built-in database is meant for evaluation: SonarQube cannot upgrade it to a newer version, so after an image update you may have to start over with a new token. For lasting use, take the PostgreSQL setup below. If port 9000 is taken, change the first `9000` (for example `127.0.0.1:9100:9000`).
+
+**Lasting setup (SonarQube + PostgreSQL).** Download [`compose.yaml`](compose.yaml) from this repository into an empty folder, and create a `.env` file next to it:
 
 ```
 SONAR_DB_PASSWORD=<choose a database password>
@@ -57,7 +65,7 @@ If port 9000 is already used on your machine, add another port, for example `SON
 docker compose up -d
 ```
 
-SonarQube runs on <http://localhost:9000> (or the port you chose) and is only reachable from your machine. Sign in (the first login is `admin` / `admin`, and you will be asked to change the password), then create a token under **My Account → Security** with permission to run analyses.
+Either way, SonarQube runs on <http://localhost:9000> (or the port you chose) and is only reachable from your machine. The first start takes a minute or two. Sign in (the first login is `admin` / `admin`, and you will be asked to change the password), then create a token under **My Account → Security** with permission to run analyses.
 
 ### 2. Install the plugin
 
@@ -233,6 +241,8 @@ Start with `check_setup`. It names the failing part and the fix.
 |---|---|
 | `SONAR_TOKEN is not configured` | Create a token in SonarQube (My Account → Security) and enter it in the plugin settings (`/plugin` → refinery → Configure). |
 | `SonarQube is not reachable` | Start it with `docker compose up -d` and wait until <http://localhost:9000> shows the login page. For another server, change the SonarQube URL in the plugin settings. |
+| `SonarQube container ... is stopped` | Start it with the `docker start` command the message shows. |
+| `SonarQube is still starting` | Wait a minute and run `check_setup` again. |
 | `SonarQube rejected the token` | The token was revoked or mistyped. Create a new one. |
 | Only `check_setup` is available, and it says the environment is being prepared | First start: wait about half a minute; the other tools appear by themselves. |
 | `check_setup` says the server could not start | It names the reason, such as a missing Python 3.12+ or a failed dependency install. Fix it, then run `/mcp` and reconnect plugin:refinery:engine, or start a new session. |
@@ -312,7 +322,7 @@ tests/                            Unit tests (pytest)
 examples/shop-project/            Sample project with known issues, used by the integration scripts
 docs/DESIGN.md                    Design notes
 docs/MULTI_LANGUAGE.md            Proposal: support for other languages
-compose.yaml                      SonarQube + PostgreSQL
+compose.yaml                      SonarQube + PostgreSQL (lasting setup)
 .github/workflows/tests.yml       Unit tests on Windows, Linux and macOS
 ```
 

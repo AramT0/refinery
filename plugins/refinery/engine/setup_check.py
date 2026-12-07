@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import uuid
+import requests
 from bootstrap import MINIMUM_PYTHON
 from sonar import get_scanner_path
 from config import (
@@ -61,14 +62,71 @@ def check_token():
 
     return "SONAR_TOKEN is set"
 
+def find_sonarqube_containers():
+    """Local containers made from a sonarqube image, as (name, state). Empty if Docker cannot tell."""
+
+    try:
+        result = subprocess.run(
+            ["docker", "ps", "-a", "--format", "{{.Names}}	{{.Image}}	{{.State}}"],
+            capture_output=True,
+            text=True,
+            timeout=30
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+
+    if result.returncode != 0:
+        return []
+
+    containers = []
+
+    for line in result.stdout.splitlines():
+        parts = line.split("	")
+
+        if len(parts) == 3 and parts[1].split("/")[-1].startswith("sonarqube"):
+            containers.append((parts[0], parts[2]))
+
+    return containers
+
+def explain_unreachable(base_url, error):
+    containers = find_sonarqube_containers()
+    running = [name for name, state in containers if state == "running"]
+
+    if running:
+        return SetupError(
+            f"SonarQube container '{running[0]}' is running, but SonarQube at {base_url} does not answer yet: "
+            "it is still starting, which takes a minute or two. Wait and try again. "
+            f"If it stays like this, check 'docker logs {running[0]}' and that the port matches the SonarQube URL in the plugin settings."
+        )
+
+    if containers:
+        name = containers[0][0]
+        return SetupError(f"SonarQube container '{name}' is stopped ({containers[0][1]}). Start it with 'docker start {name}'.")
+
+    return SetupError(f"{error} No SonarQube container was found on this machine; the README's Setup section shows a one-command quick start.")
+
 def check_sonarqube():
     config = get_config()
     base_url = get_sonar_properties()["sonar.host.url"]
 
-    status = sonar_get(f"{base_url}/api/system/status", {}, config["api_timeout"]).json()
+    try:
+        status = sonar_get(f"{base_url}/api/system/status", {}, config["api_timeout"]).json()
+    except SetupError as error:
+        if isinstance(error.__cause__, requests.exceptions.ConnectionError):
+            raise explain_unreachable(base_url, error) from error
 
-    if status.get("status") != "UP":
-        raise SetupError(f"SonarQube at {base_url} is not ready yet (status: {status.get('status')}). Wait a minute and try again.")
+        raise
+
+    state = status.get("status")
+
+    if state in ("STARTING", "RESTARTING", "DB_MIGRATION_RUNNING"):
+        raise SetupError(f"SonarQube at {base_url} is still starting (status: {state}). Wait a minute and try again.")
+
+    if state == "DB_MIGRATION_NEEDED":
+        raise SetupError(f"SonarQube at {base_url} needs a database upgrade. Open {base_url}/setup to run it.")
+
+    if state != "UP":
+        raise SetupError(f"SonarQube at {base_url} is not ready (status: {state}). Check its logs, for example 'docker logs sonarqube'.")
 
     headers = {"Authorization": f"Bearer {os.getenv('SONAR_TOKEN', '')}"}
     valid = sonar_get(f"{base_url}/api/authentication/validate", headers, config["api_timeout"]).json()
