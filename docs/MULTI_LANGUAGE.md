@@ -165,7 +165,7 @@ Each stage is its own release and leaves Refinery working.
 | 4 | **JavaScript/TypeScript project mode.** Import graph and public API check with tree-sitter (ES modules and CommonJS, `tsconfig` paths). | Project improvement for JS/TS, with the same safety as Python. | Large |
 | 5 | **Mixed projects.** Several languages in one run. | One run covers a repository with Python and JS. | Medium |
 
-Versions: stage 1 is 3.1 (no visible change). Stage 2 is 4.0, because Refinery is no longer Python-only.
+Versions: stage 1 is 3.2 (no visible change). Stage 2 is 4.0, because Refinery is no longer Python-only.
 
 ### 6.1 Stage 1 in detail (the refactor)
 
