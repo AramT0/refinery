@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **One-container quick start.** The README shows a single `docker run` command that starts SonarQube on its built-in database, for trying Refinery. `compose.yaml` with PostgreSQL stays the lasting setup.
+- **`check_setup` explains an unreachable SonarQube.** It looks for a local SonarQube container and says whether it is stopped (with the `docker start` command), still starting, or missing. A server that answers but is still starting or needs a database upgrade gets its own message too.
+
 ## 3.1.0 (2026-12-07)
 
 Project data moves into the project; the engine no longer picks a folder per operating system.
