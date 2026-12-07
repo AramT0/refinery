@@ -31,11 +31,25 @@ CLAUDE_ARGUMENTS = [
 # The opening line of a Markdown code fence: ``` and an optional language.
 OPENING_FENCE = re.compile(r"```[A-Za-z0-9_-]*")
 
-def create_project_fix_prompt(file_path, source_code, issues, context):
+def describe_previous_attempt(feedback):
+    # Tells a retry why the previous answer was not accepted.
+    if not feedback:
+        return ""
+
+    return (
+        "Your previous answer for this task was rejected:\n"
+        "<rejection>\n"
+        f"{feedback}\n"
+        "</rejection>\n"
+        "Avoid that mistake this time.\n\n"
+    )
+
+def create_project_fix_prompt(file_path, source_code, issues, context, feedback=None):
     """
     Prompt for one file of a project. context (see
     improvement.build_file_context) describes the project modules this
-    file uses and the names other files use from it.
+    file uses and the names other files use from it. feedback says why
+    the previous answer for this file was rejected.
     """
 
     issues_json = json.dumps(issues, indent=4)
@@ -53,6 +67,7 @@ def create_project_fix_prompt(file_path, source_code, issues, context):
         "<project_context>\n"
         f"{context}\n"
         "</project_context>\n\n"
+        f"{describe_previous_attempt(feedback)}"
         "Fix this file's issues without changing its functionality.\n"
         "Other project files depend on this file: keep every name listed as "
         "used by other files, with exactly the same signature.\n"
@@ -63,13 +78,14 @@ def create_project_fix_prompt(file_path, source_code, issues, context):
 
     return prompt
 
-def create_test_prompt(source_code, module_name):
+def create_test_prompt(source_code, module_name, feedback=None):
     # module_name is the package path, e.g. "shop.checkout".
     prompt = (
         "Original Python source code:\n"
         "<source_code>\n"
         f"{source_code}\n"
         "</source_code>\n\n"
+        f"{describe_previous_attempt(feedback)}"
         "Generate functional tests using pytest.\n\n"
         f"Import the functions under test from the {module_name} module.\n"
         "Preserve the observable behavior of the original source code.\n"
@@ -137,13 +153,19 @@ def find_claude():
 
     return path
 
-def get_claude_command():
-    return [find_claude(), *CLAUDE_ARGUMENTS]
+def get_claude_command(model=None):
+    # No model: Claude Code's own default model is used.
+    command = [find_claude(), *CLAUDE_ARGUMENTS]
 
-def call_llm(prompt, llm_timeout):
-    logger.info("Sending request to LLM.")
+    if model:
+        command += ["--model", model]
 
-    command = get_claude_command()
+    return command
+
+def call_llm(prompt, llm_timeout, model=None):
+    logger.info("Sending request to LLM. Model: %s", model or "Claude Code default")
+
+    command = get_claude_command(model)
 
     # The prompt is sent through stdin because the Windows command line
     # is limited to about 32,000 characters.
@@ -187,11 +209,11 @@ def call_llm(prompt, llm_timeout):
     logger.info("LLM response received successfully.")
     return strip_code_fences(result.stdout)
 
-def generate_tests(source_code, module_name, llm_timeout):
+def generate_tests(source_code, module_name, llm_timeout, model=None, feedback=None):
     logger.info("Generating functional tests.")
 
-    prompt = create_test_prompt(source_code, module_name)
+    prompt = create_test_prompt(source_code, module_name, feedback)
 
-    test_code = call_llm(prompt, llm_timeout)
+    test_code = call_llm(prompt, llm_timeout, model)
 
     return test_code

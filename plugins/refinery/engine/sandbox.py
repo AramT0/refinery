@@ -438,9 +438,16 @@ def run_project_tests(project_root, project_files, overrides, test_timeout, sand
         sorted(overrides)
     )
 
+    ok, _ = run_project_tests_with_output(project_root, project_files, overrides, test_timeout, sandbox_config)
+
+    return ok
+
+def run_project_tests_with_output(project_root, project_files, overrides, test_timeout, sandbox_config):
+    """Like run_project_tests; returns (ok, the end of the failing run's output or "")."""
+
     known_failures = frozenset(sandbox_config.get("known_failures", ()))
 
-    ok, _, _ = check_project_tests(
+    ok, suite_run, generated_run = check_project_tests(
         project_root,
         project_files,
         overrides,
@@ -449,7 +456,12 @@ def run_project_tests(project_root, project_files, overrides, test_timeout, sand
         known_failures
     )
 
-    return ok
+    failing_run = generated_run or suite_run
+
+    if ok or failing_run is None:
+        return ok, ""
+
+    return ok, failing_run.output_tail()
 
 def check_project_tests(project_root, project_files, overrides, test_timeout, sandbox_config, known_failures):
     """Returns (ok, suite_run, generated_run); a run that did not happen is None."""

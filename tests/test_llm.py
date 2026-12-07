@@ -101,3 +101,22 @@ def test_long_response_without_closing_fence():
     response = "```python\n" + "\n" * 100_000 + "x"
 
     assert strip_code_fences(response) == response
+
+def test_model_passed_to_claude():
+    with patch("llm.subprocess.run", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
+        call_llm("prompt", 10, "haiku")
+
+    command = mock_run.call_args.args[0]
+    assert command[command.index("--model") + 1] == "haiku"
+
+def test_no_model_uses_claude_default():
+    with patch("llm.subprocess.run", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
+        call_llm("prompt", 10)
+
+    assert "--model" not in mock_run.call_args.args[0]
+
+def test_fix_prompt_tells_why_the_previous_answer_was_rejected():
+    prompt = create_project_fix_prompt("calc.py", "x = 1\n", [], "none", "The answer was not valid Python.")
+
+    assert "<rejection>\nThe answer was not valid Python.\n</rejection>" in prompt
+    assert "rejected" not in create_project_fix_prompt("calc.py", "x = 1\n", [], "none")

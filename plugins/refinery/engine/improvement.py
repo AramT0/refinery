@@ -20,6 +20,7 @@ from llm import (
 from validation import validate_code, validate_test_code
 from pending_reviews import save_review
 from sandbox import (
+    run_project_tests_with_output,
     run_project_tests,
     run_project_baseline,
     with_known_failures,
@@ -175,6 +176,8 @@ def generate_project_tests(project_root, project_files, path, graph, config):
     source_code = read_project_file(project_root, path)
     test_path = get_generated_test_path(module_name, project_files)
 
+    feedback = None
+
     for attempt in range(1, config["test_generation_max_attempts"] + 1):
         logger.info(
             "Test generation for %s, attempt %s/%s.",
@@ -187,33 +190,77 @@ def generate_project_tests(project_root, project_files, path, graph, config):
             test_code = generate_tests(
                 source_code,
                 module_name,
-                config["llm_timeout"]
+                config["llm_timeout"],
+                config.get("llm_model"),
+                feedback
             )
         except LLM_ERRORS:
             logger.warning("Test generation request failed.")
             continue
 
         if not validate_test_code(test_code, module_name):
+            feedback = (
+                "The answer was not usable pytest code: it must be valid Python, "
+                f"contain test functions and import the {module_name} module."
+            )
             continue
 
         # Generated tests describe the current behavior, so they must
         # pass with the original code before they can judge a candidate.
-        if run_project_tests(
+        passed, output = run_project_tests_with_output(
             project_root,
             project_files,
             {test_path: test_code},
             config["project_test_timeout"],
             config["sandbox"]
-        ):
+        )
+
+        if passed:
             return test_path, test_code
 
         logger.warning("Generated tests fail on the original code: %s", path)
+        feedback = (
+            "The tests failed when run against the original code, so they expect "
+            "behavior the code does not have. The end of the pytest output:\n" + output
+        )
 
     return None
 
-def create_candidate(project_root, path, report, graph, config):
+# Why a candidate was rejected, in words for the next attempt's prompt.
+REJECTION_FEEDBACK = {
+    "llm_failed": None,
+    "invalid_syntax": "The answer was not valid Python.",
+    "unchanged": "The answer was the file unchanged. Fix the listed issues.",
+    "tests_failed": "The project's tests failed with the changed file. Keep the behavior exactly the same.",
+    "tests_failed_in_combination": (
+        "The project's tests failed when this change was combined with the changes "
+        "to other files. Keep the behavior exactly the same."
+    )
+}
+
+def describe_rejection(reason):
+    if reason.startswith("api_break: "):
+        return (
+            "The answer changed names that other project files use: "
+            + reason[len("api_break: "):]
+            + ". Keep them with exactly the same signature."
+        )
+
+    return REJECTION_FEEDBACK.get(reason)
+
+def get_retry_feedback(path, rejected):
+    """The reason this file's last candidate was rejected, or None."""
+
+    for item in reversed(rejected):
+        if item["path"] == path:
+            return describe_rejection(item["reason"])
+
+    return None
+
+def create_candidate(project_root, path, report, graph, config, feedback=None):
     """
-    Asks the LLM for an improved version of one file.
+    Asks the LLM for an improved version of one file. feedback says why
+    the previous candidate for this file was rejected.
     Returns (candidate_code, rejection_reason); exactly one is None.
     """
 
@@ -230,11 +277,12 @@ def create_candidate(project_root, path, report, graph, config):
         path,
         source_code,
         report["files"][path]["issues"],
-        context
+        context,
+        feedback
     )
 
     try:
-        candidate_code = call_llm(prompt, config["llm_timeout"])
+        candidate_code = call_llm(prompt, config["llm_timeout"], config.get("llm_model"))
     except LLM_ERRORS:
         return None, "llm_failed"
 
@@ -623,6 +671,8 @@ def improve_project(project_root, project_key, only=None):
 
         return result
 
+    rejected_before = 0
+
     while not is_done(report) and details["attempt"] < config["max_attempts"]:
         targets, details["skipped"] = select_target_files(report, graph, config, project_root, only)
 
@@ -651,14 +701,22 @@ def improve_project(project_root, project_key, only=None):
 
         manifest = create_manifest(project_root, targets)
         candidates = {}
+        last_rejected = {item["path"] for item in details["rejected"][rejected_before:]}
+        rejected_before = len(details["rejected"])
 
         report_progress(
             f"Attempt {details['attempt']}/{config['max_attempts']}: "
             f"asking Claude to fix {len(targets)} file(s)."
         )
 
+        # A file rejected in the previous attempt is told why.
+        feedback = {
+            path: get_retry_feedback(path, details["rejected"]) if path in last_rejected else None
+            for path in targets
+        }
+
         proposals = run_parallel(
-            lambda path: create_candidate(project_root, path, report, graph, config),
+            lambda path: create_candidate(project_root, path, report, graph, config, feedback[path]),
             targets,
             config.get("max_parallel_llm_calls", 1)
         )
