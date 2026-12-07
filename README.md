@@ -111,14 +111,14 @@ The Skills pick file mode or project mode from your request. They ask when the p
 | `check_setup(include_claude_sign_in)` | Checks every requirement | No |
 | `analyze_code(source_file_path, project_key, project_root)` | Scores one file | No |
 | `improve_code(source_file_path, project_key, project_root, test_file_path)` | Improves one file | Yes, or returns `review_required` |
-| `apply_approved_code(..., review_id)` | Applies a reviewed single-file proposal | Yes |
+| `apply_approved_code(project_root, review_id)` | Applies a reviewed single-file proposal | Yes |
 | `analyze_project(project_root, project_key)` | Scores every file and returns the dependency graph | No |
 | `improve_project(project_root, project_key)` | Improves every failing file | Yes, or returns `review_required` |
-| `apply_approved_changes(changes, generated_tests, project_key, project_root, review_id)` | Applies a reviewed project change set | Yes |
+| `apply_approved_changes(project_root, review_id)` | Applies a reviewed project change set | Yes |
 | `list_backups(project_key)` | Lists the backups made before changes, newest first | No |
 | `restore_backup(project_root, project_key, backup_id)` | Undoes a change by restoring a backup | Yes |
 
-Call the `apply_*` tools only with a payload returned by an `improve_*` tool, including its `review_id`, and only after the user approved it. They refuse anything that differs from the reviewed proposal (`review_mismatch`) and repeat every check before writing. If a file changed since the review, they refuse with `source_changed`.
+Call the `apply_*` tools only with the `review_id` returned by an `improve_*` tool, and only after the user approved the proposal. The engine keeps every proposal under its `review_id` in the data folder, so the code that is applied is exactly the code that was reviewed. A `review_id` can be applied once; an unknown one, or one from another project, is refused (`review_mismatch`). Every check is repeated before writing. If a file changed since the review, they refuse with `source_changed`.
 
 Only one run per project works at a time. Long runs send progress notifications, so Claude Code does not stop them.
 
@@ -134,12 +134,12 @@ Only one run per project works at a time. Long runs send progress notifications,
 | `rolled_back` | Changes made the result worse and were restored from backup. |
 | `source_changed` | Files changed during the run or after the review. Nothing from that step was written. |
 | `baseline_failed` | The project's tests cannot run or nothing passes on the current code, so nothing was changed. `failed_tests` and `test_output` show why. |
-| `review_mismatch` | The payload passed to an `apply_*` tool is not the one that was reviewed. Nothing was written. |
+| `review_mismatch` | No pending proposal with this `review_id` for this project: it was already applied, or belongs to another project. Nothing was written. |
 | `invalid_payload`, `invalid_tests`, `invalid_proposal`, `candidate_failed` | An approved change set no longer passes the checks. Nothing was written. |
 
 ### Data folder
 
-Backups, reports, scanner files, locks and the review key are kept in a per-user data folder, never in the engine folder or your project:
+Backups, reports, scanner files, locks and proposals waiting for review are kept in a per-user data folder, never in the engine folder or your project:
 
 | System | Default |
 |---|---|
@@ -285,7 +285,7 @@ plugins/refinery/                 The plugin: everything a user installs
     analysis.py                   Single-file and project analysis
     improvement.py                Improvement workflows
     approval.py                   Applying reviewed proposals
-    review_token.py               Review ids for approvals
+    pending_reviews.py            Proposals waiting for approval
     backups.py                    Listing and restoring backups
     project_scanner.py            Finding source and test files
     dependency_graph.py           Imports, dependents, tests, cycles, public API

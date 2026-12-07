@@ -187,65 +187,14 @@ def test_improve_code_generated_tests(tmp_path):
         )
 
 def test_apply_approved_code_success(tmp_path):
-    original_code = (
-        "def add(a, b):\n"
-        "    unused = 10\n"
-        "    return a + b\n"
-    )
-
-    proposed_code = (
-        "def add(a, b):\n"
-        "    return a + b\n"
-    )
-
-    generated_tests = (
-        "from example import add\n\n"
-        "def test_add():\n"
-        "    assert add(2, 3) == 5\n"
-    )
-
-    source_file = tmp_path / "example.py"
-    source_file.write_text(original_code, encoding="utf-8")
-
-    original_code_hash = "mock-original-hash"
-
-    project_key = "mcp-approval-test"
     project_root = str(tmp_path.resolve())
+    expected_result = {"status": "completed", "applied": True}
 
-    expected_result = {
-        "status": "completed",
-        "applied": True,
-        "initial_score": 98,
-        "final_score": 100,
-        "passed": True
-    }
+    with patch("mcp_server.apply_code", return_value=expected_result) as mock_apply:
+        result = apply_approved_code(project_root=project_root, review_id="rid")
 
-    with patch(
-        "mcp_server.apply_code",
-        return_value=expected_result
-    ) as mock_apply:
-
-        result = apply_approved_code(
-            proposed_code=proposed_code,
-            generated_tests=generated_tests,
-            original_code_hash=original_code_hash,
-            source_file_path=str(source_file),
-            project_key=project_key,
-            project_root=project_root,
-            review_id="rid"
-        )
-
-        assert result == expected_result
-
-        mock_apply.assert_called_once_with(
-            proposed_code=proposed_code,
-            generated_tests=generated_tests,
-            original_code_hash=original_code_hash,
-            source_file_path=str(source_file.resolve()),
-            project_key=project_key,
-            project_root=project_root,
-            review_id="rid"
-        )
+    assert result == expected_result
+    mock_apply.assert_called_once_with(project_root=project_root, review_id="rid")
 
 def test_analyze_project_success(tmp_path):
     from mcp_server import analyze_project
@@ -314,45 +263,23 @@ def test_improve_project_tool(tmp_path):
 def test_apply_approved_changes_tool(tmp_path):
     from mcp_server import apply_approved_changes
 
-    changes = [{"path": "shop/cart.py", "proposed_code": "x = 1\n", "original_hash": "abc"}]
-    generated_tests = [{"path": "tests_generated/test_shop_cart.py", "code": "def test_x():\n    pass\n"}]
-
     with patch(
         "mcp_server.apply_changes",
         return_value={"status": "completed"}
     ) as mock_apply:
-        result = apply_approved_changes(
-            changes=changes,
-            generated_tests=generated_tests,
-            project_key="mcp-project-approval",
-            project_root=str(tmp_path.resolve()),
-            review_id="rid"
-        )
+        result = apply_approved_changes(project_root=str(tmp_path.resolve()), review_id="rid")
 
     assert result == {"status": "completed"}
+    mock_apply.assert_called_once_with(project_root=str(tmp_path.resolve()), review_id="rid")
 
-    mock_apply.assert_called_once_with(
-        changes=changes,
-        generated_tests=generated_tests,
-        project_key="mcp-project-approval",
-        project_root=str(tmp_path.resolve()),
-        review_id="rid"
-    )
-
-def test_apply_approved_changes_invalid_key(tmp_path):
+def test_apply_approved_changes_relative_root():
     from mcp_server import apply_approved_changes
 
     with (
         patch("mcp_server.apply_changes") as mock_apply,
         pytest.raises(ToolError)
     ):
-        apply_approved_changes(
-            changes=[],
-            generated_tests=[],
-            project_key="bad key!",
-            project_root=str(tmp_path.resolve()),
-            review_id="rid"
-        )
+        apply_approved_changes(project_root="relative/path", review_id="rid")
 
     mock_apply.assert_not_called()
 

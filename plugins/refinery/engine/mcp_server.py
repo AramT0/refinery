@@ -193,34 +193,21 @@ def improve_code(
 @user_errors
 @locked("approval")
 def apply_approved_code(
-    proposed_code: str,
-    generated_tests: str,
-    original_code_hash: str,
-    source_file_path: str,
-    project_key: str,
     project_root: str,
     review_id: str,
     ctx: Context | None = None
 ) -> dict:
     """
-    Apply reviewed source code using approved tests.
+    Apply a single file proposal from an improve_code review_required
+    result, after the user explicitly approved the proposed code and
+    the generated tests.
 
-    Call this tool only after explicit user approval of
-    the proposed code and generated tests.
-
-    This tool may modify the specified source file.
-
-    Use the exact source file path, project key, project root,
-    proposed code, generated tests, original code hash and review id
-    associated with the reviewed improvement result. Anything that
-    differs from the reviewed result is refused (status review_mismatch).
+    The engine kept the proposal under its review_id; only the id is
+    passed back. An unknown id or one from another project is refused
+    (status review_mismatch). All checks are repeated before writing.
+    This tool may modify the source file.
 
     Args:
-        proposed_code: Approved source code.
-        generated_tests: Approved generated test code.
-        original_code_hash: Hash of the original source code.
-        source_file_path: Absolute path to the Python source file.
-        project_key: SonarQube project identifier.
         project_root: Absolute path to the project directory.
         review_id: review_id from the improve_code result.
     """
@@ -230,24 +217,9 @@ def apply_approved_code(
     # Reports a missing SONAR_TOKEN with instructions instead of failing later.
     initialize_environment()
 
-    project_key = validate_project_key(project_key)
-
     root_path = validate_project_root(project_root)
 
-    source_path = validate_file_path(
-        source_file_path,
-        root_path
-    )
-
-    return apply_code(
-        proposed_code=proposed_code,
-        generated_tests=generated_tests,
-        original_code_hash=original_code_hash,
-        source_file_path=str(source_path),
-        project_key=project_key,
-        project_root=str(root_path),
-        review_id=review_id
-    )
+    return apply_code(project_root=str(root_path), review_id=review_id)
 
 
 @mcp.tool()
@@ -337,30 +309,22 @@ def improve_project(
 @user_errors
 @locked("approval")
 def apply_approved_changes(
-    changes: list[dict],
-    generated_tests: list[dict],
-    project_key: str,
     project_root: str,
     review_id: str,
     ctx: Context | None = None
 ) -> dict:
     """
-    Apply a reviewed project change set using the approved generated tests.
+    Apply a project change set from an improve_project review_required
+    result, after the user explicitly approved all proposed files and
+    generated tests.
 
-    Call this tool only after explicit user approval of all proposed
-    files and generated tests from an improve_project review_required
-    result. Pass changes, generated_tests, project_key, project_root and
-    review_id exactly as improve_project returned them. A change set that
-    differs from the reviewed one is refused (status review_mismatch).
-
-    All checks are repeated before writing. All files are applied
-    together or not at all. Generated tests are not saved to the project.
-    This tool may modify source files of the project.
+    The engine kept the change set under its review_id; only the id is
+    passed back. An unknown id or one from another project is refused
+    (status review_mismatch). All checks are repeated before writing,
+    and all files are applied together or not at all. Generated tests
+    are not saved to the project. This tool may modify source files.
 
     Args:
-        changes: List of {"path", "proposed_code", "original_hash"}.
-        generated_tests: List of {"path", "code"}.
-        project_key: SonarQube project identifier.
         project_root: Absolute path to the project directory.
         review_id: review_id from the improve_project result.
     """
@@ -370,17 +334,9 @@ def apply_approved_changes(
     # Reports a missing SONAR_TOKEN with instructions instead of failing later.
     initialize_environment()
 
-    project_key = validate_project_key(project_key)
-
     root_path = validate_project_root(project_root)
 
-    return apply_changes(
-        changes=changes,
-        generated_tests=generated_tests,
-        project_key=project_key,
-        project_root=str(root_path),
-        review_id=review_id
-    )
+    return apply_changes(project_root=str(root_path), review_id=review_id)
 
 
 @mcp.tool()
