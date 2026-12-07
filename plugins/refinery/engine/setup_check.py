@@ -67,7 +67,7 @@ def find_sonarqube_containers():
 
     try:
         result = subprocess.run(
-            ["docker", "ps", "-a", "--format", "{{.Names}}	{{.Image}}	{{.State}}"],
+            ["docker", "ps", "-a", "--format", "{{.Names}}\t{{.Image}}\t{{.State}}"],
             capture_output=True,
             text=True,
             timeout=30
@@ -81,7 +81,7 @@ def find_sonarqube_containers():
     containers = []
 
     for line in result.stdout.splitlines():
-        parts = line.split("	")
+        parts = line.split("\t")
 
         if len(parts) == 3 and parts[1].split("/")[-1].startswith("sonarqube"):
             containers.append((parts[0], parts[2]))
@@ -165,7 +165,8 @@ def check_claude():
     return f"{result.stdout.strip()} at {path}"
 
 def check_claude_sign_in():
-    answer = call_llm("Reply with the single word OK.", get_config()["llm_timeout"])
+    config = get_config()
+    answer = call_llm("Reply with the single word OK.", config["llm_timeout"], config.get("llm_model"))
 
     if not answer.strip():
         raise SetupError("Claude Code returned an empty answer. Run 'claude' in a terminal to check it works.")

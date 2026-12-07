@@ -325,7 +325,16 @@ def run_improve_project(
     with (
         patch("improvement.get_config", return_value=config),
         patch("improvement.get_sonar_properties", return_value={}),
-        patch("improvement.run_project_tests", return_value=tests_pass) as mock_tests,
+        # tests_pass: one result for every run, or a list with one per run.
+        patch(
+            "improvement.run_project_tests",
+            **({"side_effect": tests_pass} if isinstance(tests_pass, list) else {"return_value": tests_pass})
+        ) as mock_tests,
+        # Test generation needs the output too; its runs count in mock_tests.
+        patch(
+            "improvement.run_project_tests_with_output",
+            side_effect=lambda *args: (mock_tests(*args), "1 failed")
+        ),
         patch("improvement.run_project_analysis", side_effect=analysis_results),
         patch("improvement.call_llm", side_effect=llm_responses) as mock_llm,
         patch("improvement.generate_tests", side_effect=generated_tests or []) as mock_generate
@@ -393,6 +402,11 @@ def test_failed_test_generation_skips_file(tmp_path):
     assert mock_generate.call_count == 2
     assert mock_llm.call_count == 2
 
+    # The retry is told why the first tests were rejected.
+    feedbacks = [call.args[4] for call in mock_generate.call_args_list]
+    assert feedbacks[0] is None
+    assert "import the shop.report module" in feedbacks[1]
+
     files = {file["path"]: file for file in result["files"]}
     assert files["shop/cart.py"]["changed"] is True
     assert files["shop/report.py"]["skipped_reason"] == "test_generation_failed"
@@ -445,6 +459,27 @@ def test_improve_project_max_attempts(tmp_path):
     assert mock_llm.call_count == 4
     assert {item["reason"] for item in result["rejected_candidates"]} == {"unchanged"}
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+
+    # Only the second attempt's prompts say why the first was rejected.
+    prompts = [call.args[0] for call in mock_llm.call_args_list]
+    assert ["was rejected" in prompt for prompt in prompts] == [False, False, True, True]
+    assert all("the file unchanged" in prompt for prompt in prompts[2:])
+
+def test_generated_tests_failing_on_original_code_are_retried_with_output(tmp_path):
+    failing_tests = REPORT_TESTS.replace("'ok'", "'wrong'")
+
+    result, _, mock_generate, _, _ = run_improve_project(
+        tmp_path,
+        [CART_FIXED, PRICING_FIXED, REPORT_FIXED],
+        [create_report(INITIAL_SCORES)],
+        tests_pass=[True, False, True, True],
+        generated_tests=[failing_tests, REPORT_TESTS]
+    )
+
+    assert result["status"] == "review_required"
+    feedback = mock_generate.call_args_list[1].args[4]
+    assert "failed when run against the original code" in feedback
+    assert "1 failed" in feedback
 
 
 # ---------------------------------------------------------------------
