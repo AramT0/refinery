@@ -114,10 +114,10 @@ The Skills pick file mode or project mode from your request. They ask when the p
 | `analyze_project(project_root, project_key)` | Scores every file and returns the dependency graph | No |
 | `improve_project(project_root, project_key)` | Improves every failing file | Yes, or returns `review_required` |
 | `apply_approved_changes(project_root, review_id)` | Applies a reviewed change set from `improve_project` or `improve_code` | Yes |
-| `list_backups(project_key)` | Lists the backups made before changes, newest first | No |
-| `restore_backup(project_root, project_key, backup_id)` | Undoes a change by restoring a backup | Yes |
+| `list_backups(project_root)` | Lists the backups made before changes, newest first | No |
+| `restore_backup(project_root, backup_id)` | Undoes a change by restoring a backup | Yes |
 
-Call the `apply_*` tools only with the `review_id` returned by an `improve_*` tool, and only after the user approved the proposal. The engine keeps every proposal under its `review_id` in the data folder, so the code that is applied is exactly the code that was reviewed. A `review_id` can be applied once; an unknown one, or one from another project, is refused (`review_mismatch`). Every check is repeated before writing. If a file changed since the review, they refuse with `source_changed`.
+Call the `apply_*` tools only with the `review_id` returned by an `improve_*` tool, and only after the user approved the proposal. The engine keeps every proposal under its `review_id` in the plugin's data folder, so the code that is applied is exactly the code that was reviewed. A `review_id` can be applied once; an unknown one, or one from another project, is refused (`review_mismatch`). Every check is repeated before writing. If a file changed since the review, they refuse with `source_changed`.
 
 Only one run per project works at a time. Long runs send progress notifications, so Claude Code does not stop them.
 
@@ -136,22 +136,27 @@ Only one run per project works at a time. Long runs send progress notifications,
 | `review_mismatch` | No pending proposal with this `review_id` for this project: it was already applied, or belongs to another project. Nothing was written. |
 | `invalid_payload`, `invalid_tests`, `invalid_proposal`, `candidate_failed` | An approved change set no longer passes the checks. Nothing was written. |
 
-### Data folder
+### Where Refinery keeps its data
 
-Backups, reports, scanner files, locks and proposals waiting for review are kept in a per-user data folder, never in the engine folder or your project:
+Refinery keeps data in two places. Neither depends on your operating system.
 
-| System | Default |
-|---|---|
-| Windows | `%LOCALAPPDATA%\refinery` |
-| macOS | `~/Library/Application Support/refinery` |
-| Linux | `$XDG_DATA_HOME/refinery` or `~/.local/share/refinery` |
+**In each project, in a `.refinery` folder:**
 
-Set `REFINERY_HOME` to use another folder.
+```
+your-project/
+└── .refinery/
+    ├── .gitignore   # contains "*", so git ignores the whole folder
+    ├── backups/     # score_<n>.<timestamp>/ for every change set, with a manifest.json
+    ├── reports/     # one file per run; project reports are in _project/
+    └── run.lock     # while a run works on the project
+```
 
-- **Backups:** `backups/<project>/score_<n>.<timestamp>/` for every change set (with a `manifest.json` of file hashes). Single file backups in `backups/<project>/files/`, made before 3.0, can still be listed and restored. Use `list_backups` and `restore_backup` to undo a change. A restore first backs up the current files.
-- **Reports:** `reports/<project>/`; project reports are in the `_project` subfolder. Every run writes its own file.
+- **Backups:** use `list_backups` and `restore_backup` to undo a change. A restore first backs up the current files.
+- Deleting a project deletes its data. Uninstalling the plugin never touches it.
+- Refinery never deletes reports or backups by itself. Delete old ones by hand when you no longer need them; delete a backup only if you will not want to undo that change.
+- If a project contains a `.refinery` that is a link to another place, Refinery refuses to write into it.
 
-Refinery never deletes reports or backups by itself. Delete old ones by hand when you no longer need them, for example a project's whole `reports/<project>/` folder; delete a backup only if you will not want to undo that change.
+**In the plugin's data folder** (`~/.claude/plugins/data/refinery-aramt0/`, chosen by Claude Code): your `config.json`, proposals waiting for review, the scanner's work files and the plugin's Python environment. Claude Code deletes this folder when you uninstall the plugin, unless you uninstall with `--keep-data`. Set `REFINERY_HOME` to use another folder; outside the plugin (development) the engine uses `~/.refinery`.
 
 ## Configuration
 
@@ -160,7 +165,7 @@ The SonarQube token and server address come only from the plugin settings (`/plu
 All other settings are read in three layers; later layers override earlier ones:
 
 1. **Engine defaults:** `config.json` in the plugin's `engine` folder
-2. **Your settings:** `config.json` in the data folder. Only the keys you set are changed.
+2. **Your settings:** `config.json` in the plugin's data folder. Only the keys you set are changed.
 3. **Project settings:** `.refinery.json` in a project's root. Because a project's files are not trusted, it may only set `threshold`, `severity_weights`, `max_attempts`, `max_files_per_run`, `test_timeout`, `project_test_timeout` and `exclude`. Limits can only be lowered below your own values, never raised, and a project's `exclude` patterns are added to yours.
 
 | Setting | Default | Meaning |
@@ -197,7 +202,7 @@ Some folders hold code that should not be scored or changed, such as type-checke
 - They are still copied into the test sandbox, and the names they use from other files stay protected, so a change cannot break them.
 - Test files are never excluded: they keep checking every change.
 
-Example `config.json` in the data folder:
+Example `config.json` in the plugin's data folder:
 
 ```json
 {
@@ -301,7 +306,7 @@ plugins/refinery/                 The plugin: everything a user installs
     run_lock.py / progress.py     One run per project, progress notifications
     file_manager.py               Reading, writing, encodings, backups, manifests
     validation.py                 Input and generated-code checks
-    config.py / config.json       Settings and the data folder
+    config.py / config.json       Settings and where data is kept
 tests/                            Unit tests (pytest)
   integration/                    Scripts that use the real SonarQube, Claude CLI and Docker
 examples/shop-project/            Sample project with known issues, used by the integration scripts

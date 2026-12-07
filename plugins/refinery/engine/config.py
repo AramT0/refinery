@@ -8,25 +8,24 @@ Settings and data locations.
 - SONAR_TOKEN and SONAR_HOST_URL come only from the environment, which
   the plugin fills from its settings.
 
-The data folder holds backups, reports and scanner files, so nothing
-is written into the engine folder or the analyzed project:
-- REFINERY_HOME, when set
-- Windows: %LOCALAPPDATA%\\refinery
-- macOS: ~/Library/Application Support/refinery
-- Linux: $XDG_DATA_HOME/refinery or ~/.local/share/refinery
+Data lives in two places, both chosen without asking the OS:
+- The plugin's data folder holds what belongs to the user: config.json,
+  proposals waiting for review and scanner work files. Claude Code
+  passes it as CLAUDE_PLUGIN_DATA; REFINERY_HOME overrides it.
+- <project>/.refinery/ holds what belongs to a project: reports,
+  backups and the run lock.
 """
 
 import json
 import logging
 import os
-import sys
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 ENGINE_ROOT = Path(__file__).resolve().parent
 
-APP_FOLDER_NAME = "refinery"
+APP_FOLDER_NAME = ".refinery"
 PROJECT_CONFIG_NAME = ".refinery.json"
 DEFAULT_SONAR_HOST_URL = "http://localhost:9000"
 
@@ -50,20 +49,45 @@ SEVERITIES = {"BLOCKER", "HIGH", "MEDIUM", "LOW", "INFO"}
 class SetupError(RuntimeError):
     """A setup problem with a message that tells the user how to fix it."""
 
+PROJECT_DATA_FOLDER = ".refinery"
+
 def get_data_dir():
-    configured = os.getenv("REFINERY_HOME")
+    for name in ("REFINERY_HOME", "CLAUDE_PLUGIN_DATA"):
+        value = os.getenv(name, "")
 
-    if configured:
-        return Path(configured).expanduser().resolve()
+        if value.strip() and not value.startswith("${"):
+            return Path(value).expanduser().resolve()
 
-    if os.name == "nt":
-        base = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    else:
-        base = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    # Outside the plugin: development and the integration scripts.
+    return Path.home() / APP_FOLDER_NAME
 
-    return base / APP_FOLDER_NAME
+def get_project_data_dir(project_root, *parts):
+    """
+    <project>/.refinery/<parts>, created when needed. A .gitignore inside
+    keeps the folder out of git without touching the project's own.
+    """
+
+    base = Path(project_root).resolve() / PROJECT_DATA_FOLDER
+
+    # A cloned repository could ship .refinery, or a folder in it, as a
+    # link to another place on the disk; nothing is written through one.
+    if base.is_symlink() or base.is_junction():
+        raise SetupError(f"{base} is a link. Delete it, so Refinery can keep the project's data there.")
+
+    base.mkdir(exist_ok=True)
+
+    ignore_file = base / ".gitignore"
+
+    if not ignore_file.exists() and not ignore_file.is_symlink():
+        ignore_file.write_text("# Created by Refinery: keeps this folder out of git.\n*\n", encoding="utf-8")
+
+    folder = base.joinpath(*parts)
+    folder.mkdir(parents=True, exist_ok=True)
+
+    if not folder.resolve().is_relative_to(base):
+        raise SetupError(f"{folder} leads outside {base}. Delete it, so Refinery can keep the project's data there.")
+
+    return folder
 
 # Variables the plugin passes from its settings. An option the user left
 # empty arrives as an empty string (or, in some versions, as the
@@ -86,10 +110,6 @@ def initialize_environment():
             "(My Account > Security) and enter it in the plugin settings "
             "(run /plugin, open refinery and choose Configure)."
         )
-
-        # Versions before 3.0 read the token from this file.
-        if (get_data_dir() / ".env").is_file():
-            message += f" Refinery no longer reads {get_data_dir() / '.env'}."
 
         raise SetupError(message)
 

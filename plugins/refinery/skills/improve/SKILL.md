@@ -261,10 +261,11 @@ Report the following information when available:
 ## Undoing Changes
 
 - Use this section when the user asks to undo, revert, or restore changes that the engine applied.
-- Call list_backups with the project key to list the backups, newest first. It does not change anything.
-- Present the backups: backup_id, kind ("project" for a change set, "file" for a single file backup made before version 3.0), time, score, and files.
+- Determine the project root as in the Project Root Resolution section. Backups are kept in the project's .refinery folder.
+- Call list_backups with the project root to list the backups, newest first. It does not change any project file.
+- Present the backups: backup_id, time, score, and files.
 - Ask the user which backup to restore, unless the request clearly names one (for example "undo the last change"). Then confirm the choice: name the backup and the files it will overwrite, and ask for explicit confirmation.
-- Call restore_backup with project_root, project_key, and the chosen backup_id only after explicit confirmation.
+- Call restore_backup with project_root and the chosen backup_id only after explicit confirmation.
 - Report the restored files and the safety_backup_id. Explain that the files as they were before the restore were backed up under safety_backup_id, so the restore can be undone too.
 - Do not restore files manually, and do not restore more than one backup per confirmation.
 - If no backups are listed, tell the user. Suggest git (for example git diff and git checkout) when the project is a git repository.

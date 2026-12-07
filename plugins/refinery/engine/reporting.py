@@ -2,7 +2,7 @@ import json
 import logging
 from pathlib import Path
 from datetime import datetime
-from config import get_data_dir
+from config import get_project_data_dir
 from scoring import calculate_project_score
 
 logger = logging.getLogger(__name__)
@@ -67,7 +67,6 @@ def create_project_report(file_reports, graph, threshold, unscored_issue_count):
 
 def save_report(
     final_report,
-    project_key,
     project_root,
     source_file_path,
     report_dir
@@ -81,14 +80,7 @@ def save_report(
 
     relative_path = source_path.relative_to(root_path)
 
-    project_folder = get_project_folder_name(project_key)
-
-    target_dir = (
-        get_data_dir()
-        / report_dir
-        / project_folder
-        / relative_path
-    )
+    target_dir = get_project_data_dir(root_path, report_dir, *relative_path.parts)
 
     return write_report_file(
         target_dir,
@@ -96,17 +88,10 @@ def save_report(
         final_report["score"]
     )
 
-def save_project_report(project_report, project_key, report_dir):
+def save_project_report(project_report, project_root, report_dir):
     # Project reports are stored next to the single file reports:
-    # reports/<project_folder>/_project/score_<n>.<timestamp>.json
-    project_folder = get_project_folder_name(project_key)
-
-    target_dir = (
-        get_data_dir()
-        / report_dir
-        / project_folder
-        / PROJECT_REPORT_FOLDER
-    )
+    # <project>/.refinery/reports/_project/score_<n>.<timestamp>.json
+    target_dir = get_project_data_dir(project_root, report_dir, PROJECT_REPORT_FOLDER)
 
     return write_report_file(
         target_dir,

@@ -58,7 +58,6 @@ def run_approval(
     with (
         patch("approval.get_config", return_value=CONFIG),
         patch("approval.get_sonar_properties", return_value={}),
-        patch("file_manager.get_data_dir", return_value=tmp_path / "engine"),
         patch(
             "approval.run_project_tests",
             side_effect=tests_pass if callable(tests_pass) else lambda *args: tests_pass

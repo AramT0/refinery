@@ -323,6 +323,10 @@ def main():
         data_dir = None
         problem = str(error)
 
+    if data_dir is not None:
+        # The engine keeps its own data next to the venv.
+        os.environ["CLAUDE_PLUGIN_DATA"] = str(data_dir)
+
     if data_dir is not None and bootstrap.is_ready(data_dir / "venv"):
         return run_directly(bootstrap.server_python(data_dir / "venv"))
 
