@@ -118,5 +118,11 @@ def test_no_model_uses_claude_default():
 def test_fix_prompt_tells_why_the_previous_answer_was_rejected():
     prompt = create_project_fix_prompt("calc.py", "x = 1\n", [], "none", "The answer was not valid Python.")
 
-    assert "<rejection>\nThe answer was not valid Python.\n</rejection>" in prompt
-    assert "rejected" not in create_project_fix_prompt("calc.py", "x = 1\n", [], "none")
+    assert "<previous_attempt>\nThe answer was not valid Python.\n</previous_attempt>" in prompt
+    assert "previous_attempt" not in create_project_fix_prompt("calc.py", "x = 1\n", [], "none")
+
+def test_fix_prompt_prefers_unfixed_issue_over_behavior_change():
+    prompt = create_project_fix_prompt("calc.py", "x = 1\n", [], "none")
+
+    assert "every possible input" in prompt
+    assert "leave that issue unfixed" in prompt

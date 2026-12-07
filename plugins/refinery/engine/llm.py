@@ -32,16 +32,15 @@ CLAUDE_ARGUMENTS = [
 OPENING_FENCE = re.compile(r"```[A-Za-z0-9_-]*")
 
 def describe_previous_attempt(feedback):
-    # Tells a retry why the previous answer was not accepted.
+    # Tells a retry what happened to the previous answer.
     if not feedback:
         return ""
 
     return (
-        "Your previous answer for this task was rejected:\n"
-        "<rejection>\n"
+        "About your previous answer for this task:\n"
+        "<previous_attempt>\n"
         f"{feedback}\n"
-        "</rejection>\n"
-        "Avoid that mistake this time.\n\n"
+        "</previous_attempt>\n\n"
     )
 
 def create_project_fix_prompt(file_path, source_code, issues, context, feedback=None):
@@ -68,7 +67,12 @@ def create_project_fix_prompt(file_path, source_code, issues, context, feedback=
         f"{context}\n"
         "</project_context>\n\n"
         f"{describe_previous_attempt(feedback)}"
-        "Fix this file's issues without changing its functionality.\n"
+        "Fix this file's issues without changing its behavior.\n"
+        "The behavior must stay exactly the same for every possible input, "
+        "including inputs that no test covers (for example negative, zero, "
+        "empty or None values).\n"
+        "If an issue cannot be fixed without changing the behavior, leave that "
+        "issue unfixed: an unfixed issue is better than a change in behavior.\n"
         "Other project files depend on this file: keep every name listed as "
         "used by other files, with exactly the same signature.\n"
         "Do not apply any unnecessary changes to the source code.\n"
