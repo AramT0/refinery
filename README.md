@@ -39,7 +39,16 @@ Changes to files that have tests are written without asking, so they are only as
 | Java: not needed | The scanner downloads its own Java runtime on first use |
 | [Claude Code](https://claude.com/claude-code), installed and signed in | The Skills, and the engine's own fix and test generation through `claude -p` |
 
-The engine calls the `claude` command itself to generate fixes and tests. **Every improvement run uses your own Claude usage.** A project run makes one call per failing file per attempt, plus one call per file that needs generated tests. Up to 4 calls run at the same time (`max_parallel_llm_calls`). The calls use Sonnet unless you set `llm_model`; `haiku` is cheaper but fixes fewer issues on the first try. A retry tells Claude why its previous answer was rejected.
+The engine calls the `claude` command itself to generate fixes and tests. **Every improvement run uses your own Claude usage.** A project run makes one call per failing file per attempt, plus one call per file that needs generated tests. Up to 4 calls run at the same time (`max_parallel_llm_calls`). The calls use Sonnet unless you set `llm_model`. A retry tells Claude what happened to its previous answer.
+
+**Choosing a model.** In tests on the sample project, Sonnet and Opus made the same fixes, and Opus costs twice as much, so Sonnet is the default. `haiku` costs about 1/20 of Sonnet. It is fine for simple cleanups (unused variables, dead code, duplicated branches), but its results vary more from run to run, and it is weaker at judging whether a fix keeps the behavior the same. If you use it, also set `review_all_changes` to `true`, so you see every change before it is written. In your `config.json` in the plugin's data folder (see [Configuration](#configuration)):
+
+```json
+{
+    "llm_model": "haiku",
+    "review_all_changes": true
+}
+```
 
 ## Setup
 
