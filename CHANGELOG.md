@@ -1,13 +1,16 @@
 # Changelog
 
-## Unreleased
+## 3.0.0 (2026-12-07)
+
+Fewer moving parts: one improvement workflow, one approval tool, one place for the token. Read the **Breaking** entries before updating.
 
 ### Changed
 - **Token and server address only from the plugin settings.** The engine reads `SONAR_TOKEN` and `SONAR_HOST_URL` only from the environment, which the plugin fills from its settings. **Breaking:** `.env` files (`REFINERY_ENV`, `<data folder>/.env`, the checkout's `.env`) and `sonar-project.properties` (in the engine and in the data folder) are no longer read. If you kept the token or the address there, enter them in the plugin settings (`/plugin` → refinery → Configure). When the token is missing and an old `.env` is still in the data folder, the error says it is no longer read. `python-dotenv` is no longer installed.
 - **One workflow for one file and for a project.** `improve_code` now runs the `improve_project` workflow limited to the requested file: the project's whole test suite must pass, tests are found through the import graph, changes are written atomically, and a review is applied with `apply_approved_changes`. Its result has the same shape as `improve_project`'s; `passed` refers to the requested file. The 200-file limit does not apply to it, so it works in large repositories. **Breaking:** the `test_file_path` argument and the `apply_approved_code` tool are gone, and so are the single-file statuses `test_generation_failed` and `invalid_tests` of `improve_code` (a file whose tests cannot be generated is reported as `no_eligible_files` with `skipped_reason` `test_generation_failed`).
 - New backups are always backup sets. Single file `.bak` backups made by earlier versions can still be listed and restored.
-- **Approvals take only the review id.** `apply_approved_code(project_root, review_id)` and `apply_approved_changes(project_root, review_id)` replace the versions that took the whole proposal. The engine saves each `review_required` proposal in `<data folder>/reviews/`, so Claude no longer has to repeat long code exactly, and a change set costs its tokens once. A review can be applied once. **Breaking:** callers that pass the old arguments must pass only `project_root` and `review_id`.
+- **Approvals take only the review id.** `apply_approved_changes(project_root, review_id)` replaces the version that took the whole proposal. The engine saves each `review_required` proposal in `<data folder>/reviews/`, so Claude no longer has to repeat long code exactly, and a change set costs its tokens once. A review can be applied once. **Breaking:** callers that pass the old arguments must pass only `project_root` and `review_id`.
 - `review.key` and the HMAC check are gone, and so is the shape check of the returned payload, which the engine now reads from its own folder.
+- The version is set only in the plugin's `plugin.json`, no longer also in `marketplace.json`. Installed copies update only when this version changes.
 
 ## 2.7.0 (2026-12-06)
 

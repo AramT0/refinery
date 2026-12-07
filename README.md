@@ -7,7 +7,7 @@ Code quality for Claude Code: an MCP server and two Claude Code Skills that anal
 - **All or nothing.** In a project, all changes of one attempt are applied together or not at all. Every change is backed up, and changes that make the result worse are rolled back automatically.
 - **You stay in control.** When a change can only be checked with tests that the engine wrote itself, nothing is written until you review and approve the change set. Every applied change can be undone with `restore_backup`.
 
-> Status: 2.7.0, the first public release. Developed and tested end to end on Windows 10. The unit tests also pass on Linux; CI runs them on Windows, Linux and macOS. See [Limitations](#limitations) before using it on real projects.
+> Status: 3.0.0. Developed and tested end to end on Windows 10. The unit tests also pass on Linux; CI runs them on Windows, Linux and macOS. See [Limitations](#limitations) before using it on real projects.
 
 ## How it works
 
