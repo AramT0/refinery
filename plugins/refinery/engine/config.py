@@ -1,11 +1,12 @@
 """
 Settings and data locations.
 
-- Defaults ship with the engine in config.json and sonar-project.properties.
-- User settings override them from the data folder (config.json,
-  sonar-project.properties, .env).
+- Defaults ship with the engine in config.json.
+- User settings override them from config.json in the data folder.
 - A project can override a few safe settings in .refinery.json
   at its root, e.g. a different threshold.
+- SONAR_TOKEN and SONAR_HOST_URL come only from the environment, which
+  the plugin fills from its settings.
 
 The data folder holds backups, reports and scanner files, so nothing
 is written into the engine folder or the analyzed project:
@@ -20,7 +21,6 @@ import logging
 import os
 import sys
 from pathlib import Path
-from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,7 @@ ENGINE_ROOT = Path(__file__).resolve().parent
 
 APP_FOLDER_NAME = "refinery"
 PROJECT_CONFIG_NAME = ".refinery.json"
+DEFAULT_SONAR_HOST_URL = "http://localhost:9000"
 
 # Settings a project may change for itself. Anything that decides how
 # code is run or installed (sandbox image, dependency installation,
@@ -64,28 +65,6 @@ def get_data_dir():
 
     return base / APP_FOLDER_NAME
 
-def get_env_files():
-    """
-    .env files in the order they are loaded. The first value found for a
-    variable wins, and variables already set in the environment (for
-    example in the MCP server registration) win over all files.
-    """
-
-    files = []
-
-    configured = os.getenv("REFINERY_ENV")
-
-    if configured:
-        files.append(Path(configured).expanduser())
-
-    files.append(get_data_dir() / ".env")
-
-    # A source checkout keeps .env in the repository root
-    # (<repo>/plugins/refinery/engine).
-    files.append(ENGINE_ROOT.parents[2] / ".env")
-
-    return files
-
 # Variables the plugin passes from its settings. An option the user left
 # empty arrives as an empty string (or, in some versions, as the
 # unreplaced "${user_config...}" text); both mean "not set".
@@ -98,64 +77,25 @@ def clear_unset_variables():
         if value is not None and (not value.strip() or value.startswith("${")):
             del os.environ[name]
 
-# Where SONAR_TOKEN came from, recorded the first time it is found:
-# "environment" (plugin settings or the process environment) or the
-# path of the .env file. Reported by check_setup.
-token_source = None
-
 def initialize_environment():
-    global token_source
-
     clear_unset_variables()
 
-    if token_source is None and os.getenv("SONAR_TOKEN"):
-        token_source = "environment"
-
-    for env_path in get_env_files():
-        if env_path.is_file():
-            load_dotenv(env_path, override=False)
-            logger.debug("Environment file loaded: %s", env_path)
-
-            if token_source is None and os.getenv("SONAR_TOKEN"):
-                token_source = str(env_path)
-
     if not os.getenv("SONAR_TOKEN"):
-        raise SetupError(
+        message = (
             "SONAR_TOKEN is not configured. Create a token in SonarQube "
             "(My Account > Security) and enter it in the plugin settings "
-            "(run /plugin, open refinery and choose Configure), or set "
-            f"SONAR_TOKEN in {get_data_dir() / '.env'}."
+            "(run /plugin, open refinery and choose Configure)."
         )
 
-def read_properties(properties_path):
-    properties = {}
+        # Versions before 3.0 read the token from this file.
+        if (get_data_dir() / ".env").is_file():
+            message += f" Refinery no longer reads {get_data_dir() / '.env'}."
 
-    with open(properties_path, "r", encoding="utf-8") as file:
-        for line in file:
-            line = line.strip()
-
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-
-            key, value = line.split("=", 1)
-            properties[key.strip()] = value.strip()
-
-    return properties
+        raise SetupError(message)
 
 def get_sonar_properties():
-    properties = read_properties(ENGINE_ROOT / "sonar-project.properties")
-
-    user_properties = get_data_dir() / "sonar-project.properties"
-
-    if user_properties.is_file():
-        properties.update(read_properties(user_properties))
-
-    if os.getenv("SONAR_HOST_URL"):
-        properties["sonar.host.url"] = os.environ["SONAR_HOST_URL"]
-
-    properties["sonar.host.url"] = properties["sonar.host.url"].rstrip("/")
-
-    return properties
+    url = os.getenv("SONAR_HOST_URL") or DEFAULT_SONAR_HOST_URL
+    return {"sonar.host.url": url.rstrip("/")}
 
 def merge_settings(base, override):
     merged = dict(base)

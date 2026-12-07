@@ -6,8 +6,7 @@ def data_dir(tmp_path, monkeypatch):
     # temporary data folder, never into the user's real data folder.
     path = tmp_path / "data"
     monkeypatch.setenv("REFINERY_HOME", str(path))
-    # Tests never need the user's real token; a set variable also keeps
-    # .env files from adding one.
+    # Tests never need the user's real token.
     monkeypatch.setenv("SONAR_TOKEN", "test-token")
     return path
 

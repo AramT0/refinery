@@ -153,10 +153,12 @@ Set `REFINERY_HOME` to use another folder.
 
 ## Configuration
 
-Settings are read in three layers; later layers override earlier ones:
+The SonarQube token and server address come only from the plugin settings (`/plugin` → refinery → Configure), which pass them to the engine as `SONAR_TOKEN` and `SONAR_HOST_URL`. The address defaults to `http://localhost:9000`.
 
-1. **Engine defaults:** `config.json` and `sonar-project.properties` in the plugin's `engine` folder
-2. **Your settings:** `config.json` and `sonar-project.properties` in the data folder. Only the keys you set are changed. `SONAR_HOST_URL` in the environment overrides `sonar.host.url`.
+All other settings are read in three layers; later layers override earlier ones:
+
+1. **Engine defaults:** `config.json` in the plugin's `engine` folder
+2. **Your settings:** `config.json` in the data folder. Only the keys you set are changed.
 3. **Project settings:** `.refinery.json` in a project's root. Because a project's files are not trusted, it may only set `threshold`, `severity_weights`, `max_attempts`, `max_files_per_run`, `test_timeout`, `project_test_timeout` and `exclude`. Limits can only be lowered below your own values, never raised, and a project's `exclude` patterns are added to yours.
 
 | Setting | Default | Meaning |
@@ -256,7 +258,7 @@ py -3.12 -m venv .venv
 .venv\Scripts\python -m pytest -q
 ```
 
-The unit tests in `tests/` mock SonarQube, Claude and Docker, and run in a few seconds. Each test gets its own data folder. A source checkout also reads `SONAR_TOKEN` from a `.env` file in the repository root.
+The unit tests in `tests/` mock SonarQube, Claude and Docker, and run in a few seconds. Each test gets its own data folder. The integration scripts in `tests/integration/` need a real SonarQube: put `SONAR_TOKEN=...` (and `SONAR_HOST_URL=...` if it is not `http://localhost:9000`) in a `.env` file in the repository root, which they read. The engine itself never reads `.env` files, so a plugin started with `--plugin-dir` takes the token from its plugin settings.
 
 To try the plugin from your clone without installing it, start Claude Code with `claude --plugin-dir plugins/refinery`, and run `/reload-plugins` after changes. `claude plugin validate plugins/refinery` checks the plugin.
 
