@@ -139,7 +139,7 @@ Only one run per project works at a time. Long runs send progress notifications,
 | `already_passed` | Nothing to do. |
 | `review_required` | A change relies on generated tests, or `review_all_changes` is on. Nothing in that change set was written. |
 | `max_attempts_reached` | The attempt limit was reached. Some files may have been improved. |
-| `no_eligible_files` | The remaining failing files cannot be improved automatically. See `skipped_reason` (`parse_error`, `no_module_name`, `file_too_large`, ...). |
+| `no_eligible_files` | The remaining failing files cannot be improved automatically. See `skipped_reason` (`parse_error`, `no_module_name`, `file_too_large`, `left_unfixed`, ...). `left_unfixed`: Claude left the remaining issues unfixed (by returning the file unchanged, or after an applied change and one follow-up try) because fixing them would change behavior, so the engine does not ask again; fix them by hand. |
 | `rolled_back` | Changes made the result worse and were restored from backup. |
 | `source_changed` | Files changed during the run or after the review. Nothing from that step was written. |
 | `baseline_failed` | The project's tests cannot run or nothing passes on the current code, so nothing was changed. `failed_tests` and `test_output` show why. |

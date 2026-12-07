@@ -32,16 +32,15 @@ CLAUDE_ARGUMENTS = [
 OPENING_FENCE = re.compile(r"```[A-Za-z0-9_-]*")
 
 def describe_previous_attempt(feedback):
-    # Tells a retry why the previous answer was not accepted.
+    # Tells a retry what happened to the previous answer.
     if not feedback:
         return ""
 
     return (
-        "Your previous answer for this task was rejected:\n"
-        "<rejection>\n"
+        "About your previous answer for this task:\n"
+        "<previous_attempt>\n"
         f"{feedback}\n"
-        "</rejection>\n"
-        "Avoid that mistake this time.\n\n"
+        "</previous_attempt>\n\n"
     )
 
 def create_project_fix_prompt(file_path, source_code, issues, context, feedback=None):

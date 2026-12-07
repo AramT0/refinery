@@ -159,6 +159,7 @@ In both modes each fix is made with the files it imports and the files that impo
   - no_module_name: the file cannot be imported by name, so its tests cannot be checked.
   - max_files_per_run: the per-run file limit was reached; another run can continue.
   - file_too_large: the file is larger than the max_file_size_kb setting.
+  - left_unfixed: Claude left the file's remaining issues unfixed (by returning the file unchanged, or after an applied change and one follow-up try), because fixing them would change the behavior. Asking again would only push toward such a change, so they need a decision by hand. Name the remaining issues from the file's row.
   - test_generation_failed: the engine could not generate passing tests for the file.
 - Report the changed files when any.
 
@@ -179,7 +180,7 @@ In both modes each fix is made with the files it imports and the files that impo
 - Summarize rejected_candidates by file and reason in plain language:
   - llm_failed: no proposal could be produced.
   - invalid_syntax: the proposal was not valid Python.
-  - unchanged: the proposal did not change the file.
+  - unchanged: Claude returned the file unchanged, because its issues cannot be fixed without changing the behavior. The file is not asked again and is reported as left_unfixed.
   - api_break: the proposal removed or changed a name that other files use.
   - tests_failed / tests_failed_in_combination: tests failed with the proposal, alone or together with other proposals.
 - When rollbacks is greater than zero, explain that applied changes made the result worse and were restored from backup.

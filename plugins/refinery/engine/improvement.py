@@ -113,12 +113,39 @@ def is_too_large(file_path, config):
     # Very large files do not fit an LLM answer and are slow to review.
     return os.path.getsize(file_path) > config.get("max_file_size_kb", DEFAULT_MAX_FILE_SIZE_KB) * 1024
 
-def select_target_files(report, graph, config, project_root=None, only=None):
+def issue_keys(issues):
+    # Line numbers shift when a file changes, so an issue is known by
+    # its rule and message.
+    return {(issue["rule"], issue.get("message")) for issue in issues}
+
+def was_left_unfixed(path, report, attempted_issues):
+    """
+    True when an accepted change to the file kept issues that Claude had
+    already been asked to fix. Asking again would only push it toward a
+    change in behavior, which the prompt tells it to avoid.
+    """
+
+    if path not in attempted_issues:
+        return False
+
+    remaining = issue_keys(report["files"][path]["issues"])
+
+    return remaining <= issue_keys(attempted_issues[path])
+
+def select_target_files(
+    report, graph, config, project_root=None, only=None, attempted_issues=None, followed_up=None
+):
     """
     Chooses the failing files to improve in this attempt, lowest score
     first; with only, just those of them. Returns (targets, skipped);
     skipped explains why a failing file is not improved.
+    attempted_issues: path -> the issues sent with a change that was
+    applied (or answered unchanged) in an earlier attempt of this run.
+    followed_up: files that already had their one follow-up try.
     """
+
+    attempted_issues = attempted_issues or {}
+    followed_up = followed_up or set()
 
     targets = []
     skipped = {}
@@ -135,6 +162,8 @@ def select_target_files(report, graph, config, project_root=None, only=None):
             skipped[path] = "no_module_name"
         elif project_root is not None and is_too_large(resolve_project_path(project_root, path), config):
             skipped[path] = "file_too_large"
+        elif was_left_unfixed(path, report, attempted_issues) and path in followed_up:
+            skipped[path] = "left_unfixed"
         elif len(targets) >= config["max_files_per_run"]:
             skipped[path] = "max_files_per_run"
         else:
@@ -230,13 +259,22 @@ def generate_project_tests(project_root, project_files, path, graph, config):
 REJECTION_FEEDBACK = {
     "llm_failed": None,
     "invalid_syntax": "The answer was not valid Python.",
-    "unchanged": "The answer was the file unchanged. Fix the listed issues.",
+    # An unchanged file is not retried (see improve_project).
+    "unchanged": None,
     "tests_failed": "The project's tests failed with the changed file. Keep the behavior exactly the same.",
     "tests_failed_in_combination": (
         "The project's tests failed when this change was combined with the changes "
         "to other files. Keep the behavior exactly the same."
     )
 }
+
+# The one follow-up try for a file whose applied change left issues:
+# a missed issue gets a second chance, and "unchanged" stays allowed.
+FOLLOW_UP_FEEDBACK = (
+    "Your change was applied, but the issues in the quality report remain. "
+    "Fix those that can be fixed without changing the behavior. "
+    "If none of them can, return the file unchanged."
+)
 
 def describe_rejection(reason):
     if reason.startswith("api_break: "):
@@ -672,9 +710,15 @@ def improve_project(project_root, project_key, only=None):
         return result
 
     rejected_before = 0
+    # path -> issues sent with a change that was applied in this run
+    attempted_issues = {}
+    # Files that had their one follow-up try for issues left unfixed.
+    followed_up = set()
 
     while not is_done(report) and details["attempt"] < config["max_attempts"]:
-        targets, details["skipped"] = select_target_files(report, graph, config, project_root, only)
+        targets, details["skipped"] = select_target_files(
+            report, graph, config, project_root, only, attempted_issues, followed_up
+        )
 
         targets = prepare_attempt_targets(
             project_root,
@@ -709,11 +753,18 @@ def improve_project(project_root, project_key, only=None):
             f"asking Claude to fix {len(targets)} file(s)."
         )
 
-        # A file rejected in the previous attempt is told why.
-        feedback = {
-            path: get_retry_feedback(path, details["rejected"]) if path in last_rejected else None
-            for path in targets
-        }
+        # A file rejected in the previous attempt is told why; a file
+        # whose applied change left issues gets its one follow-up try.
+        feedback = {}
+
+        for path in targets:
+            if was_left_unfixed(path, report, attempted_issues):
+                feedback[path] = FOLLOW_UP_FEEDBACK
+                followed_up.add(path)
+            elif path in last_rejected:
+                feedback[path] = get_retry_feedback(path, details["rejected"])
+            else:
+                feedback[path] = None
 
         proposals = run_parallel(
             lambda path: create_candidate(project_root, path, report, graph, config, feedback[path]),
@@ -726,6 +777,12 @@ def improve_project(project_root, project_key, only=None):
                 details["rejected"].append({"path": path, "reason": reason})
             else:
                 candidates[path] = candidate_code
+
+            # Claude kept the file as it is: its issues cannot be fixed
+            # without changing behavior, so the file is not asked again.
+            if reason == "unchanged":
+                attempted_issues[path] = report["files"][path]["issues"]
+                followed_up.add(path)
 
         generated_test_overrides = dict(
             test for test in generated_tests.values() if test is not None
@@ -765,6 +822,8 @@ def improve_project(project_root, project_key, only=None):
             )
             return result
 
+        issues_sent = {path: report["files"][path]["issues"] for path in candidates}
+
         status, report, backup_path = apply_project_changes(
             project_root,
             project_key,
@@ -783,6 +842,8 @@ def improve_project(project_root, project_key, only=None):
 
         if status == "rolled_back":
             details["rollbacks"] += 1
+        else:
+            attempted_issues.update(issues_sent)
 
         project_files, graph = scan_project(project_root, config)
 

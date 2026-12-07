@@ -113,6 +113,31 @@ def test_targets_sorted_by_score(tmp_path):
     assert targets == ["shop/cart.py", "shop/pricing.py", "shop/report.py"]
     assert skipped == {}
 
+def test_file_left_unfixed_gets_one_follow_up(tmp_path):
+    _, graph = create_project(tmp_path)
+    report = create_report(INITIAL_SCORES)
+    # pricing.py was changed in an earlier attempt and kept the same issue.
+    attempted = {"shop/pricing.py": [{"rule": "python:S1481", "line": 9}]}
+
+    targets, _ = select_target_files(report, graph, CONFIG, attempted_issues=attempted)
+    assert "shop/pricing.py" in targets
+
+    targets, skipped = select_target_files(
+        report, graph, CONFIG, attempted_issues=attempted, followed_up={"shop/pricing.py"}
+    )
+    assert "shop/pricing.py" not in targets
+    assert skipped["shop/pricing.py"] == "left_unfixed"
+
+def test_file_with_a_new_issue_is_retried(tmp_path):
+    _, graph = create_project(tmp_path)
+    report = create_report(INITIAL_SCORES)
+    attempted = {"shop/pricing.py": [{"rule": "python:S1244", "line": 6}]}
+
+    targets, skipped = select_target_files(report, graph, CONFIG, attempted_issues=attempted)
+
+    assert "shop/pricing.py" in targets
+    assert "shop/pricing.py" not in skipped
+
 def test_max_files_per_run(tmp_path):
     _, graph = create_project(tmp_path)
 
@@ -445,6 +470,27 @@ def test_review_all_changes_reviews_files_with_tests(tmp_path):
     mock_generate.assert_not_called()
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
 
+def test_issue_left_unfixed_gets_one_follow_up_then_stops(tmp_path):
+    # cart.py is fixed; pricing.py is changed but keeps its issue. The
+    # follow-up answer is the file unchanged, so the run ends there.
+    after = {**TESTED_INITIAL_SCORES, "shop/cart.py": 100}
+
+    result, mock_llm, _, _, _ = run_improve_project(
+        tmp_path,
+        [CART_FIXED, PRICING_FIXED, PRICING_FIXED],
+        [create_report(TESTED_INITIAL_SCORES), create_report(after)],
+        config={**CONFIG, "max_attempts": 3}
+    )
+
+    assert result["status"] == "no_eligible_files"
+    assert result["attempts"] == 2
+    assert mock_llm.call_count == 3
+    assert "If none of them can, return the file unchanged." in mock_llm.call_args_list[2].args[0]
+
+    files = {file["path"]: file for file in result["files"]}
+    assert files["shop/pricing.py"]["changed"] is True
+    assert files["shop/pricing.py"]["skipped_reason"] == "left_unfixed"
+
 def test_improve_project_already_passed(tmp_path):
     passing_scores = {path: 100 for path in INITIAL_SCORES}
 
@@ -461,23 +507,42 @@ def test_improve_project_baseline_failed(tmp_path):
     mock_llm.assert_not_called()
 
 def test_improve_project_max_attempts(tmp_path):
-    # The LLM keeps returning unchanged code, so nothing is applied.
+    # The LLM keeps returning invalid code, so nothing is applied.
+    broken = "def broken(\n"
+
     result, mock_llm, _, _, project_root = run_improve_project(
         tmp_path,
-        [CART, PRICING, CART, PRICING],
+        [broken] * 4,
         [create_report(TESTED_INITIAL_SCORES)]
     )
 
     assert result["status"] == "max_attempts_reached"
     assert result["attempts"] == 2
     assert mock_llm.call_count == 4
-    assert {item["reason"] for item in result["rejected_candidates"]} == {"unchanged"}
+    assert {item["reason"] for item in result["rejected_candidates"]} == {"invalid_syntax"}
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
 
     # Only the second attempt's prompts say why the first was rejected.
     prompts = [call.args[0] for call in mock_llm.call_args_list]
-    assert ["was rejected" in prompt for prompt in prompts] == [False, False, True, True]
-    assert all("the file unchanged" in prompt for prompt in prompts[2:])
+    assert ["<previous_attempt>" in prompt for prompt in prompts] == [False, False, True, True]
+    assert all("not valid Python" in prompt for prompt in prompts[2:])
+
+def test_unchanged_file_is_not_asked_again(tmp_path):
+    # Claude keeps both files as they are: no retry presses for a change.
+    result, mock_llm, _, _, project_root = run_improve_project(
+        tmp_path,
+        [CART, PRICING],
+        [create_report(TESTED_INITIAL_SCORES)]
+    )
+
+    assert result["status"] == "no_eligible_files"
+    assert result["attempts"] == 1
+    assert mock_llm.call_count == 2
+
+    files = {file["path"]: file for file in result["files"]}
+    assert files["shop/cart.py"]["skipped_reason"] == "left_unfixed"
+    assert files["shop/pricing.py"]["skipped_reason"] == "left_unfixed"
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
 
 def test_generated_tests_failing_on_original_code_are_retried_with_output(tmp_path):
     failing_tests = REPORT_TESTS.replace("'ok'", "'wrong'")
