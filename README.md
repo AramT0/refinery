@@ -193,7 +193,7 @@ All other settings are read in three layers; later layers override earlier ones:
 | `install_project_dependencies` | true | Build a sandbox image with the project's dependencies |
 | `allow_known_test_failures` | true | Accept tests that already fail before any change, as long as no new test fails |
 | `sandbox` | | Docker image name and memory, CPU, process and build-time limits |
-| `log_level` | DEBUG | Logs go to stderr |
+| `log_level` | INFO | Logs go to stderr. Set `DEBUG` for more detail when looking into a problem. |
 
 ### Excluding files
 
