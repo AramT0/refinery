@@ -11,12 +11,12 @@ import hashlib
 import json
 import logging
 import os
-import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from config import get_data_dir
+from bootstrap import is_process_running
 
 logger = logging.getLogger(__name__)
 
@@ -24,40 +24,6 @@ LOCK_DIR = "locks"
 
 class ProjectBusyError(RuntimeError):
     pass
-
-def is_process_running(pid):
-    if pid == os.getpid():
-        return True
-
-    if sys.platform == "win32":
-        # os.kill(pid, 0) would terminate the process on Windows,
-        # so the process is looked up through the Windows API instead.
-        import ctypes
-
-        process_query_limited_information = 0x1000
-        still_active = 259
-
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
-
-        if not handle:
-            return False
-
-        try:
-            exit_code = ctypes.c_ulong()
-            kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
-            return exit_code.value == still_active
-        finally:
-            kernel32.CloseHandle(handle)
-
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-
-    return True
 
 def get_lock_path(project_root):
     key = hashlib.sha256(str(Path(project_root).resolve()).lower().encode("utf-8")).hexdigest()[:24]
