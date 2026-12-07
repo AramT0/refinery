@@ -9,6 +9,7 @@ import subprocess
 import sys
 import uuid
 import config
+from bootstrap import MINIMUM_PYTHON
 from sonar import get_scanner_path
 from config import (
     SetupError,
@@ -23,8 +24,6 @@ from sonar import sonar_get
 
 logger = logging.getLogger(__name__)
 
-MIN_PYTHON = (3, 11)
-
 def check(name, function):
     """Runs one check. Returns {"name", "ok", "detail"}; never raises."""
 
@@ -38,9 +37,11 @@ def check(name, function):
         return {"name": name, "ok": False, "detail": f"{type(error).__name__}: {error}"}
 
 def check_python():
-    if sys.version_info < MIN_PYTHON:
+    # bootstrap.py already refuses an older Python before the server
+    # starts; this check keeps the two from disagreeing.
+    if sys.version_info < MINIMUM_PYTHON:
         raise SetupError(
-            f"Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]} or newer is required; "
+            f"Python {'.'.join(map(str, MINIMUM_PYTHON))} or newer is required; "
             f"the MCP server runs on {sys.version.split()[0]}."
         )
 
