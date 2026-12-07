@@ -164,7 +164,7 @@ Each stage is its own release and leaves Refinery working.
 | 3 | **JavaScript/TypeScript improvement.** Syntax check, Node.js sandbox image, test runner, JUnit results, Jest/Vitest test generation, and the import graph and public API check with tree-sitter (ES modules and CommonJS, `tsconfig` paths). All of it comes at once: since 3.0, `improve_code` runs the project workflow limited to one file, which finds a file's tests through the import graph. | `/refinery:improve` works on JS/TS files and projects, with the same safety as Python. | Large |
 | 4 | **Mixed projects.** Several languages in one run. | One run covers a repository with Python and JS. | Medium |
 
-Versions: stage 1 is 3.2 (no visible change). Stage 2 is 4.0, because Refinery is no longer Python-only.
+Versions: stage 1 is a minor version such as 3.3 (no visible change). Stage 2 is 4.0, because Refinery is no longer Python-only.
 
 ### 6.1 Stage 1 in detail (the refactor)
 

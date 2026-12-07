@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 3.2.0 (2026-12-08)
+
+Easier SonarQube setup, a model setting for the engine's Claude calls, and safer fixes. No tool arguments changed.
 
 ### Added
 - **`review_all_changes` setting.** When `true`, every change set is returned for review (`review_required`), also for files that have tests. Default `false`.
@@ -11,7 +13,7 @@
 - **The engine's Claude calls use Sonnet by default.** The new `llm_model` setting picks the model (`haiku`, `sonnet`, `opus` or a full name); `null` uses Claude Code's default model, which is what earlier versions did.
 - **Fixes must keep behavior for every input.** The fix prompt says the behavior must stay the same also for inputs no test covers, and that an issue is better left unfixed than fixed with a change in behavior. A run on the shop sample showed why: a fix cleared a float equality issue by also changing what a negative discount rate does, and the tests did not notice.
 - **No pushing on issues left unfixed.** When a file's change was applied but its remaining issues are ones Claude was already asked to fix, it gets one follow-up try that allows returning the file unchanged (a missed safe fix gets a second chance). When Claude returns a file unchanged, or after that follow-up, the file is not sent again; it is reported with `skipped_reason` `left_unfixed`. Some issues cannot be fixed without changing behavior (for example an exact float comparison that decides whether a whole-number price stays whole), and asking again would only push toward such a change.
-- **Retries say what went wrong.** When a fix is rejected (not valid Python, unchanged, a broken name other files use, failing tests), the next attempt's prompt says why. When generated tests are unusable or fail on the original code, the next try gets the reason and the end of the pytest output.
+- **Retries say what went wrong.** When a fix is rejected (not valid Python, a broken name other files use, failing tests), the next attempt's prompt says why. When generated tests are unusable or fail on the original code, the next try gets the reason and the end of the pytest output.
 - **`log_level` defaults to `INFO`** instead of `DEBUG`, so logs stay short. Set `DEBUG` in `config.json` when looking into a problem.
 
 ## 3.1.0 (2026-12-07)
