@@ -151,6 +151,8 @@ Set `REFINERY_HOME` to use another folder.
 - **Backups:** `backups/<project>/score_<n>.<timestamp>/` for every change set (with a `manifest.json` of file hashes). Single file backups in `backups/<project>/files/`, made before 3.0, can still be listed and restored. Use `list_backups` and `restore_backup` to undo a change. A restore first backs up the current files.
 - **Reports:** `reports/<project>/`; project reports are in the `_project` subfolder. Every run writes its own file.
 
+Refinery never deletes reports or backups by itself. Delete old ones by hand when you no longer need them, for example a project's whole `reports/<project>/` folder; delete a backup only if you will not want to undo that change.
+
 ## Configuration
 
 The SonarQube token and server address come only from the plugin settings (`/plugin` → refinery → Configure), which pass them to the engine as `SONAR_TOKEN` and `SONAR_HOST_URL`. The address defaults to `http://localhost:9000`.

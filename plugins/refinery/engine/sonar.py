@@ -75,8 +75,8 @@ def run_sonar_scan(
     tests=None
 ):
     """
-    sources: one absolute path (v1.0) or a list of paths relative to
-    project_root (v2.0).
+    sources: one absolute path (analyze_code) or a list of paths relative
+    to project_root (project analysis).
     tests: optional list of test file paths. Test files are analyzed with
     test rules, so they are not reported as source code issues.
     Returns the URL of the SonarQube task that processes the analysis.

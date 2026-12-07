@@ -8,7 +8,7 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-# Real integration check of the review flow (v2.0):
+# Real integration check of the review flow:
 #   improve_project -> review_required -> apply_approved_changes
 # The sample project has an untested module (shop/receipt.py), so
 # improve_project generates tests for it and asks for a review.
