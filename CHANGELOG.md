@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 3.1.0 (2026-12-07)
+
+Project data moves into the project; the engine no longer picks a folder per operating system.
 
 ### Changed
 - **Project data lives in the project.** Reports, backups and the run lock are kept in `<project>/.refinery/`. A `.gitignore` inside keeps the folder out of git, and Refinery never writes through a `.refinery` that is a link. Your `config.json`, proposals waiting for review and the scanner's work files are kept in the plugin's data folder, which Claude Code chooses. The engine no longer picks a folder per operating system.
