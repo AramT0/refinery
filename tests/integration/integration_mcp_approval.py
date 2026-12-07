@@ -77,8 +77,8 @@ async def test_real_approval():
 
     server_params = StdioServerParameters(
         command=sys.executable,
-        args=[str(project_root / "mcp_server.py")],
-        cwd=str(project_root),
+        args=[str(paths.ENGINE_ROOT / "mcp_server.py")],
+        cwd=str(paths.ENGINE_ROOT),
         env=os.environ.copy()
     )
 
