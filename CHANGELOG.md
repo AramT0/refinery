@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.3.1 (2026-12-08)
 
 Fixes from trial runs on real open-source projects. No settings or tool arguments changed.
 
