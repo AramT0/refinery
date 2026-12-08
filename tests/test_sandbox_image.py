@@ -30,6 +30,8 @@ def write(root, relative_path, content):
     ("./local-package", None),
     ("pkg @ https://example.com/pkg.whl", None),
     ("pkg @ file:///tmp/pkg", None),
+    ("requests; python_version>'3'\r--extra-index-url https://example.com/simple", None),
+    ("requests; python_version>'3'\x85--index-url https://example.com/simple", None),
 ])
 def test_clean_requirement(line, expected):
     assert clean_requirement(line) == expected

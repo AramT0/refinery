@@ -491,6 +491,38 @@ def test_issue_left_unfixed_gets_one_follow_up_then_stops(tmp_path):
     assert files["shop/pricing.py"]["changed"] is True
     assert files["shop/pricing.py"]["skipped_reason"] == "left_unfixed"
 
+def test_follow_up_not_used_up_when_claude_fails(tmp_path):
+    # The follow-up call for pricing.py times out, so the next attempt
+    # tries the follow-up again instead of skipping the file.
+    after = {**TESTED_INITIAL_SCORES, "shop/cart.py": 100}
+    timeout = subprocess.TimeoutExpired(cmd="claude", timeout=120)
+
+    result, mock_llm, _, _, _ = run_improve_project(
+        tmp_path,
+        [CART_FIXED, PRICING_FIXED, timeout, PRICING_FIXED],
+        [create_report(TESTED_INITIAL_SCORES), create_report(after)],
+        config={**CONFIG, "max_attempts": 3}
+    )
+
+    assert mock_llm.call_count == 4
+    assert "If none of them can, return the file unchanged." in mock_llm.call_args_list[3].args[0]
+
+def test_rolled_back_change_retried_with_reason(tmp_path):
+    initial = create_report(TESTED_INITIAL_SCORES)
+    worse = create_report(TESTED_INITIAL_SCORES, penalty=999)
+
+    result, mock_llm, _, _, _ = run_improve_project(
+        tmp_path,
+        [CART_FIXED, PRICING_FIXED] * 2,
+        [initial, worse, initial, worse, initial]
+    )
+
+    assert result["rollbacks"] == 2
+    assert {item["reason"] for item in result["rejected_candidates"]} == {"score_worse"}
+
+    prompts = [call.args[0] for call in mock_llm.call_args_list]
+    assert ["made the quality report worse" in prompt for prompt in prompts] == [False, False, True, True]
+
 def test_improve_project_already_passed(tmp_path):
     passing_scores = {path: 100 for path in INITIAL_SCORES}
 

@@ -52,6 +52,11 @@ REQUIREMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*+\s*+(?:\[[A-Za-z0-
 def clean_requirement(line):
     """Returns a usable requirement, or None for comments, options and local paths."""
 
+    # pip splits lines on "\r" and other line breaks too, so a hidden one
+    # could start an option line such as "--extra-index-url".
+    if len(line.splitlines()) > 1:
+        return None
+
     line = line.split(" #", 1)[0].strip()
 
     if not line or line.startswith("#") or line.startswith("-"):
