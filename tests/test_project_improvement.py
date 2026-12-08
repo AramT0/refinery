@@ -10,6 +10,8 @@ from improvement import (
     select_passing_candidates,
     apply_project_changes,
     prepare_attempt_targets,
+    find_removed_comments,
+    describe_rejection,
     improve_project
 )
 
@@ -189,6 +191,36 @@ def test_candidate_checks(tmp_path, llm_response, expected_reason):
 
     assert reason == expected_reason
     assert (candidate is None) == (expected_reason is not None)
+
+HEADER = "# Copyright (C) the authors\n# Released under the BSD License\n\n"
+
+@pytest.mark.parametrize("llm_response, expected_reason", [
+    # The header is not near the issue on line 4 (6 with the header).
+    (PRICING_FIXED, "comments_removed: # Copyright (C) the authors; # Released under the BSD License"),
+    (HEADER + PRICING_FIXED, None),
+])
+def test_candidate_must_keep_comments(tmp_path, llm_response, expected_reason):
+    _, graph = create_project(tmp_path)
+    (tmp_path / "shop/pricing.py").write_text(HEADER + PRICING, encoding="utf-8")
+    report = create_report(INITIAL_SCORES)
+    report["files"]["shop/pricing.py"]["issues"] = [{"rule": "python:S1481", "line": 6}]
+
+    with patch("improvement.call_llm", return_value=llm_response):
+        _, reason = create_candidate(tmp_path, "shop/pricing.py", report, graph, CONFIG)
+
+    assert reason == expected_reason
+
+def test_comment_next_to_an_issue_may_go():
+    source = "x = 1\n# TODO: remove\ny = 2\n"
+    issues = [{"rule": "python:S1135", "line": 2}]
+
+    assert find_removed_comments(source, "x = 1\ny = 2\n", issues) == []
+    assert find_removed_comments(source, "x = 1\ny = 2\n", []) == ["# TODO: remove"]
+
+def test_rejection_for_removed_comments_explained():
+    feedback = describe_rejection("comments_removed: # Copyright")
+
+    assert "# Copyright" in feedback and "license" in feedback
 
 def test_candidate_llm_failure(tmp_path):
     _, graph = create_project(tmp_path)

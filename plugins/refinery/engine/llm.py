@@ -76,6 +76,8 @@ def create_project_fix_prompt(file_path, source_code, issues, context, feedback=
         "Other project files depend on this file: keep every name listed as "
         "used by other files, with exactly the same signature.\n"
         "Do not apply any unnecessary changes to the source code.\n"
+        "Keep every comment, including license and copyright headers, unless a "
+        "reported issue is about it.\n"
         "Return only the complete corrected source code of this file.\n"
         "Do not include explanations or Markdown code fences."
     )

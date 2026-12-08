@@ -45,7 +45,8 @@ def run_approval(
     analysis_results=None,
     edit=None,
     review_id=None,
-    config=CONFIG
+    config=CONFIG,
+    collected=None
 ):
     project_root = tmp_path / "project"
     create_project(project_root)
@@ -63,6 +64,10 @@ def run_approval(
             "approval.run_project_tests",
             side_effect=tests_pass if callable(tests_pass) else lambda *args: tests_pass
         ) as mock_tests,
+        patch(
+            "approval.collect_test_files",
+            side_effect=collected or (lambda root, files, timeout, sandbox: set(files.test_files))
+        ),
         patch("approval.run_project_analysis", return_value=create_report(INITIAL_SCORES)),
         patch(
             "improvement.run_project_analysis",
@@ -119,6 +124,28 @@ def test_saved_tests_removed_when_the_suite_fails_with_them(tmp_path):
     assert "not saved" in result["saved_tests_note"]
     assert not (project_root / "tests/test_shop_report.py").exists()
     assert (project_root / "shop/report.py").read_text(encoding="utf-8") == REPORT_FIXED
+
+def test_saved_tests_removed_when_pytest_does_not_collect_them(tmp_path):
+    # The project's pytest settings only collect tests/test_cart.py, as
+    # with a testpaths that leaves out the folder the tests were saved in.
+    result, mock_tests, project_root = run_approval(
+        tmp_path,
+        config=SAVE_CONFIG,
+        collected=lambda root, files, timeout, sandbox: {"tests/test_cart.py"}
+    )
+
+    assert result["status"] == "completed"
+    assert result["saved_tests"] == []
+    assert "do not collect" in result["saved_tests_note"]
+    assert not (project_root / "tests/test_shop_report.py").exists()
+
+def test_tests_saved_where_pytest_collects():
+    from approval import choose_test_folder
+
+    # bench/ holds more test files, but pytest only collects pkg/tests.
+    assert choose_test_folder({"pkg/tests/test_a.py"}) == "pkg/tests"
+    assert choose_test_folder(["bench/test_a.py", "bench/test_b.py", "pkg/tests/test_a.py"]) == "bench"
+    assert choose_test_folder([]) == "tests"
 
 def test_nothing_applied_when_a_file_changed(tmp_path):
     def edit(project_root):

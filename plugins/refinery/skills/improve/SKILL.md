@@ -184,6 +184,7 @@ In both modes each fix is made with the files it imports and the files that impo
   - api_break: the proposal removed or changed a name that other files use.
   - tests_failed / tests_failed_in_combination: tests failed with the proposal, alone or together with other proposals.
   - score_worse: the change was applied but made the quality report worse, so it was rolled back.
+  - comments_removed: the proposal deleted comments that no reported issue is about, such as a license header.
 - When rollbacks is greater than zero, explain that applied changes made the result worse and were restored from backup.
 
 #### Errors and Unknown Statuses

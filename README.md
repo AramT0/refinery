@@ -251,8 +251,8 @@ For a file without tests, Refinery writes tests that describe what the code does
 
 With `save_generated_tests` set to `true` in your `config.json`, the tests of an approved change set are saved once the changes are applied:
 
-- They go into the folder that holds most of the project's tests (`tests/` when there are none), with names such as `test_shop_report.py`. An existing file is never overwritten; a number is added instead.
-- The project's test suite then runs once more with them, as the project configures it. If they fail there, for example because the project's pytest settings differ, they are removed again and the result says why (`saved_tests_note`). The applied fixes stay.
+- They go into the folder that holds most of the tests the project's pytest collects (`tests/` when there are none), with names such as `test_shop_report.py`. An existing file is never overwritten; a number is added instead.
+- The project's test suite then runs once more with them, as the project configures it. If they fail there, for example because the project's pytest settings differ, or if pytest does not collect them there (for example because of a `testpaths` setting), they are removed again and the result says why (`saved_tests_note`). The applied fixes stay.
 - From then on the file has tests, so later fixes to it are checked and written without a review step, like any file with tests.
 
 Saved tests are ordinary files: read them, keep what is useful, and commit them with the fix.

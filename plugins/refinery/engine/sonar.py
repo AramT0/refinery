@@ -6,8 +6,10 @@ import logging
 import sysconfig
 import shutil
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
+from bootstrap import acquire_lock, SetupFailed
 from config import get_data_dir, SetupError
 from reporting import get_project_folder_name
 from file_manager import resolve_project_path
@@ -20,6 +22,7 @@ MAX_ISSUES = 10000
 # The first scan downloads a Java runtime, so the limit is generous. It
 # only stops a hung scanner from holding the project's run lock forever.
 SCAN_TIMEOUT = 1800
+SCAN_LOCK_NAME = "scan.lock"
 
 def to_relative_paths(paths, project_root):
     """Accepts one path or a list; absolute paths must be inside project_root."""
@@ -138,15 +141,16 @@ def run_sonar_scan(
             command += ["--sonar-tests", ",".join(test_paths)]
 
         try:
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=True,
-                timeout=SCAN_TIMEOUT
-            )
+            with scan_lock():
+                result = subprocess.run(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    check=True,
+                    timeout=SCAN_TIMEOUT
+                )
         except subprocess.TimeoutExpired as error:
             raise SetupError(
                 f"SonarScanner did not finish within {SCAN_TIMEOUT} seconds. "
@@ -169,6 +173,34 @@ def run_sonar_scan(
     )
 
     return get_task_url(metadata_path, base_url)
+
+@contextmanager
+def scan_lock():
+    """
+    One scanner run at a time for all projects. Every scan unpacks the
+    scanner's Java runtime into the same cache folder (~/.sonar/cache),
+    and two scans that start together can fail there ("Failed to prepare
+    unzip directory"). The project run lock only keeps runs on the same
+    project apart.
+    """
+
+    lock_path = get_data_dir() / SCANNER_WORK_DIR / SCAN_LOCK_NAME
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+    try:
+        acquire_lock(
+            lock_path,
+            SCAN_TIMEOUT,
+            f"Waited {SCAN_TIMEOUT} seconds for another SonarQube scan to finish. "
+            f"Try again later. If no scan is running, delete {lock_path}."
+        )
+    except SetupFailed as error:
+        raise SetupError(str(error)) from error
+
+    try:
+        yield
+    finally:
+        lock_path.unlink(missing_ok=True)
 
 def redact(text):
     # The token must never appear in logs or error messages.

@@ -4,6 +4,7 @@ read-only file system, limited memory/CPU/processes, no Linux capabilities.
 """
 
 import os
+import re
 import subprocess
 import shutil
 import tempfile
@@ -152,7 +153,9 @@ def execute_container(command, container_name, test_timeout, sandbox_config):
                 f"{result.stderr}"
             )
 
-        output = result.stdout or ""
+        # pytest writes errors that stop it before any test runs (e.g. a
+        # conftest.py it cannot load) to stderr, so both are kept.
+        output = (result.stdout or "") + (result.stderr or "")
         failed_tests, passed_count = parse_pytest_output(output)
 
         return TestRun(result.returncode, output, failed_tests, passed_count)
@@ -337,6 +340,26 @@ def run_pytest(temp_dir, project_root, pytest_args, test_timeout, sandbox_config
     run.ok = judge_run(run, no_tests_ok, known_failures)
 
     return run
+
+# "tests/test_x.py::test_y" (pytest -q --collect-only) or "tests/test_x.py: 3"
+# (when the project's addopts already add a -q).
+COLLECTED_LINE = re.compile(r"^([^\s:]+\.py)(?:::|: \d+$)")
+
+def collect_test_files(project_root, project_files, test_timeout, sandbox_config):
+    """
+    The test files that the project's own pytest settings (testpaths,
+    python_files) collect, as pytest --collect-only lists them.
+    """
+
+    with sandbox_directory() as temp_dir:
+        copy_project(project_root, project_files, {}, temp_dir)
+        run = run_pytest(temp_dir, project_root, ["--collect-only", "-q"], test_timeout, sandbox_config, no_tests_ok=True)
+
+    return {
+        match.group(1)
+        for match in map(COLLECTED_LINE.match, run.output.splitlines())
+        if match
+    }
 
 def with_known_failures(config, known_failures):
     """

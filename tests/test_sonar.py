@@ -242,3 +242,26 @@ def test_scan_stops_when_sonarqube_unreachable(project):
         run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
 
     mock_run.assert_not_called()
+
+def test_scan_lock_released_after_scan(project, data_dir):
+    run_scan(project, ["shop/cart.py"])
+
+    assert not list(data_dir.rglob("scan.lock"))
+
+def test_scan_waits_for_a_running_scan(project, data_dir, monkeypatch):
+    # Another engine process is scanning: the lock holds a live pid.
+    lock_path = data_dir / "scannerwork" / "scan.lock"
+    lock_path.parent.mkdir(parents=True)
+    lock_path.write_text("12345", encoding="utf-8")
+    monkeypatch.setattr("bootstrap.is_process_running", lambda pid: True)
+    monkeypatch.setattr("sonar.SCAN_TIMEOUT", 0)
+
+    with (
+        patch("sonar.sonar_get"),
+        patch("sonar.subprocess.run") as mock_run,
+        pytest.raises(SetupError, match="another SonarQube scan"),
+    ):
+        run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
+
+    mock_run.assert_not_called()
+    assert lock_path.read_text(encoding="utf-8") == "12345"

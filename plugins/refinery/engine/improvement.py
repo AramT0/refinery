@@ -4,7 +4,10 @@ attempts, candidate validation and safe application with rollback.
 improve_code runs the same workflow for a single file of the project.
 """
 
+import io
 import logging
+import tokenize
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from progress import report_progress
 import os
@@ -281,6 +284,13 @@ FOLLOW_UP_FEEDBACK = (
 )
 
 def describe_rejection(reason):
+    if reason.startswith("comments_removed: "):
+        return (
+            "The answer removed comments that no reported issue is about: "
+            + reason[len("comments_removed: "):]
+            + ". Keep every comment, including license and copyright headers."
+        )
+
     if reason.startswith("api_break: "):
         return (
             "The answer changed names that other project files use: "
@@ -337,7 +347,52 @@ def create_candidate(project_root, path, report, graph, config, feedback=None):
     except LLM_ERRORS:
         return None, "llm_failed"
 
-    return check_candidate(source_code, candidate_code, path, graph)
+    candidate_code, reason = check_candidate(source_code, candidate_code, path, graph)
+
+    if reason is None:
+        removed = find_removed_comments(source_code, candidate_code, report["files"][path]["issues"])
+
+        if removed:
+            logger.warning("Candidate for %s removes comments: %s", path, removed)
+            return None, "comments_removed: " + "; ".join(removed[:3])
+
+    return candidate_code, reason
+
+def get_comments(source_code):
+    """(line, text) of every comment in the code."""
+
+    try:
+        return [
+            (token.start[0], token.string.strip())
+            for token in tokenize.generate_tokens(io.StringIO(source_code).readline)
+            if token.type == tokenize.COMMENT
+        ]
+    except (tokenize.TokenError, SyntaxError):
+        return []
+
+def find_removed_comments(source_code, candidate_code, issues):
+    """
+    Comments of the original that the candidate drops. Tests and SonarQube
+    never see comments, so a dropped license header would otherwise be
+    applied unnoticed. A comment next to a reported issue may go (e.g. a
+    TODO the issue is about), and so may any comment when the file has
+    commented-out code to remove (S125), whose block spans many lines.
+    """
+
+    if any(issue["rule"] == "python:S125" for issue in issues):
+        return []
+
+    issue_lines = [issue["line"] for issue in issues if issue.get("line")]
+    remaining = Counter(text for _, text in get_comments(candidate_code))
+    removed = []
+
+    for line, text in get_comments(source_code):
+        if remaining[text] > 0:
+            remaining[text] -= 1
+        elif not any(abs(line - issue_line) <= 1 for issue_line in issue_lines):
+            removed.append(text)
+
+    return removed
 
 def check_candidate(source_code, candidate_code, path, graph):
     """
