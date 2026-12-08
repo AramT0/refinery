@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.3.0 (2026-12-08)
 
 ### Added
 - **`save_generated_tests` setting.** When `true`, the generated tests of a change set you approved are saved into the project once the changes are applied: next to the project's own tests, never over an existing file. The project's suite then runs once with them under its own pytest settings; if they fail there, they are removed again. Later fixes to that file are then checked by those tests without a review step. Default `false`. `apply_approved_changes` returns the new fields `saved_tests` and `saved_tests_note`.
