@@ -32,8 +32,8 @@ PYTEST_SOME_FAILED = 1
 FAILED_PREFIXES = ("FAILED ", "ERROR ")
 FAILED_REASON = " - "
 
-# Generated tests live here in the sandbox copy; they are never written
-# into the user's project.
+# Generated tests live here in the sandbox copy. Only approval.py may save
+# approved ones into the project, and never into this folder.
 GENERATED_TESTS_DIR = "tests_generated"
 
 # Non-Python files (test fixtures, data) are copied up to these sizes.

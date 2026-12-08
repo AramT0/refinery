@@ -153,8 +153,8 @@ def apply_change_set(changes, generated_tests, project_key, project_root):
     """
     Every check is repeated before anything is written, because the
     project may have changed since the review, and all files are applied
-    together or not at all. Generated tests are only used for validation;
-    they are not saved into the project.
+    together or not at all. Generated tests are used for validation and
+    are saved into the project only with the save_generated_tests setting.
     """
 
     # The change set came from improve_project, which may have run with
