@@ -18,6 +18,9 @@ logger = logging.getLogger(__name__)
 SCANNER_WORK_DIR = "scannerwork"
 ISSUES_PAGE_SIZE = 500
 MAX_ISSUES = 10000
+# The first scan downloads a Java runtime, so the limit is generous. It
+# only stops a hung scanner from holding the project's run lock forever.
+SCAN_TIMEOUT = 1800
 
 def to_relative_paths(paths, project_root):
     """Accepts one path or a list; absolute paths must be inside project_root."""
@@ -142,8 +145,14 @@ def run_sonar_scan(
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                check=True
+                check=True,
+                timeout=SCAN_TIMEOUT
             )
+        except subprocess.TimeoutExpired as error:
+            raise SetupError(
+                f"SonarScanner did not finish within {SCAN_TIMEOUT} seconds. "
+                "Check that SonarQube is running, then try again."
+            ) from error
         except subprocess.CalledProcessError as error:
             logger.error("SonarScanner failed: %s", error)
             logger.error("Scanner stdout:\n%s", redact(error.stdout))

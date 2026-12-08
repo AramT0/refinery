@@ -35,7 +35,9 @@ mcp = MCPServer("Python Code Analyzer")
 
 # Errors whose message tells the user what to do. The MCP library hides
 # the message of any other exception, so these are passed on as ToolError.
-USER_ERRORS = (SetupError, ProjectBusyError, BackupError, ValueError, FileNotFoundError)
+# RuntimeError and TimeoutError cover Docker stopping during a run, a failed
+# or slow SonarQube analysis and a restore that could not be verified.
+USER_ERRORS = (SetupError, ProjectBusyError, BackupError, ValueError, FileNotFoundError, RuntimeError, TimeoutError)
 
 def user_errors(function):
     @functools.wraps(function)

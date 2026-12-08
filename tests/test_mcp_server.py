@@ -269,3 +269,13 @@ def test_unexpected_errors_stay_generic(tmp_path):
         pytest.raises(KeyError)
     ):
         analyze_project(project_root=str(tmp_path.resolve()), project_key="shop")
+
+def test_runtime_errors_reach_the_user(tmp_path):
+    # Docker stopping or a failed analysis must not end as a bare "Error executing tool".
+    from mcp_server import analyze_project
+
+    with (
+        patch("mcp_server.run_project_analysis", side_effect=RuntimeError("Unexpected sandbox return code: 125")),
+        pytest.raises(ToolError, match="sandbox return code")
+    ):
+        analyze_project(project_root=str(tmp_path.resolve()), project_key="shop")

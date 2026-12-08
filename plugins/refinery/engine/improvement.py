@@ -265,6 +265,10 @@ REJECTION_FEEDBACK = {
     "tests_failed_in_combination": (
         "The project's tests failed when this change was combined with the changes "
         "to other files. Keep the behavior exactly the same."
+    ),
+    "score_worse": (
+        "The change was applied, but it made the quality report worse, so it was "
+        "undone. Fix the issues without adding new ones."
     )
 }
 
@@ -760,7 +764,6 @@ def improve_project(project_root, project_key, only=None):
         for path in targets:
             if was_left_unfixed(path, report, attempted_issues):
                 feedback[path] = FOLLOW_UP_FEEDBACK
-                followed_up.add(path)
             elif path in last_rejected:
                 feedback[path] = get_retry_feedback(path, details["rejected"])
             else:
@@ -777,6 +780,10 @@ def improve_project(project_root, project_key, only=None):
                 details["rejected"].append({"path": path, "reason": reason})
             else:
                 candidates[path] = candidate_code
+
+            # The follow-up counts as used only when Claude answered.
+            if feedback[path] == FOLLOW_UP_FEEDBACK and reason != "llm_failed":
+                followed_up.add(path)
 
             # Claude kept the file as it is: its issues cannot be fixed
             # without changing behavior, so the file is not asked again.
@@ -842,6 +849,8 @@ def improve_project(project_root, project_key, only=None):
 
         if status == "rolled_back":
             details["rollbacks"] += 1
+            # The next attempt tells Claude why its change was undone.
+            details["rejected"] += [{"path": path, "reason": "score_worse"} for path in sorted(candidates)]
         else:
             attempted_issues.update(issues_sent)
 

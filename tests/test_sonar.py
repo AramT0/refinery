@@ -219,6 +219,20 @@ def test_scanner_failure_explained(project, monkeypatch):
     assert "SonarScanner failed" in str(raised.value)
     assert "squ_secret123" not in str(raised.value)
 
+def test_hung_scanner_stopped(project):
+    import subprocess
+    timeout = subprocess.TimeoutExpired(cmd="pysonar", timeout=1800)
+
+    with (
+        patch("sonar.sonar_get"),
+        patch("sonar.Path.is_file", return_value=True),
+        patch("sonar.subprocess.run", side_effect=timeout) as mock_run,
+        pytest.raises(SetupError, match="did not finish")
+    ):
+        run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
+
+    assert mock_run.call_args.kwargs["timeout"] > 0
+
 def test_scan_stops_when_sonarqube_unreachable(project):
     with (
         patch("sonar.requests.get", side_effect=requests.exceptions.ConnectionError("refused")),
