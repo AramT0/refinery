@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.2.1 (2026-12-08)
+
+Fixes from a review of the whole repository. No settings or tool arguments changed.
+
+### Fixed
+- **Sandbox dependencies can no longer bring their own package server.** A dependency string in `pyproject.toml` with a hidden line break (such as `\r`) could add an option line like `--extra-index-url` to the sandbox's pip install. Such strings are now skipped, so packages only come from the default package index, as documented.
+- **A hung SonarScanner no longer blocks the project.** The scanner is stopped after 30 minutes with a clear message. Before, it could wait forever while holding the project's run lock, and every later call said the project was busy.
+- **Errors explain themselves.** Docker stopping during a run, a failed or slow SonarQube analysis and a restore that could not be verified now show their message instead of a bare "Error executing tool".
+- **A rolled-back change is retried with the reason.** When applied changes made the quality report worse, the next attempt's prompt says so, instead of asking the same question again. Such files are listed in `rejected_candidates` with the new reason `score_worse`.
+- **A follow-up that never reached Claude is not counted.** When the follow-up call for a file failed (for example a timeout), the file was reported as `left_unfixed` without Claude having been asked. It now gets its follow-up in the next attempt.
+
 ## 3.2.0 (2026-12-08)
 
 Easier SonarQube setup, a model setting for the engine's Claude calls, and safer fixes. No tool arguments changed.

@@ -1,6 +1,6 @@
 {
     "name": "refinery",
-    "version": "3.2.0",
+    "version": "3.2.1",
     "description": "Refinery: Analyze Python code with SonarQube and improve it with Claude, checked by the project's tests in a Docker sandbox, for a single file or a whole project with its linked files.",
     "author": {
         "name": "AramT0"
