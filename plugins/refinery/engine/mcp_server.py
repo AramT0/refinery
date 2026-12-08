@@ -277,7 +277,9 @@ def apply_approved_changes(
     passed back. An unknown id or one from another project is refused
     (status review_mismatch). All checks are repeated before writing,
     and all files are applied together or not at all. Generated tests
-    are not saved to the project. This tool may modify source files.
+    are saved to the project only when the user's save_generated_tests
+    setting is on (see saved_tests in the result). This tool may modify
+    source files.
 
     Args:
         project_root: Absolute path to the project directory.

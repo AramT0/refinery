@@ -9,6 +9,7 @@ from improvement import (
     create_candidate,
     select_passing_candidates,
     apply_project_changes,
+    prepare_attempt_targets,
     improve_project
 )
 
@@ -590,6 +591,26 @@ def test_generated_tests_failing_on_original_code_are_retried_with_output(tmp_pa
     feedback = mock_generate.call_args_list[1].args[4]
     assert "failed when run against the original code" in feedback
     assert "1 failed" in feedback
+
+def test_generated_test_paths_unique_within_a_run(tmp_path):
+    # "shop.checkout" and "shop_checkout" both map to test_shop_checkout.py.
+    for relative_path in ("shop/__init__.py", "shop/checkout.py", "shop_checkout.py"):
+        (tmp_path / relative_path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / relative_path).write_text("def f():\n    return 1\n", encoding="utf-8")
+
+    project_files, graph = scan_project(tmp_path, CONFIG)
+    targets = ["shop/checkout.py", "shop_checkout.py"]
+    details = {"test_origins": {}, "skipped": {}}
+    generated_tests = {}
+
+    with patch(
+        "improvement.generate_project_tests",
+        side_effect=lambda root, files, path, graph, config, test_path: (test_path, "")
+    ):
+        ready = prepare_attempt_targets(tmp_path, project_files, graph, targets, CONFIG, details, generated_tests)
+
+    assert ready == targets
+    assert len({test[0] for test in generated_tests.values()}) == 2
 
 
 # ---------------------------------------------------------------------

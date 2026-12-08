@@ -11,6 +11,10 @@
 - **The project path is checked before the run lock is taken,** so a relative path no longer creates a `.refinery` folder next to the engine.
 - **The "project is busy" message names the lock file,** so a lock left behind by a crash can be removed by hand.
 
+### Fixed
+- **Two files no longer share one generated test file.** Modules such as `shop.checkout` and `shop_checkout` both got `test_shop_checkout.py`, so one file's tests silently replaced the other's and the approval was then refused.
+- **The `apply_approved_changes` tool description** no longer says generated tests are never saved; they are saved when `save_generated_tests` is on.
+
 ## 3.2.1 (2026-12-08)
 
 Fixes from a review of the whole repository. No settings or tool arguments changed.

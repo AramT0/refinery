@@ -180,29 +180,30 @@ def get_test_origin(path, graph):
 
     return "generated"
 
-def get_generated_test_path(module_name, project_files):
+def get_generated_test_path(module_name, project_files, taken=()):
     # e.g. "shop.checkout" → "tests_generated/test_shop_checkout.py"
+    # taken: paths already chosen in this run; "shop.checkout" and
+    # "shop_checkout" would otherwise get the same file.
     base_name = "test_" + module_name.replace(".", "_")
     test_path = f"{GENERATED_TESTS_DIR}/{base_name}.py"
 
     counter = 1
 
-    while test_path in project_files.all_files:
+    while test_path in project_files.all_files or test_path in taken:
         test_path = f"{GENERATED_TESTS_DIR}/{base_name}_{counter}.py"
         counter += 1
 
     return test_path
 
-def generate_project_tests(project_root, project_files, path, graph, config):
+def generate_project_tests(project_root, project_files, path, graph, config, test_path):
     """
-    Generates tests for one untested project file. The tests must import
-    the module and pass with the original code in the sandbox.
-    Returns (test_path, test_code) or None.
+    Generates tests for one untested project file into test_path. The
+    tests must import the module and pass with the original code in the
+    sandbox. Returns (test_path, test_code) or None.
     """
 
     module_name = graph.module_for_path(path)
     source_code = read_project_file(project_root, path)
-    test_path = get_generated_test_path(module_name, project_files)
 
     feedback = None
 
@@ -612,8 +613,17 @@ def prepare_attempt_targets(project_root, project_files, graph, targets, config,
     if new_paths:
         report_progress(f"Generating tests for {len(new_paths)} file(s) without tests: {', '.join(new_paths)}")
 
+        # Chosen one by one before the parallel calls, so no two files
+        # of this run share a test file.
+        taken = {test[0] for test in generated_tests.values() if test is not None}
+        test_paths = {}
+
+        for path in new_paths:
+            test_paths[path] = get_generated_test_path(graph.module_for_path(path), project_files, taken)
+            taken.add(test_paths[path])
+
         results = run_parallel(
-            lambda path: generate_project_tests(project_root, project_files, path, graph, config),
+            lambda path: generate_project_tests(project_root, project_files, path, graph, config, test_paths[path]),
             new_paths,
             config.get("max_parallel_llm_calls", 1)
         )

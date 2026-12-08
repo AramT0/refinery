@@ -3,7 +3,6 @@ import requests
 import subprocess
 import time
 import logging
-import sys
 import sysconfig
 import shutil
 import tempfile
