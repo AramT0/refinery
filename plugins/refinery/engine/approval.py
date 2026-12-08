@@ -16,7 +16,7 @@ from file_manager import (
     find_changed_files
 )
 from analysis import run_project_analysis, scan_project, without_file_limit
-from sandbox import run_project_tests, run_project_baseline, with_known_failures
+from sandbox import run_project_tests, run_project_baseline, with_known_failures, collect_test_files
 from improvement import check_candidate, apply_project_changes
 
 logger = logging.getLogger(__name__)
@@ -64,23 +64,28 @@ def find_test_coverage_problem(changes, generated_tests, graph):
 
     return None
 
-def choose_test_folder(project_files):
+def choose_test_folder(test_paths):
     # Next to the project's own tests, so its pytest settings collect them.
-    folders = Counter(posixpath.dirname(path) for path in project_files.test_files)
+    folders = Counter(posixpath.dirname(path) for path in sorted(test_paths))
 
     return folders.most_common(1)[0][0] if folders else "tests"
 
 def save_generated_tests(project_root, generated_tests, config):
     """
-    Saves approved generated tests into the project as new files, then
-    runs the project's suite with them as the project configures it.
-    If that fails, the saved files are removed again, so they can never
-    break a later run. Returns (saved_paths, note); note says why
-    nothing was saved.
+    Saves approved generated tests into the project as new files, in the
+    folder that holds most of the tests the project's pytest collects.
+    They are kept only if pytest then collects them (a folder outside
+    testpaths would leave them unused) and the project's suite passes
+    with them; otherwise they are removed again, so they can never break
+    a later run. Returns (saved_paths, note); note says why nothing was
+    saved.
     """
 
+    def collect(project_files):
+        return collect_test_files(project_root, project_files, config["project_test_timeout"], config["sandbox"])
+
     project_files, _ = scan_project(project_root, config)
-    folder = choose_test_folder(project_files)
+    folder = choose_test_folder(collect(project_files) or project_files.test_files)
     folder_path = resolve_project_path(project_root, folder or ".")
     folder_existed = folder_path.is_dir()
     saved = []
@@ -106,11 +111,16 @@ def save_generated_tests(project_root, generated_tests, config):
         report_progress("Running the project's tests with the saved generated tests.")
         project_files, _ = scan_project(project_root, config)
 
-        if run_project_tests(project_root, project_files, {}, config["project_test_timeout"], config["sandbox"]):
+        if not set(saved) <= collect(project_files):
+            note = (
+                f"The project's pytest settings (for example testpaths) do not collect tests in "
+                f"{folder or 'the project root'}, so the generated tests were not saved."
+            )
+        elif run_project_tests(project_root, project_files, {}, config["project_test_timeout"], config["sandbox"]):
             logger.info("Generated tests saved: %s", saved)
             return saved, None
-
-        note = "The generated tests failed with the project's own pytest settings, so they were not saved."
+        else:
+            note = "The generated tests failed with the project's own pytest settings, so they were not saved."
     except (OSError, ValueError) as error:
         note = f"The generated tests could not be saved: {error}"
 

@@ -119,13 +119,15 @@ def read_lock_pid(lock_path):
     except (OSError, ValueError):
         return None
 
-def acquire_lock(lock_path):
+def acquire_lock(lock_path, timeout=None, busy_message="Another installation of the refinery environment is still running."):
     """
-    One installation at a time: several sessions may start together.
-    A lock whose process has ended (an interrupted install) is taken over.
+    One holder at a time, e.g. one installation while several sessions
+    start together. A lock whose process has ended (an interrupted
+    install) is taken over. Waits up to timeout seconds (default
+    INSTALL_TIMEOUT), then raises SetupFailed with busy_message.
     """
 
-    deadline = time.monotonic() + INSTALL_TIMEOUT
+    deadline = time.monotonic() + (INSTALL_TIMEOUT if timeout is None else timeout)
 
     while True:
         try:
@@ -142,7 +144,7 @@ def acquire_lock(lock_path):
                 continue
 
             if time.monotonic() > deadline:
-                raise SetupFailed("Another installation of the refinery environment is still running.")
+                raise SetupFailed(busy_message)
 
             time.sleep(1)
 

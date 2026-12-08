@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Fixes from trial runs on real open-source projects. No settings or tool arguments changed.
+
+### Fixed
+- **A fix may no longer delete comments that no issue is about.** A follow-up fix on sqlparse removed the file's license header and was applied. A proposal that drops a comment away from every reported issue is now rejected with the reason `comments_removed` (rule S125, commented-out code, is exempt), and the prompt asks to keep license and copyright headers.
+- **`baseline_failed` shows why pytest could not start.** Errors pytest writes to stderr, such as a `conftest.py` that does not load with the installed pytest, were dropped, so the output was empty.
+- **Generated tests are only saved where the project's pytest collects them.** The folder is chosen from the test files pytest actually collects, so a `testpaths` setting is respected (toolz saved into `bench/`, which pytest never runs, and the check passed without running them). Tests pytest still does not collect are removed again, with a `saved_tests_note`.
+- **Two SonarQube scans no longer start at the same time.** Scans of different projects unpacked the scanner's Java into the same cache folder and could fail with "Failed to prepare unzip directory". Scans now wait for each other.
+
 ## 3.3.0 (2026-12-08)
 
 ### Added

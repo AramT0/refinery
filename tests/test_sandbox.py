@@ -246,6 +246,43 @@ def test_parse_pytest_output():
     }
     assert passed == 120
 
+@pytest.mark.parametrize("output", [
+    "toolz/tests/test_a.py::test_x\ntoolz/tests/test_a.py::test_y[1]\ntoolz/tests/test_b.py::test_z\n\n3 tests collected in 0.1s\n",
+    # A project whose addopts already add -q gets one line per file.
+    "toolz/tests/test_a.py: 2\ntoolz/tests/test_b.py: 1\n\n3 tests collected in 0.1s\n"
+])
+def test_collected_test_files(tmp_path, output):
+    from sandbox import collect_test_files
+
+    project_root = tmp_path / "project"
+    project_files = create_project(project_root)
+
+    collected = run_with(
+        project_root, project_files, {}, [pytest_result(0, output)],
+        lambda root, files, overrides: collect_test_files(root, files, 120, SANDBOX_CONFIG)
+    )
+
+    assert collected == {"toolz/tests/test_a.py", "toolz/tests/test_b.py"}
+
+def test_baseline_shows_why_pytest_could_not_start(tmp_path):
+    from sandbox import run_project_baseline
+
+    project_root = tmp_path / "project"
+    project_files = create_project(project_root)
+    conftest_error = MagicMock(
+        returncode=1,
+        stdout="",
+        stderr="pluggy.PluginValidationError: hookimpl pytest_collect_file(path, parent)\n"
+    )
+
+    baseline = run_with(
+        project_root, project_files, {}, [conftest_error],
+        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, True)
+    )
+
+    assert baseline["ok"] is False
+    assert "PluginValidationError" in baseline["output"]
+
 def test_baseline_accepts_known_failures(tmp_path):
     from sandbox import run_project_baseline
 
