@@ -3,6 +3,8 @@ Applies a project change set that the user approved after a review.
 """
 
 import logging
+import posixpath
+from collections import Counter
 from progress import report_progress
 from sandbox_image import prepare_sandbox
 from config import get_config, get_sonar_properties
@@ -61,6 +63,66 @@ def find_test_coverage_problem(changes, generated_tests, graph):
             return f"No generated test imports {module_name} ({path})."
 
     return None
+
+def choose_test_folder(project_files):
+    # Next to the project's own tests, so its pytest settings collect them.
+    folders = Counter(posixpath.dirname(path) for path in project_files.test_files)
+
+    return folders.most_common(1)[0][0] if folders else "tests"
+
+def save_generated_tests(project_root, generated_tests, config):
+    """
+    Saves approved generated tests into the project as new files, then
+    runs the project's suite with them as the project configures it.
+    If that fails, the saved files are removed again, so they can never
+    break a later run. Returns (saved_paths, note); note says why
+    nothing was saved.
+    """
+
+    project_files, _ = scan_project(project_root, config)
+    folder = choose_test_folder(project_files)
+    folder_path = resolve_project_path(project_root, folder or ".")
+    folder_existed = folder_path.is_dir()
+    saved = []
+
+    try:
+        folder_path.mkdir(parents=True, exist_ok=True)
+
+        for test in generated_tests:
+            stem = posixpath.splitext(posixpath.basename(test["path"]))[0]
+            relative_path = posixpath.join(folder, f"{stem}.py")
+            counter = 1
+
+            while resolve_project_path(project_root, relative_path).exists():
+                relative_path = posixpath.join(folder, f"{stem}_{counter}.py")
+                counter += 1
+
+            # "x" never overwrites a file of the user's.
+            with open(resolve_project_path(project_root, relative_path), "x", encoding="utf-8", newline="") as file:
+                file.write(test["code"])
+
+            saved.append(relative_path)
+
+        report_progress("Running the project's tests with the saved generated tests.")
+        project_files, _ = scan_project(project_root, config)
+
+        if run_project_tests(project_root, project_files, {}, config["project_test_timeout"], config["sandbox"]):
+            logger.info("Generated tests saved: %s", saved)
+            return saved, None
+
+        note = "The generated tests failed with the project's own pytest settings, so they were not saved."
+    except (OSError, ValueError) as error:
+        note = f"The generated tests could not be saved: {error}"
+
+    for relative_path in saved:
+        resolve_project_path(project_root, relative_path).unlink(missing_ok=True)
+
+    if not folder_existed and folder_path.is_dir() and not any(folder_path.iterdir()):
+        folder_path.rmdir()
+
+    logger.warning(note)
+
+    return [], note
 
 def apply_approved_changes(project_root, review_id):
     """
@@ -191,7 +253,14 @@ def apply_change_set(changes, generated_tests, project_key, project_root):
     if status == "source_changed":
         return rejected_result(status, "Files changed while applying the changes.")
 
+    saved_tests, saved_tests_note = [], None
+
+    if status == "completed" and generated_tests and config.get("save_generated_tests"):
+        saved_tests, saved_tests_note = save_generated_tests(project_root, generated_tests, config)
+
     return {
+        "saved_tests": saved_tests,
+        "saved_tests_note": saved_tests_note,
         "status": status,
         "applied": status == "completed",
         "initial_project_score": report["project_score"],

@@ -17,9 +17,12 @@ def test_lock_released_after_error(tmp_path):
 
 def test_second_run_refused(tmp_path):
     with project_lock(tmp_path, "improvement"):
-        with pytest.raises(ProjectBusyError, match="Another improvement is already working"):
+        with pytest.raises(ProjectBusyError, match="Another improvement is already working") as raised:
             with project_lock(tmp_path, "analysis"):
                 pass
+
+    # A lock left by a crash can look active, so the message says how to clear it.
+    assert str(get_lock_path(tmp_path)) in str(raised.value)
 
 def test_other_projects_not_blocked(tmp_path):
     (tmp_path / "a").mkdir()

@@ -1,5 +1,5 @@
 import subprocess
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import pytest
 from analysis import scan_project
 from file_manager import create_manifest
@@ -208,7 +208,7 @@ def test_all_candidates_pass_together(tmp_path):
     candidates = {"shop/cart.py": CART_FIXED, "shop/pricing.py": PRICING_FIXED}
     rejected = []
 
-    with patch("improvement.run_project_tests", return_value=True) as mock_tests:
+    with patch("improvement.run_project_tests_with_output", return_value=(True, "")) as mock_tests:
         passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, rejected)
 
     assert passing == candidates
@@ -221,9 +221,9 @@ def test_failing_candidate_dropped(tmp_path):
     rejected = []
 
     def tests_pass(project_root, files, overrides, timeout, sandbox):
-        return overrides.get("shop/pricing.py") != "broken"
+        return overrides.get("shop/pricing.py") != "broken", "E   assert 0 == 1"
 
-    with patch("improvement.run_project_tests", side_effect=tests_pass):
+    with patch("improvement.run_project_tests_with_output", side_effect=tests_pass):
         passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, rejected)
 
     assert passing == {"shop/cart.py": CART_FIXED}
@@ -235,9 +235,9 @@ def test_candidates_failing_only_in_combination(tmp_path):
     rejected = []
 
     def tests_pass(project_root, files, overrides, timeout, sandbox):
-        return len(overrides) == 1
+        return len(overrides) == 1, ""
 
-    with patch("improvement.run_project_tests", side_effect=tests_pass):
+    with patch("improvement.run_project_tests_with_output", side_effect=tests_pass):
         passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, rejected)
 
     assert passing == {}
@@ -347,15 +347,14 @@ def run_improve_project(
     project_root = tmp_path / "project"
     create_project(project_root)
 
+    # tests_pass: one result for every run, or a list with one per run.
+    mock_tests = MagicMock(
+        **({"side_effect": tests_pass} if isinstance(tests_pass, list) else {"return_value": tests_pass})
+    )
+
     with (
         patch("improvement.get_config", return_value=config),
         patch("improvement.get_sonar_properties", return_value={}),
-        # tests_pass: one result for every run, or a list with one per run.
-        patch(
-            "improvement.run_project_tests",
-            **({"side_effect": tests_pass} if isinstance(tests_pass, list) else {"return_value": tests_pass})
-        ) as mock_tests,
-        # Test generation needs the output too; its runs count in mock_tests.
         patch(
             "improvement.run_project_tests_with_output",
             side_effect=lambda *args: (mock_tests(*args), "1 failed")
@@ -613,6 +612,23 @@ def test_only_the_named_file_is_improved(tmp_path):
     assert mock_llm.call_count == 1
     assert (project_root / "shop/pricing.py").read_text(encoding="utf-8") == PRICING_FIXED
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+
+def test_failing_fix_retried_with_test_output(tmp_path):
+    # The first fix fails the tests: it is tested once, not again alone,
+    # and the retry prompt carries the end of the pytest output.
+    after = {**TESTED_INITIAL_SCORES, "shop/pricing.py": 100}
+
+    result, mock_llm, _, mock_tests, _ = run_improve_project(
+        tmp_path,
+        [PRICING_FIXED, PRICING_FIXED],
+        [create_report(TESTED_INITIAL_SCORES), create_report(after)],
+        tests_pass=[True, False, True],
+        only=["shop/pricing.py"]
+    )
+
+    assert result["status"] == "completed"
+    assert mock_tests.call_count == 3
+    assert "The end of the pytest output:\n1 failed" in mock_llm.call_args_list[1].args[0]
 
 def test_named_file_already_passing(tmp_path):
     # Other files fail, but the named one passes: nothing to do. The

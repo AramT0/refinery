@@ -65,7 +65,8 @@ def locked(operation):
             arguments = signature.bind(*args, **kwargs).arguments
             ctx = arguments.get("ctx")
 
-            with project_lock(arguments["project_root"], operation):
+            # Checked before the lock, which creates <project>/.refinery.
+            with project_lock(validate_project_root(arguments["project_root"]), operation):
                 if ctx is None:
                     return function(*args, **kwargs)
 
