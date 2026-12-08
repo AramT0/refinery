@@ -44,7 +44,8 @@ def run_approval(
     tests_pass=True,
     analysis_results=None,
     edit=None,
-    review_id=None
+    review_id=None,
+    config=CONFIG
 ):
     project_root = tmp_path / "project"
     create_project(project_root)
@@ -56,7 +57,7 @@ def run_approval(
         review_id = save_review("project", project_root, payload or create_payload())
 
     with (
-        patch("approval.get_config", return_value=CONFIG),
+        patch("approval.get_config", return_value=config),
         patch("approval.get_sonar_properties", return_value={}),
         patch(
             "approval.run_project_tests",
@@ -86,6 +87,38 @@ def test_approved_changes_applied(tmp_path):
     # Generated tests are used in the sandbox but not saved to the project.
     assert not (project_root / "tests_generated").exists()
     assert "tests_generated/test_shop_report.py" in mock_tests.call_args_list[0].args[2]
+
+SAVE_CONFIG = {**CONFIG, "save_generated_tests": True}
+
+def test_generated_tests_saved_next_to_project_tests(tmp_path):
+    # A test file of that name already exists: it is kept, never overwritten.
+    def edit(project_root):
+        (project_root / "tests/test_shop_report.py").write_text("# the user's own\n", encoding="utf-8")
+
+    result, mock_tests, project_root = run_approval(tmp_path, edit=edit, config=SAVE_CONFIG)
+
+    assert result["status"] == "completed"
+    assert result["saved_tests"] == ["tests/test_shop_report_1.py"]
+    assert result["saved_tests_note"] is None
+    assert (project_root / "tests/test_shop_report_1.py").read_text(encoding="utf-8") == REPORT_TESTS
+    assert (project_root / "tests/test_shop_report.py").read_text(encoding="utf-8") == "# the user's own\n"
+
+    # The last run is the project's own suite, which now holds the saved test.
+    last_run = mock_tests.call_args_list[-1].args
+    assert last_run[2] == {}
+    assert "tests/test_shop_report_1.py" in last_run[1].test_files
+
+def test_saved_tests_removed_when_the_suite_fails_with_them(tmp_path):
+    def tests_pass(project_root, project_files, overrides, timeout, sandbox):
+        return overrides != {}
+
+    result, _, project_root = run_approval(tmp_path, tests_pass=tests_pass, config=SAVE_CONFIG)
+
+    assert result["status"] == "completed"
+    assert result["saved_tests"] == []
+    assert "not saved" in result["saved_tests_note"]
+    assert not (project_root / "tests/test_shop_report.py").exists()
+    assert (project_root / "shop/report.py").read_text(encoding="utf-8") == REPORT_FIXED
 
 def test_nothing_applied_when_a_file_changed(tmp_path):
     def edit(project_root):

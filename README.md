@@ -204,6 +204,7 @@ All other settings are read in three layers; later layers override earlier ones:
 | `test_timeout` / `project_test_timeout` | 30 / 120 | Seconds per sandbox test run |
 | `install_project_dependencies` | true | Build a sandbox image with the project's dependencies |
 | `review_all_changes` | false | Return every change set for review (`review_required`), not only those that rely on generated tests |
+| `save_generated_tests` | false | After you approve a change set, save its generated tests next to the project's tests (see [Generated tests](#generated-tests)) |
 | `allow_known_test_failures` | true | Accept tests that already fail before any change, as long as no new test fails |
 | `sandbox` | | Docker image name and memory, CPU, process and build-time limits |
 | `log_level` | INFO | Logs go to stderr. Set `DEBUG` for more detail when looking into a problem. |
@@ -242,7 +243,19 @@ This tool runs AI-written code and changes your files. It limits the risk as fol
 - **Path checks.** Paths are checked to stay inside the project root, and the payloads of the `apply_*` tools are treated as untrusted input.
 - **Review ids.** An approval only applies the exact proposal that was reviewed.
 - **Backups.** Every write is backed up, written atomically, and rolled back if the result gets worse.
-- **Generated tests are temporary.** They are never saved into your project.
+- **Generated tests stay out of your project** unless you turn on `save_generated_tests`. Even then, only tests you approved are saved, and never over an existing file.
+
+### Generated tests
+
+For a file without tests, Refinery writes tests that describe what the code does now, and uses them to check the fix. By default they are thrown away after the run, so the next run on that file writes new ones and asks for your approval again.
+
+With `save_generated_tests` set to `true` in your `config.json`, the tests of an approved change set are saved once the changes are applied:
+
+- They go into the folder that holds most of the project's tests (`tests/` when there are none), with names such as `test_shop_report.py`. An existing file is never overwritten; a number is added instead.
+- The project's test suite then runs once more with them, as the project configures it. If they fail there, for example because the project's pytest settings differ, they are removed again and the result says why (`saved_tests_note`). The applied fixes stay.
+- From then on the file has tests, so later fixes to it are checked and written without a review step, like any file with tests.
+
+Saved tests are ordinary files: read them, keep what is useful, and commit them with the fix.
 
 **Work on a clean git checkout**, so you can review every change with `git diff`. Generated tests check behavior only as far as they reach, so review changes to files without tests carefully.
 

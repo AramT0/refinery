@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **`save_generated_tests` setting.** When `true`, the generated tests of a change set you approved are saved into the project once the changes are applied: next to the project's own tests, never over an existing file. The project's suite then runs once with them under its own pytest settings; if they fail there, they are removed again. Later fixes to that file are then checked by those tests without a review step. Default `false`. `apply_approved_changes` returns the new fields `saved_tests` and `saved_tests_note`.
+
+### Changed
+- **A fix that fails the tests is retried with the test output.** The next attempt's prompt also carries the end of the pytest output.
+- **One sandbox run less for a failing single fix.** When only one file was proposed (always the case for `improve_code`) and it failed the tests, it is no longer tested a second time on its own.
+- **The project path is checked before the run lock is taken,** so a relative path no longer creates a `.refinery` folder next to the engine.
+- **The "project is busy" message names the lock file,** so a lock left behind by a crash can be removed by hand.
+
 ## 3.2.1 (2026-12-08)
 
 Fixes from a review of the whole repository. No settings or tool arguments changed.

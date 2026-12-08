@@ -63,7 +63,8 @@ def project_lock(project_root, operation):
             raise ProjectBusyError(
                 f"Another {holder.get('operation', 'run')} is already working on this project "
                 f"(started {holder.get('started', 'at an unknown time')}). "
-                "Wait for it to finish, then try again."
+                "Wait for it to finish, then try again. If no run is active (for example "
+                f"after a crash), delete {lock_path}."
             )
 
         logger.warning("Removing a lock left by a process that is no longer running: %s", holder)

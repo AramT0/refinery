@@ -21,7 +21,6 @@ from validation import validate_code, validate_test_code
 from pending_reviews import save_review
 from sandbox import (
     run_project_tests_with_output,
-    run_project_tests,
     run_project_baseline,
     with_known_failures,
     GENERATED_TESTS_DIR
@@ -290,12 +289,21 @@ def describe_rejection(reason):
 
     return REJECTION_FEEDBACK.get(reason)
 
-def get_retry_feedback(path, rejected):
-    """The reason this file's last candidate was rejected, or None."""
+def get_retry_feedback(path, rejected, test_outputs=None):
+    """
+    The reason this file's last candidate was rejected, or None. A
+    candidate whose tests failed alone also gets the end of pytest's output.
+    """
 
     for item in reversed(rejected):
         if item["path"] == path:
-            return describe_rejection(item["reason"])
+            feedback = describe_rejection(item["reason"])
+            output = (test_outputs or {}).get(path)
+
+            if item["reason"] == "tests_failed" and output:
+                feedback += "\nThe end of the pytest output:\n" + output
+
+            return feedback
 
     return None
 
@@ -362,19 +370,23 @@ def select_passing_candidates(
     candidates,
     config,
     rejected,
-    generated_tests=None
+    generated_tests=None,
+    test_outputs=None
 ):
     """
     Runs the full test suite (plus generated tests) with all candidates
     together. If it fails, each candidate is tested alone, failing ones
     are dropped and the remaining ones are tested together again.
     Returns the candidates that pass together (may be empty).
+    test_outputs: filled with path -> the end of pytest's output for
+    each candidate that failed alone, for the retry prompt.
     """
 
     generated_tests = generated_tests or {}
+    test_outputs = {} if test_outputs is None else test_outputs
 
-    def tests_pass(overrides):
-        return run_project_tests(
+    def run_tests(overrides):
+        return run_project_tests_with_output(
             project_root,
             project_files,
             {**generated_tests, **overrides},
@@ -382,24 +394,32 @@ def select_passing_candidates(
             config["sandbox"]
         )
 
-    if tests_pass(candidates):
+    together = run_tests(candidates)
+
+    if together[0]:
         return candidates
 
-    logger.warning("Candidates failed together. Testing each candidate alone.")
+    # A single candidate has just been tested alone.
+    if len(candidates) == 1:
+        results = {path: together for path in candidates}
+    else:
+        logger.warning("Candidates failed together. Testing each candidate alone.")
+        results = {path: run_tests({path: code}) for path, code in sorted(candidates.items())}
 
     passing = {}
 
-    for path, candidate_code in sorted(candidates.items()):
-        if tests_pass({path: candidate_code}):
-            passing[path] = candidate_code
+    for path, (ok, output) in sorted(results.items()):
+        if ok:
+            passing[path] = candidates[path]
         else:
             rejected.append({"path": path, "reason": "tests_failed"})
+            test_outputs[path] = output
 
     # A single passing candidate has just been tested alone.
     if len(passing) < 2:
         return passing
 
-    if tests_pass(passing):
+    if run_tests(passing)[0]:
         return passing
 
     for path in passing:
@@ -718,6 +738,8 @@ def improve_project(project_root, project_key, only=None):
     attempted_issues = {}
     # Files that had their one follow-up try for issues left unfixed.
     followed_up = set()
+    # path -> the end of pytest's output when its candidate failed alone
+    test_outputs = {}
 
     while not is_done(report) and details["attempt"] < config["max_attempts"]:
         targets, details["skipped"] = select_target_files(
@@ -765,7 +787,7 @@ def improve_project(project_root, project_key, only=None):
             if was_left_unfixed(path, report, attempted_issues):
                 feedback[path] = FOLLOW_UP_FEEDBACK
             elif path in last_rejected:
-                feedback[path] = get_retry_feedback(path, details["rejected"])
+                feedback[path] = get_retry_feedback(path, details["rejected"], test_outputs)
             else:
                 feedback[path] = None
 
@@ -803,7 +825,8 @@ def improve_project(project_root, project_key, only=None):
                 candidates,
                 config,
                 details["rejected"],
-                generated_test_overrides
+                generated_test_overrides,
+                test_outputs
             )
 
         if not candidates:

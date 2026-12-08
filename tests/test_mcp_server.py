@@ -226,6 +226,17 @@ def test_apply_approved_changes_relative_root():
 
     mock_apply.assert_not_called()
 
+def test_relative_root_refused_before_the_lock(tmp_path, monkeypatch):
+    # The lock would create .refinery in the engine's working folder.
+    from mcp_server import improve_project
+
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ToolError, match="absolute"):
+        improve_project(project_root=".", project_key="shop")
+
+    assert not (tmp_path / ".refinery").exists()
+
 def test_check_setup_tool():
     from mcp_server import check_setup
 

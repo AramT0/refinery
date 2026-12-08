@@ -203,7 +203,7 @@ In both modes each fix is made with the files it imports and the files that impo
 - For each entry in generated_tests, present the test file path and the complete test code. Do not replace the test code with a summary, even when it is long; a short summary may be added before the code.
 - Explain which proposed files are covered by existing tests and which rely on generated tests, using the test_origin of each file.
 - Explain that the generated tests do not guarantee complete behavioral coverage.
-- Explain that generated tests are used only to check the changes and are not saved into the project.
+- Explain that generated tests are used to check the changes. They are saved into the project only when the user's save_generated_tests setting is on; the apply result then lists them in saved_tests.
 - Explain that the changes are applied all together or not at all, and that the engine validates them again before applying.
 - Ask the user to explicitly approve the whole change set, including the generated tests.
 - Wait for the user's response.
@@ -234,6 +234,8 @@ In both modes each fix is made with the files it imports and the files that impo
 - Inspect the returned status and applied field.
 - Report successful application only when status is completed and applied is true.
 - On completed: report the initial and final project scores, whether the project passed, the changed files, the files that still fail, the backup path, and the report path.
+  - When saved_tests is not empty, name the test files that were added to the project, and suggest reviewing and committing them with the fix.
+  - When saved_tests_note is set, explain it: the fixes were applied, but the generated tests were not kept.
 - On rolled_back: explain that the changes were applied, made the result worse, and were restored from backup.
 - On source_changed: explain that files changed after the review; invalidate the previous change set and approval.
 - On review_mismatch: explain that the engine has no pending change set with this review_id for this project (it was already applied, or belongs to another project), so nothing was written. A new improvement run and a new review are needed.
