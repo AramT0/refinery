@@ -120,7 +120,7 @@ find_api_breaks(original_code, candidate_code, used_names) -> list[str]
 
 ### 4.4 Scoring: `scoring.py` (extended)
 
-- **File score:** the v1.0 formula, `100 - penalty` (at least 0). If an issue has several impacts (for example HIGH reliability and HIGH maintainability), each impact is penalized.
+- **File score:** the v1.0 formula, `100 - penalty` (at least 0). If an issue has several impacts (for example HIGH reliability and HIGH maintainability), it is penalized once, at its most severe impact. **Later:** up to 3.4.0, each impact was penalized, so such an issue counted twice.
 - **Threshold: 96** (previously 99). It means: no MEDIUM or worse issue, and at most two LOW issues. At 99, a single LOW issue started a Claude call; in project mode that would mean many calls for trivial issues.
 - **Project score:** the mean of the source file scores, rounded down. So the project never shows 100 while any file has an issue (100, 100, 100, 98 → 99.5 → 99).
 - **Project passes** only if every source file reaches the threshold. The mean alone could hide one bad file.
