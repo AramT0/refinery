@@ -8,6 +8,10 @@ def data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("REFINERY_HOME", str(path))
     # Tests never need the user's real token.
     monkeypatch.setenv("SONAR_TOKEN", "test-token")
+    # Score settings from a developer's own plugin settings never leak in.
+    for name in ("REFINERY_THRESHOLD", "REFINERY_WEIGHT_BLOCKER", "REFINERY_WEIGHT_HIGH",
+                 "REFINERY_WEIGHT_MEDIUM", "REFINERY_WEIGHT_LOW", "REFINERY_WEIGHT_INFO"):
+        monkeypatch.delenv(name, raising=False)
     return path
 
 @pytest.fixture(autouse=True)
