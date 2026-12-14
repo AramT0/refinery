@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 3.4.0 (2026-12-15)
+
+The passing score and the severity weights can be changed in the plugin settings. No tool arguments changed.
 
 ### Added
 - **Score settings in the plugin settings.** The passing score and the points lost per BLOCKER, HIGH, MEDIUM, LOW and INFO issue can be set under `/plugin` → refinery → Configure, without editing `config.json`. An option left empty keeps the value from `config.json` or the default. A value set there wins over `config.json`; a project's `.refinery.json` still wins over it. Values that are not whole numbers in range stop the tools with a message naming the option.
