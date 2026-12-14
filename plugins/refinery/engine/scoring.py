@@ -21,6 +21,32 @@ def get_impacts(issue):
 
     return impacts
 
+# Most severe first.
+SEVERITY_ORDER = ("BLOCKER", "HIGH", "MEDIUM", "LOW", "INFO")
+
+def get_scored_severity(impacts, rule=None):
+    """
+    The one severity an issue is scored at: the most severe of its impacts.
+    An issue can affect several qualities (for example HIGH reliability and
+    HIGH maintainability); it is still one issue and is counted once.
+    Returns None when no impact has a known severity.
+    """
+
+    known = []
+
+    for impact in impacts:
+        severity = impact.get("severity")
+
+        if severity in SEVERITY_ORDER:
+            known.append(severity)
+        else:
+            logger.warning("Unknown severity ignored: %s (%s)", severity, rule)
+
+    if not known:
+        return None
+
+    return min(known, key=SEVERITY_ORDER.index)
+
 def analyze_issues(issues):
     severity_counts = {
         "BLOCKER": 0,
@@ -40,13 +66,10 @@ def analyze_issues(issues):
             "impacts": impacts
         }   
         issue_reports.append(report)
-        for impact in impacts:
-            severity = impact.get("severity")
 
-            if severity not in severity_counts:
-                logger.warning("Unknown severity ignored: %s (%s)", severity, issue.get("rule"))
-                continue
+        severity = get_scored_severity(impacts, issue.get("rule"))
 
+        if severity is not None:
             severity_counts[severity] += 1
 
     logger.debug("Severity counts: %s", severity_counts)
