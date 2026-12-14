@@ -7,6 +7,9 @@ Settings and data locations.
   at its root, e.g. a different threshold.
 - SONAR_TOKEN and SONAR_HOST_URL come only from the environment, which
   the plugin fills from its settings.
+- The threshold and severity weights can also be set in the plugin
+  settings (REFINERY_THRESHOLD, REFINERY_WEIGHT_*). Those win over
+  config.json; a project's .refinery.json still wins over them.
 
 Data lives in two places, both chosen without asking the OS:
 - The plugin's data folder holds what belongs to the user: config.json,
@@ -100,6 +103,65 @@ def clear_unset_variables():
 
         if value is not None and (not value.strip() or value.startswith("${")):
             del os.environ[name]
+
+def is_unset_option(value):
+    return value is None or not value.strip() or value.startswith("${")
+
+# Score settings the user can change in the plugin settings
+# (/plugin → refinery → Configure). The plugin passes them as these
+# variables. An empty option keeps the value from config.json.
+# variable → (setting, severity or None, lowest, highest, label)
+PLUGIN_SCORE_OPTIONS = {
+    "REFINERY_THRESHOLD": ("threshold", None, 1, 100, "Passing score"),
+    "REFINERY_WEIGHT_BLOCKER": ("severity_weights", "BLOCKER", 0, 100, "Points lost per BLOCKER issue"),
+    "REFINERY_WEIGHT_HIGH": ("severity_weights", "HIGH", 0, 100, "Points lost per HIGH issue"),
+    "REFINERY_WEIGHT_MEDIUM": ("severity_weights", "MEDIUM", 0, 100, "Points lost per MEDIUM issue"),
+    "REFINERY_WEIGHT_LOW": ("severity_weights", "LOW", 0, 100, "Points lost per LOW issue"),
+    "REFINERY_WEIGHT_INFO": ("severity_weights", "INFO", 0, 100, "Points lost per INFO issue")
+}
+
+def parse_whole_number(text):
+    """
+    "96", "96.0" → 96. Claude Code may pass a number option with a
+    decimal point; anything that is not a whole number is refused.
+    """
+
+    try:
+        number = float(text.strip())
+    except ValueError:
+        return None
+
+    if not number.is_integer():
+        return None
+
+    return int(number)
+
+def read_plugin_score_settings():
+    settings = {}
+
+    for name, (key, severity, lowest, highest, label) in PLUGIN_SCORE_OPTIONS.items():
+        value = os.environ.get(name)
+
+        if is_unset_option(value):
+            continue
+
+        number = parse_whole_number(value)
+
+        if number is None or not lowest <= number <= highest:
+            raise SetupError(
+                f"{label} in the plugin settings must be a whole number from {lowest} to {highest}, "
+                f"not {value.strip()!r}. Run /plugin, open refinery and choose Configure."
+            )
+
+        if severity is None:
+            settings[key] = number
+        else:
+            settings.setdefault(key, {})[severity] = number
+
+    if settings:
+        logger.debug("Plugin score settings applied: %s", settings)
+
+    return settings
 
 def initialize_environment():
     clear_unset_variables()
@@ -229,6 +291,10 @@ def get_config(project_root=None):
 
     if user_config.is_file():
         config = merge_settings(config, read_json_settings(user_config))
+
+    # The plugin settings are the easy way to change the score settings,
+    # so they win over config.json. A project can still set its own.
+    config = merge_settings(config, read_plugin_score_settings())
 
     if not is_valid_exclude(config.get("exclude", [])):
         raise SetupError("exclude must be a list of relative path patterns, e.g. [\"docs/*\"].")

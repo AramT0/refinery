@@ -195,3 +195,81 @@ def test_empty_plugin_option_counts_as_unset(monkeypatch, tmp_path, value):
 
     with pytest.raises(SetupError, match="plugin settings"):
         initialize_environment()
+
+
+def test_plugin_score_settings_override_user_config(data_dir, monkeypatch):
+    write_json(data_dir / "config.json", {"threshold": 90, "severity_weights": {"LOW": 1}})
+    monkeypatch.setenv("REFINERY_THRESHOLD", "98")
+    monkeypatch.setenv("REFINERY_WEIGHT_HIGH", "15")
+
+    config = get_config()
+
+    assert config["threshold"] == 98
+    assert config["severity_weights"]["HIGH"] == 15
+    # Weights not set in the plugin keep the value from config.json or the defaults.
+    assert config["severity_weights"]["LOW"] == 1
+    assert config["severity_weights"]["BLOCKER"] == 20
+
+
+@pytest.mark.parametrize("value", ["", "   ", "${user_config.threshold}"])
+def test_empty_plugin_score_setting_keeps_config(data_dir, monkeypatch, value):
+    write_json(data_dir / "config.json", {"threshold": 90})
+    monkeypatch.setenv("REFINERY_THRESHOLD", value)
+    monkeypatch.setenv("REFINERY_WEIGHT_LOW", value)
+
+    config = get_config()
+
+    assert config["threshold"] == 90
+    assert config["severity_weights"]["LOW"] == 2
+
+
+def test_plugin_number_with_decimal_point(monkeypatch, tmp_path):
+    monkeypatch.setenv("REFINERY_THRESHOLD", "95.0")
+    monkeypatch.setenv("REFINERY_WEIGHT_INFO", "0")
+
+    config = get_config(tmp_path)
+
+    assert config["threshold"] == 95
+    assert isinstance(config["threshold"], int)
+    assert config["severity_weights"]["INFO"] == 0
+
+
+@pytest.mark.parametrize("name, value", [
+    ("REFINERY_THRESHOLD", "0"),
+    ("REFINERY_THRESHOLD", "101"),
+    ("REFINERY_THRESHOLD", "95.5"),
+    ("REFINERY_THRESHOLD", "high"),
+    ("REFINERY_WEIGHT_HIGH", "-1"),
+    ("REFINERY_WEIGHT_LOW", "nan"),
+])
+def test_invalid_plugin_score_setting_explains_fix(monkeypatch, tmp_path, name, value):
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(SetupError, match="choose Configure"):
+        get_config(tmp_path)
+
+
+def test_project_settings_win_over_plugin_settings(monkeypatch, tmp_path):
+    monkeypatch.setenv("REFINERY_THRESHOLD", "98")
+    monkeypatch.setenv("REFINERY_WEIGHT_LOW", "3")
+    write_json(tmp_path / ".refinery.json", {"threshold": 80})
+
+    config = get_config(tmp_path)
+
+    assert config["threshold"] == 80
+    assert config["severity_weights"]["LOW"] == 3
+
+
+def test_plugin_options_match_the_engine():
+    # Every score option in plugin.json reaches the engine through .mcp.json
+    # under a variable the engine reads.
+    from pathlib import Path
+    from config import PLUGIN_SCORE_OPTIONS
+
+    plugin = Path(__file__).resolve().parents[1] / "plugins" / "refinery"
+    options = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["userConfig"]
+    env = json.loads((plugin / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["engine"]["env"]
+
+    for name in PLUGIN_SCORE_OPTIONS:
+        key = env[name].removeprefix("${user_config.").removesuffix("}")
+        assert options[key]["type"] == "number"

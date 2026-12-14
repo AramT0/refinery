@@ -40,6 +40,54 @@
             "description": "Address of your SonarQube server.",
             "default": "http://localhost:9000",
             "required": false
+        },
+        "threshold": {
+            "type": "number",
+            "title": "Passing score",
+            "description": "Score from 1 to 100 a file needs to pass. Each file starts at 100 and loses points per issue. Leave empty for 96, or the value in your config.json.",
+            "min": 1,
+            "max": 100,
+            "required": false
+        },
+        "weight_blocker": {
+            "type": "number",
+            "title": "Points lost per BLOCKER issue",
+            "description": "Whole number from 0 to 100. Leave empty for 20, or the value in your config.json.",
+            "min": 0,
+            "max": 100,
+            "required": false
+        },
+        "weight_high": {
+            "type": "number",
+            "title": "Points lost per HIGH issue",
+            "description": "Whole number from 0 to 100. Leave empty for 10, or the value in your config.json.",
+            "min": 0,
+            "max": 100,
+            "required": false
+        },
+        "weight_medium": {
+            "type": "number",
+            "title": "Points lost per MEDIUM issue",
+            "description": "Whole number from 0 to 100. Leave empty for 5, or the value in your config.json.",
+            "min": 0,
+            "max": 100,
+            "required": false
+        },
+        "weight_low": {
+            "type": "number",
+            "title": "Points lost per LOW issue",
+            "description": "Whole number from 0 to 100. Leave empty for 2, or the value in your config.json.",
+            "min": 0,
+            "max": 100,
+            "required": false
+        },
+        "weight_info": {
+            "type": "number",
+            "title": "Points lost per INFO issue",
+            "description": "Whole number from 0 to 100. Leave empty for 0, or the value in your config.json.",
+            "min": 0,
+            "max": 100,
+            "required": false
         }
     }
 }

@@ -94,6 +94,8 @@ During the install, Claude Code asks for the plugin settings:
 | SonarQube token | The token from step 1. It is kept in your system's secure credential store. |
 | SonarQube URL | `http://localhost:9000`, or the address of your server if you changed the port or run it elsewhere |
 
+You can also set the passing score and the points lost per issue severity there (see [Score settings](#score-settings)). Leave them empty to keep the defaults.
+
 To change them later, run `/plugin`, open **refinery** and choose **Configure**.
 
 ### 3. First start
@@ -181,10 +183,21 @@ your-project/
 
 The SonarQube token and server address come only from the plugin settings (`/plugin` → refinery → Configure), which pass them to the engine as `SONAR_TOKEN` and `SONAR_HOST_URL`. The address defaults to `http://localhost:9000`.
 
+### Score settings
+
+The passing score (`threshold`) and the points lost per issue severity (`severity_weights`) can be changed in the plugin settings: run `/plugin`, open **refinery** and choose **Configure**. Each option left empty keeps the value from your `config.json`, or the default (96; BLOCKER 20, HIGH 10, MEDIUM 5, LOW 2, INFO 0).
+
+- Values must be whole numbers: the passing score from 1 to 100, each weight from 0 to 100. Any other value stops the tools with a message that says which option to fix.
+- A value set in the plugin settings wins over the same value in your `config.json`. A project's `.refinery.json` still wins over both.
+- The engine reads the values when it starts. After changing them, run `/reload-plugins`, or start a new session if the change does not show.
+
+### Other settings
+
 All other settings are read in three layers; later layers override earlier ones:
 
 1. **Engine defaults:** `config.json` in the plugin's `engine` folder
 2. **Your settings:** `config.json` in the plugin's data folder. Only the keys you set are changed.
+   - The score settings you set in the plugin settings (see above) are applied after this file.
 3. **Project settings:** `.refinery.json` in a project's root. Because a project's files are not trusted, it may only set `threshold`, `severity_weights`, `max_attempts`, `max_files_per_run`, `test_timeout`, `project_test_timeout` and `exclude`. Limits can only be lowered below your own values, never raised, and a project's `exclude` patterns are added to yours.
 
 | Setting | Default | Meaning |
