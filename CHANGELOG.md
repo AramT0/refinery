@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 3.4.1 (2026-12-15)
+
+A scoring fix. No settings or tool arguments changed.
 
 ### Fixed
 - **An issue that affects several qualities is counted once.** SonarQube can report one issue with several impacts, for example HIGH for reliability and HIGH for maintainability (rule S8510 in the shop sample). Each impact was penalized, so that issue cost 20 points, as much as a BLOCKER. It is now penalized once, at its most severe impact. Scores of files with such issues go up, so a file can pass that failed before; the issues sent to Claude still list every impact.
