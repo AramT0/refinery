@@ -7,7 +7,7 @@ Code quality for Claude Code: an MCP server and two Claude Code Skills that anal
 - **All or nothing.** In a project, all changes of one attempt are applied together or not at all. Every change is backed up, and changes that make the result worse are rolled back automatically.
 - **You stay in control.** When a change can only be checked with tests that the engine wrote itself, nothing is written until you review and approve the change set. Every applied change can be undone with `restore_backup`.
 
-> Status: 3.4.1. Developed and tested end to end on Windows 10. The unit tests also pass on Linux; CI runs them on Windows, Linux and macOS. See [Limitations](#limitations) before using it on real projects.
+> Status: 3.5.0. Developed and tested end to end on Windows 10. The unit tests also pass on Linux; CI runs them on Windows, Linux and macOS. See [Limitations](#limitations) before using it on real projects.
 
 ## How it works
 
@@ -21,7 +21,7 @@ Claude Code ──► Skill (analyze / improve) ──► refinery MCP server
 
 1. **Scan.** The engine finds the project's Python source and test files and builds a dependency graph with Python's `ast` module: imports, dependents, tests per module, cycles.
 2. **Score.** SonarQube reports issues. Each file starts at 100 and loses points per issue: BLOCKER 20, HIGH 10, MEDIUM 5, LOW 2, INFO 0. The project score is the mean of the file scores, rounded down. The project passes only if every file reaches the threshold (default 96).
-3. **Improve.** For each failing file, Claude gets the file, its issues, and the files it imports and is imported by. Proposals that break syntax or remove names other files use are rejected.
+3. **Improve.** For each failing file, Claude gets the file, its issues, and the files it imports and is imported by. It answers with only the lines it changes, and the engine builds the whole new file from them, so every later check sees the complete file. Proposals that cannot be applied, break syntax or remove names other files use are rejected.
 4. **Verify.** The project's tests run in a Docker container with no network, a read-only file system, and no Linux capabilities. They run first on the current code (baseline), then with each proposal, then with all accepted proposals together.
 5. **Apply.** Files are backed up, written atomically in their original encoding and line endings, and re-analyzed. If the total penalty goes up, everything is restored.
 
@@ -39,9 +39,9 @@ Changes to files that have tests are written without asking, so they are only as
 | Java: not needed | The scanner downloads its own Java runtime on first use |
 | [Claude Code](https://claude.com/claude-code), installed and signed in | The Skills, and the engine's own fix and test generation through `claude -p` |
 
-The engine calls the `claude` command itself to generate fixes and tests. **Every improvement run uses your own Claude usage.** A project run makes one call per failing file per attempt, plus one call per file that needs generated tests. Up to 4 calls run at the same time (`max_parallel_llm_calls`). The calls use Sonnet unless you set `llm_model`. A retry tells Claude what happened to its previous answer.
+The engine calls the `claude` command itself to generate fixes and tests. **Every improvement run uses your own Claude usage.** A project run makes one call per failing file per attempt, plus one call per file that needs generated tests. Up to 4 calls run at the same time (`max_parallel_llm_calls`). The calls use Sonnet unless you set `llm_model`. A retry tells Claude what happened to its previous answer. Claude sends back only the lines it changes, so the length of its answer follows the size of the fix, not the size of the file: one fix in a 714-line file takes about 500 output tokens and 5 seconds.
 
-**Choosing a model.** In tests on the sample project, Sonnet and Opus made the same fixes, and Opus costs twice as much, so Sonnet is the default. `haiku` costs about 1/20 of Sonnet. It is fine for simple cleanups (unused variables, dead code, duplicated branches), but its results vary more from run to run, and it is weaker at judging whether a fix keeps the behavior the same. If you use it, also set `review_all_changes` to `true`, so you see every change before it is written. In your `config.json` in the plugin's data folder (see [Configuration](#configuration)):
+**Choosing a model.** In tests on the sample project, Sonnet and Opus made the same fixes, and Opus costs twice as much, so Sonnet is the default. `haiku` costs much less: in tests on six open-source projects, a whole run with Haiku cost 1/8 to 1/15 of the same run with Sonnet. It is fine for simple cleanups (unused variables, dead code, duplicated branches), but its results vary more from run to run, and it is weaker at judging whether a fix keeps the behavior the same. In those tests it once rewrote a regular expression in a way that changed the result for some inputs, which the project's tests did not catch; Sonnet left that issue unfixed. If you use it, also set `review_all_changes` to `true`, so you see every change before it is written. In your `config.json` in the plugin's data folder (see [Configuration](#configuration)):
 
 ```json
 {
@@ -150,7 +150,7 @@ Only one run per project works at a time. Long runs send progress notifications,
 | `already_passed` | Nothing to do. |
 | `review_required` | A change relies on generated tests, or `review_all_changes` is on. Nothing in that change set was written. |
 | `max_attempts_reached` | The attempt limit was reached. Some files may have been improved. |
-| `no_eligible_files` | The remaining failing files cannot be improved automatically. See `skipped_reason` (`parse_error`, `no_module_name`, `file_too_large`, `left_unfixed`, ...). `left_unfixed`: Claude left the remaining issues unfixed (by returning the file unchanged, or after an applied change and one follow-up try) because fixing them would change behavior, so the engine does not ask again; fix them by hand. |
+| `no_eligible_files` | The remaining failing files cannot be improved automatically. See `skipped_reason` (`parse_error`, `no_module_name`, `file_too_large`, `left_unfixed`, ...). `left_unfixed`: Claude left the remaining issues unfixed (by answering that nothing can be fixed safely, or after an applied change and one follow-up try) because fixing them would change behavior, so the engine does not ask again; fix them by hand. |
 | `rolled_back` | Changes made the result worse and were restored from backup. |
 | `source_changed` | Files changed during the run or after the review. Nothing from that step was written. |
 | `baseline_failed` | The project's tests cannot run or nothing passes on the current code, so nothing was changed. `failed_tests` and `test_output` show why. |
@@ -349,6 +349,7 @@ plugins/refinery/                 The plugin: everything a user installs
     sonar.py                      SonarQube scanner and API
     scoring.py / reporting.py     Scores and reports
     llm.py                        Prompts and the inner Claude call
+    edits.py                      Applying the edits in Claude's fix answers
     sandbox.py                    Docker test runs
     sandbox_image.py              Sandbox images with project dependencies
     setup_check.py                check_setup
