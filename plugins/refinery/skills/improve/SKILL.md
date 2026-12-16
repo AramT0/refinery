@@ -180,7 +180,8 @@ In both modes each fix is made with the files it imports and the files that impo
 - Summarize rejected_candidates by file and reason in plain language:
   - llm_failed: no proposal could be produced.
   - invalid_syntax: the proposal was not valid Python.
-  - unchanged: Claude returned the file unchanged, because its issues cannot be fixed without changing the behavior. The file is not asked again and is reported as left_unfixed.
+  - invalid_edits / edit_not_found / edit_ambiguous: Claude's answer could not be applied: it was not in the edit format, or a part it meant to change did not match the file exactly once. The file is asked again.
+  - unchanged: Claude made no changes, because its issues cannot be fixed without changing the behavior. The file is not asked again and is reported as left_unfixed.
   - api_break: the proposal removed or changed a name that other files use.
   - tests_failed / tests_failed_in_combination: tests failed with the proposal, alone or together with other proposals.
   - score_worse: the change was applied but made the quality report worse, so it was rolled back.

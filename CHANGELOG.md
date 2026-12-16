@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **Fixes come back as edits, not as the whole file.** Claude now answers with only the lines it changes (search and replace blocks), and the engine builds the full file from them, so every check still sees the whole file. Before, a 4-line fix in a 714-line file (xmltodict) made Claude write out all 714 lines: 9,423 output tokens, 46 seconds, $0.14 for that call. The answer's length now follows the size of the fix, and large files no longer risk running out of `llm_timeout`. An answer that cannot be applied is rejected as `invalid_edits`, `edit_not_found` or `edit_ambiguous` and retried with a note. Generated tests are still whole files.
+
 ## 3.4.1 (2026-12-15)
 
 A scoring fix. No settings or tool arguments changed.
