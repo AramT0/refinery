@@ -41,22 +41,47 @@ def parse_edits(answer):
         tag = line.strip()
 
         if section is None:
-            if tag == "<search>":
+            opened = next((name for name in ("search", "replace") if tag.startswith(f"<{name}>")), None)
+
+            if opened is None:
+                if tag in ("</search>", "</replace>"):
+                    raise EditFormatError(f"{tag} without its opening tag")
+                if tag == "</edit>" and search is not None:
+                    raise EditFormatError("an edit without a replace")
+                continue
+
+            if opened == "search":
                 if search is not None:
                     raise EditFormatError("a search without a replace")
-                search, section = [], "search"
-            elif tag == "<replace>":
+                search = []
+            else:
                 if search is None:
                     raise EditFormatError("a replace without a search")
-                replace, section = [], "replace"
-            elif tag in ("</search>", "</replace>"):
-                raise EditFormatError(f"{tag} without its opening tag")
-            elif tag == "</edit>" and search is not None:
-                raise EditFormatError("an edit without a replace")
-        elif tag == f"</{section}>":
+                replace = []
+
+            section = opened
+
+            # Code may follow the opening tag on the same line.
+            line = line.lstrip()[len(opened) + 2:]
+
+            if not line.strip():
+                continue
+
+        # Claude often closes a block at the end of its last line,
+        # e.g. "    )</replace>", instead of on a line of its own.
+        closing = f"</{section}>"
+        stripped = line.rstrip()
+
+        if stripped.endswith(closing):
+            content = stripped[:-len(closing)]
+
+            if content.strip():
+                (search if section == "search" else replace).append(content)
+
             if section == "replace":
                 edits.append((search, replace))
                 search = replace = None
+
             section = None
         else:
             (search if section == "search" else replace).append(line)
