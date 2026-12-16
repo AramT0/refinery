@@ -95,6 +95,7 @@ def create_project_fix_prompt(file_path, source_code, issues, context, feedback=
         "the new lines\n"
         "</replace>\n"
         "</edit>\n"
+        "Put each tag on a line of its own. "
         "Copy whole lines exactly, with their indentation. Each search must match "
         "exactly one place in the source code: add surrounding lines when needed, "
         "but keep it short. An empty replace deletes the lines. The edits are "

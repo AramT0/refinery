@@ -32,6 +32,31 @@ def test_edits_applied_in_order():
     assert reason is None
     assert code.startswith("def total(values):\n    return sum(prices)\n")
 
+def test_tags_on_code_lines():
+    # Seen from Sonnet: the closing tag at the end of the last code line.
+    answer = (
+        "<edit>\n<search>\n    count = len(prices)\n    return sum(prices)</search>\n"
+        "<replace>\n    return sum(prices)</replace>\n</edit>\n"
+    )
+
+    code, reason = apply_edits(SOURCE, answer)
+
+    assert reason is None
+    assert code == SOURCE.replace("    count = len(prices)\n", "")
+
+def test_opening_tag_followed_by_code():
+    answer = "<search>    count = len(prices)\n</search>\n<replace>\n</replace>\n"
+
+    code, reason = apply_edits(SOURCE, answer)
+
+    assert reason is None
+    assert "count" not in code
+
+def test_indented_closing_tag_adds_no_line():
+    answer = "<search>\n    count = len(prices)\n    </search>\n<replace>\n    </replace>\n"
+
+    assert apply_edits(SOURCE, answer) == (SOURCE.replace("    count = len(prices)\n", ""), None)
+
 def test_no_changes_returns_source():
     assert apply_edits(SOURCE, "NO_CHANGES\n") == (SOURCE, None)
 
