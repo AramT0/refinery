@@ -162,6 +162,8 @@ The prompt contains:
 
 Each file gets its own Claude call. The isolation settings of v1.0 are kept.
 
+**Later (edits):** Claude no longer returns the whole file. It answers with `<edit>` blocks (`<search>` lines copied exactly from the source, `<replace>` lines), or `NO_CHANGES`. `edits.apply_edits` builds the complete candidate from them: each search must match whole lines exactly once, the edits apply in order, and the candidate keeps the source's line endings. Every later check still runs on the whole candidate. Why: the answer used to cost as many output tokens as the file had, whatever the size of the fix. On xmltodict (714 lines) one renamed loop variable took 9,423 output tokens and 46 seconds, and at that speed a file over about 70 KB could not be returned within `llm_timeout`. Fixes have their own system prompt (`FIX_SYSTEM_PROMPT`); generated tests are still whole files.
+
 ### 4.7 File handling: `file_manager.py` (extended)
 
 ```python
@@ -204,7 +206,7 @@ The rule for applying:
 - **Choosing files:** each attempt takes only failing files, lowest score first, at most `max_files_per_run`.
 - **Skipped files:** files with syntax errors (`parse_error`) and files without an import name (`no_module_name`). (In 2.4 untested files were skipped too, as `untested_file`; from 2.5 on, tests are generated for them.)
 - **New status `no_eligible_files`:** returned when none of the remaining failing files can be improved automatically. Changes applied until then are kept and shown in `files[].changed`.
-- **Reasons a candidate is rejected:** `llm_failed`, `invalid_syntax`, `unchanged`, `api_break: ...`, `tests_failed`, `tests_failed_in_combination`. **Later:** `comments_removed: ...` when a candidate drops a comment that is not within one line of a reported issue (rule S125 exempt), so a fix cannot delete a license header.
+- **Reasons a candidate is rejected:** `llm_failed`, `invalid_syntax`, `unchanged`, `api_break: ...`, `tests_failed`, `tests_failed_in_combination`. **Later:** `comments_removed: ...` when a candidate drops a comment that is not within one line of a reported issue (rule S125 exempt), so a fix cannot delete a license header. **Later:** `invalid_edits` (the answer is neither edit blocks nor `NO_CHANGES`), `edit_not_found: ...` and `edit_ambiguous: ...` (a search matches no place or several places). All three are retried with a note saying what was wrong.
 - **The project is scanned again** after each apply, because a removed import can change the graph.
 - **Real end-to-end result:** on the sample project (now `examples/shop-project`), 85 → 100. Four files were changed together in one attempt, with no rollback. It took about 71 seconds: about 27 for four Claude calls in a row, about 40 for two SonarQube analyses, and about 2 for the sandbox.
 

@@ -14,7 +14,9 @@ import os
 import subprocess
 from sandbox_image import prepare_sandbox
 from config import get_sonar_properties, get_config
+from edits import apply_edits
 from llm import (
+    FIX_SYSTEM_PROMPT,
     create_project_fix_prompt,
     call_llm,
     generate_tests,
@@ -259,9 +261,16 @@ def generate_project_tests(project_root, project_files, path, graph, config, tes
     return None
 
 # Why a candidate was rejected, in words for the next attempt's prompt.
+# How much of an answer whose edits cannot be applied goes into the log.
+REJECTED_ANSWER_LOG_CHARS = 500
+
 REJECTION_FEEDBACK = {
     "llm_failed": None,
     "invalid_syntax": "The answer was not valid Python.",
+    "invalid_edits": (
+        "The answer was not in the edit format. Answer only with <edit> blocks, "
+        "or only NO_CHANGES."
+    ),
     # An unchanged file is not retried (see improve_project).
     "unchanged": None,
     "tests_failed": "The project's tests failed with the changed file. Keep the behavior exactly the same.",
@@ -280,7 +289,7 @@ REJECTION_FEEDBACK = {
 FOLLOW_UP_FEEDBACK = (
     "Your change was applied, but the issues in the quality report remain. "
     "Fix those that can be fixed without changing the behavior. "
-    "If none of them can, return the file unchanged."
+    "If none of them can, answer only NO_CHANGES."
 )
 
 def describe_rejection(reason):
@@ -289,6 +298,20 @@ def describe_rejection(reason):
             "The answer removed comments that no reported issue is about: "
             + reason[len("comments_removed: "):]
             + ". Keep every comment, including license and copyright headers."
+        )
+
+    if reason.startswith("edit_not_found: "):
+        return (
+            "A <search> block did not match the source code exactly: "
+            + reason[len("edit_not_found: "):]
+            + ". Copy whole lines exactly as they are, with their indentation."
+        )
+
+    if reason.startswith("edit_ambiguous: "):
+        return (
+            "A <search> block matched more than one place: "
+            + reason[len("edit_ambiguous: "):]
+            + ". Add surrounding lines so it matches exactly one place."
         )
 
     if reason.startswith("api_break: "):
@@ -343,9 +366,23 @@ def create_candidate(project_root, path, report, graph, config, feedback=None):
     )
 
     try:
-        candidate_code = call_llm(prompt, config["llm_timeout"], config.get("llm_model"))
+        answer = call_llm(prompt, config["llm_timeout"], config.get("llm_model"), FIX_SYSTEM_PROMPT)
     except LLM_ERRORS:
         return None, "llm_failed"
+
+    # The answer holds only the edits; the whole candidate file is built
+    # here, so the checks below see it as before.
+    candidate_code, reason = apply_edits(source_code, answer)
+
+    if reason is not None:
+        # The start of the answer shows how the format went wrong.
+        logger.warning(
+            "Edits for %s rejected: %s. Start of the answer:\n%s",
+            path,
+            reason,
+            answer[:REJECTED_ANSWER_LOG_CHARS]
+        )
+        return None, reason
 
     candidate_code, reason = check_candidate(source_code, candidate_code, path, graph)
 

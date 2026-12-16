@@ -1,0 +1,117 @@
+import pytest
+from edits import apply_edits
+
+SOURCE = (
+    "def total(prices):\n"
+    "    count = len(prices)\n"
+    "    return sum(prices)\n"
+    "\n"
+    "def average(prices):\n"
+    "    return sum(prices) / len(prices)\n"
+)
+
+def edit(search, replace):
+    return f"<edit>\n<search>\n{search}</search>\n<replace>\n{replace}</replace>\n</edit>\n"
+
+def test_one_edit_applied():
+    answer = edit("    count = len(prices)\n", "")
+
+    code, reason = apply_edits(SOURCE, answer)
+
+    assert reason is None
+    assert code == SOURCE.replace("    count = len(prices)\n", "")
+
+def test_edits_applied_in_order():
+    answer = (
+        edit("def total(prices):\n", "def total(values):\n")
+        + edit("def total(values):\n    count = len(prices)\n", "def total(values):\n")
+    )
+
+    code, reason = apply_edits(SOURCE, answer)
+
+    assert reason is None
+    assert code.startswith("def total(values):\n    return sum(prices)\n")
+
+def test_no_changes_returns_source():
+    assert apply_edits(SOURCE, "NO_CHANGES\n") == (SOURCE, None)
+
+def test_text_around_blocks_ignored():
+    answer = "Here are the edits.\n" + edit("    count = len(prices)\n", "") + "Done.\n"
+
+    code, reason = apply_edits(SOURCE, answer)
+
+    assert reason is None
+    assert "count" not in code
+
+@pytest.mark.parametrize("answer", [
+    # A whole file instead of edits.
+    SOURCE,
+    "",
+    # Unclosed or out of order.
+    "<edit>\n<search>\n    count = len(prices)\n",
+    "<replace>\nx = 1\n</replace>\n",
+    "<search>\n    count = len(prices)\n</search>\n</edit>\n",
+    # An empty search would match everywhere.
+    edit("\n", "x = 1\n"),
+])
+def test_invalid_answers(answer):
+    assert apply_edits(SOURCE, answer) == (None, "invalid_edits")
+
+def test_search_not_found():
+    code, reason = apply_edits(SOURCE, edit("  count = len(prices)\n", ""))
+
+    assert code is None
+    assert reason == "edit_not_found: count = len(prices)"
+
+def test_search_matching_twice_is_ambiguous():
+    code, reason = apply_edits(SOURCE, edit("    return sum(prices)\n", "    return 0\n"))
+
+    # "    return sum(prices) / len(prices)" is not a whole-line match,
+    # so this search matches once.
+    assert reason is None
+
+    twice = SOURCE + "\ndef again(prices):\n    return sum(prices)\n"
+    code, reason = apply_edits(twice, edit("    return sum(prices)\n", "    return 0\n"))
+
+    assert code is None
+    assert reason == "edit_ambiguous: return sum(prices)"
+
+def test_overlapping_matches_are_ambiguous():
+    source = "x = 1\nx = 1\nx = 1\n"
+
+    assert apply_edits(source, edit("x = 1\nx = 1\n", "x = 2\n"))[1] == "edit_ambiguous: x = 1"
+
+def test_search_matches_whole_lines_only():
+    code, reason = apply_edits(SOURCE, edit("count = len(prices)\n", ""))
+
+    assert code is None
+    assert reason.startswith("edit_not_found")
+
+def test_crlf_source_keeps_crlf():
+    source = SOURCE.replace("\n", "\r\n")
+
+    code, reason = apply_edits(source, edit("    count = len(prices)\n", ""))
+
+    assert reason is None
+    assert code == SOURCE.replace("    count = len(prices)\n", "").replace("\n", "\r\n")
+
+def test_crlf_answer_on_lf_source():
+    answer = edit("    count = len(prices)\n", "").replace("\n", "\r\n")
+
+    code, reason = apply_edits(SOURCE, answer)
+
+    assert reason is None
+    assert "\r" not in code
+
+def test_last_line_without_newline():
+    source = "x = 1\ny = 2"
+
+    code, reason = apply_edits(source, edit("y = 2\n", "y = 3\n"))
+
+    assert (code, reason) == ("x = 1\ny = 3", None)
+
+def test_first_line_can_be_edited():
+    code, reason = apply_edits(SOURCE, edit("def total(prices):\n", "def total(values):\n"))
+
+    assert reason is None
+    assert code.startswith("def total(values):\n")

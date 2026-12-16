@@ -15,6 +15,30 @@ from improvement import (
     improve_project
 )
 
+def as_edits(responses):
+    """
+    A call_llm stand-in for tests written with whole-file answers: each
+    answer becomes one edit that replaces the whole source in the prompt
+    (NO_CHANGES when it equals the source). Exceptions are raised.
+    """
+
+    answers = iter(responses)
+
+    def answer(prompt, *args):
+        response = next(answers)
+
+        if isinstance(response, BaseException):
+            raise response
+
+        source = prompt.split("<source_code>\n", 1)[1].split("\n</source_code>", 1)[0]
+
+        if response == source:
+            return "NO_CHANGES\n"
+
+        return f"<edit>\n<search>\n{source}</search>\n<replace>\n{response}</replace>\n</edit>\n"
+
+    return answer
+
 CONFIG = {
     "threshold": 96,
     "max_attempts": 2,
@@ -184,7 +208,7 @@ def test_context_truncated(tmp_path):
 def test_candidate_checks(tmp_path, llm_response, expected_reason):
     _, graph = create_project(tmp_path)
 
-    with patch("improvement.call_llm", return_value=llm_response):
+    with patch("improvement.call_llm", side_effect=as_edits([llm_response])):
         candidate, reason = create_candidate(
             tmp_path, "shop/pricing.py", create_report(INITIAL_SCORES), graph, CONFIG
         )
@@ -205,7 +229,7 @@ def test_candidate_must_keep_comments(tmp_path, llm_response, expected_reason):
     report = create_report(INITIAL_SCORES)
     report["files"]["shop/pricing.py"]["issues"] = [{"rule": "python:S1481", "line": 6}]
 
-    with patch("improvement.call_llm", return_value=llm_response):
+    with patch("improvement.call_llm", side_effect=as_edits([llm_response])):
         _, reason = create_candidate(tmp_path, "shop/pricing.py", report, graph, CONFIG)
 
     assert reason == expected_reason
@@ -216,6 +240,41 @@ def test_comment_next_to_an_issue_may_go():
 
     assert find_removed_comments(source, "x = 1\ny = 2\n", issues) == []
     assert find_removed_comments(source, "x = 1\ny = 2\n", []) == ["# TODO: remove"]
+
+@pytest.mark.parametrize("answer, expected_reason", [
+    ("RATE = 0.1\n", "invalid_edits"),
+    ("<search>\n  unused = 1\n</search>\n<replace>\n</replace>\n", "edit_not_found: unused = 1"),
+    ("<search>\n    unused = 1\n</search>\n<replace>\n</replace>\n", None),
+])
+def test_candidate_from_edits(tmp_path, answer, expected_reason):
+    _, graph = create_project(tmp_path)
+
+    with patch("improvement.call_llm", return_value=answer):
+        candidate, reason = create_candidate(
+            tmp_path, "shop/pricing.py", create_report(INITIAL_SCORES), graph, CONFIG
+        )
+
+    assert reason == expected_reason
+    assert candidate == (PRICING_FIXED if expected_reason is None else None)
+
+def test_rejected_answer_logged(tmp_path, caplog):
+    _, graph = create_project(tmp_path)
+    answer = "I could not fix this safely.\n" + "x" * 1000
+
+    with patch("improvement.call_llm", return_value=answer), caplog.at_level("WARNING"):
+        create_candidate(tmp_path, "shop/pricing.py", create_report(INITIAL_SCORES), graph, CONFIG)
+
+    assert "invalid_edits" in caplog.text
+    assert "I could not fix this safely." in caplog.text
+    assert "x" * 1000 not in caplog.text
+
+@pytest.mark.parametrize("reason, expected", [
+    ("invalid_edits", "edit format"),
+    ("edit_not_found: unused = 1", "unused = 1"),
+    ("edit_ambiguous: return 0", "more than one place"),
+])
+def test_edit_rejections_explained(reason, expected):
+    assert expected in describe_rejection(reason)
 
 def test_rejection_for_removed_comments_explained():
     feedback = describe_rejection("comments_removed: # Copyright")
@@ -393,7 +452,7 @@ def run_improve_project(
             side_effect=lambda *args: (mock_tests(*args), "1 failed")
         ),
         patch("improvement.run_project_analysis", side_effect=analysis_results),
-        patch("improvement.call_llm", side_effect=llm_responses) as mock_llm,
+        patch("improvement.call_llm", side_effect=as_edits(llm_responses)) as mock_llm,
         patch("improvement.generate_tests", side_effect=generated_tests or []) as mock_generate
     ):
         with baseline_through("improvement", mock_tests):
@@ -517,7 +576,7 @@ def test_issue_left_unfixed_gets_one_follow_up_then_stops(tmp_path):
     assert result["status"] == "no_eligible_files"
     assert result["attempts"] == 2
     assert mock_llm.call_count == 3
-    assert "If none of them can, return the file unchanged." in mock_llm.call_args_list[2].args[0]
+    assert "If none of them can, answer only NO_CHANGES." in mock_llm.call_args_list[2].args[0]
 
     files = {file["path"]: file for file in result["files"]}
     assert files["shop/pricing.py"]["changed"] is True
@@ -537,7 +596,7 @@ def test_follow_up_not_used_up_when_claude_fails(tmp_path):
     )
 
     assert mock_llm.call_count == 4
-    assert "If none of them can, return the file unchanged." in mock_llm.call_args_list[3].args[0]
+    assert "If none of them can, answer only NO_CHANGES." in mock_llm.call_args_list[3].args[0]
 
 def test_rolled_back_change_retried_with_reason(tmp_path):
     initial = create_report(TESTED_INITIAL_SCORES)
