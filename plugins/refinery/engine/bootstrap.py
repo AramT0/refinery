@@ -71,14 +71,58 @@ def server_python(venv):
 
 def is_ready(venv):
     """
-    Only the requirements decide: a venv made by another Python 3.12+
-    works just as well, and rebuilding it could fail on Windows while a
-    server in another session still runs from it.
+    The requirements decide, not the Python version: a venv made by
+    another Python 3.12+ works just as well, and rebuilding it could fail
+    on Windows while a server in another session still runs from it.
+    The venv must also still look able to start (BUG-12), checked from
+    its files alone so the fast start stays fast.
     """
 
     stamp = read_stamp(venv) or {}
 
-    return stamp.get("requirements") == get_requirements_hash() and server_python(venv).is_file()
+    return stamp.get("requirements") == get_requirements_hash() and find_venv_problem(venv) is None
+
+def read_base_python_home(venv):
+    """The folder of the Python the venv was made from (pyvenv.cfg's home)."""
+
+    try:
+        lines = (venv / "pyvenv.cfg").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+    for line in lines:
+        key, _, value = line.partition("=")
+
+        if key.strip().lower() == "home" and value.strip():
+            return Path(value.strip())
+
+    return None
+
+def find_venv_problem(venv):
+    """
+    Why the venv cannot start the server, or None. Only files are
+    checked: an empty or missing interpreter, a missing pyvenv.cfg, or
+    a base Python that was uninstalled.
+    """
+
+    for python in {venv_python(venv), server_python(venv)}:
+        try:
+            if python.stat().st_size == 0:
+                return f"{python} is empty"
+        except OSError:
+            return f"{python} is missing"
+
+    home = read_base_python_home(venv)
+
+    if home is None:
+        return f"{venv / 'pyvenv.cfg'} is missing or has no home"
+
+    pattern = "python*.exe" if os.name == "nt" else "python3*"
+
+    if not any(path.is_file() for path in home.glob(pattern)):
+        return f"the Python it was made from ({home}) is gone"
+
+    return None
 
 def is_process_running(pid):
     if pid == os.getpid():
@@ -164,6 +208,12 @@ def run(command):
         output = (result.stdout + result.stderr).strip()[-2000:]
         raise SetupFailed(f"Command failed: {' '.join(map(str, command))}\n{output}")
 
+def is_same_file_content(first, second):
+    try:
+        return first.read_bytes() == second.read_bytes()
+    except OSError:
+        return False
+
 def is_working_venv(venv):
     python = venv_python(venv)
 
@@ -202,13 +252,20 @@ def install(venv):
         "-r", str(REQUIREMENTS)
     ])
 
-    # An existing copy is kept: it may be running a server in another
-    # session, and it only changes when the venv is rebuilt.
-    if os.name == "nt" and not server_python(venv).is_file():
+    # An existing copy is kept when it matches: it may be running a
+    # server in another session. A broken copy is replaced (BUG-12).
+    if os.name == "nt" and not is_same_file_content(venv_python(venv), server_python(venv)):
         # The venv's python.exe finds its environment through pyvenv.cfg
         # in its parent folder, which is the same for Scripts\ and bin\.
         (venv / "bin").mkdir(exist_ok=True)
-        shutil.copy2(venv_python(venv), server_python(venv))
+
+        try:
+            shutil.copy2(venv_python(venv), server_python(venv))
+        except OSError as error:
+            raise SetupFailed(
+                f"Could not replace the server's Python {server_python(venv)}: {error}. "
+                "Close other Claude Code sessions that use refinery, then try again."
+            )
 
     stamp = {
         "requirements": get_requirements_hash(),

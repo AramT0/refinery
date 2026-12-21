@@ -9,11 +9,13 @@ from progress import report_progress
 from sandbox_image import prepare_sandbox
 from config import get_config, get_sonar_properties
 from validation import validate_test_code
-from pending_reviews import load_review, delete_review
+from pending_reviews import load_review, delete_review, mark_review_applied
 from file_manager import (
     read_source_code,
     resolve_project_path,
-    find_changed_files
+    find_changed_files,
+    calculate_file_hash,
+    record_created_files
 )
 from analysis import run_project_analysis, scan_project, without_file_limit
 from sandbox import (
@@ -131,7 +133,9 @@ def save_generated_tests(project_root, generated_tests, config):
             return saved, None
         else:
             note = "The generated tests failed with the project's own pytest settings, so they were not saved."
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RuntimeError, TimeoutError) as error:
+        # Also Docker or the sandbox failing (RuntimeError): saving tests
+        # is optional and never fails the applied change (TX-04).
         note = f"The generated tests could not be saved: {error}"
 
     for relative_path in saved:
@@ -157,11 +161,24 @@ def apply_approved_changes(project_root, review_id):
     if proposal is None:
         return review_mismatch()
 
+    if proposal.get("applied_result") is not None:
+        # The changes were written by an earlier call that failed
+        # afterwards (TX-04): they are never written twice.
+        logger.warning("Review %s was already applied; returning its result.", review_id)
+        delete_review(review_id)
+
+        return {
+            **proposal["applied_result"],
+            "already_applied": True,
+            "saved_tests_note": "This review was already applied by an earlier call."
+        }
+
     result = apply_change_set(
         proposal["changes"],
         proposal["generated_tests"],
         proposal["project_key"],
-        project_root
+        project_root,
+        on_applied=lambda applied: mark_review_applied(review_id, applied)
     )
 
     if result["status"] in FINAL_STATUSES:
@@ -169,7 +186,7 @@ def apply_approved_changes(project_root, review_id):
 
     return result
 
-def apply_change_set(changes, generated_tests, project_key, project_root):
+def apply_change_set(changes, generated_tests, project_key, project_root, on_applied=None):
     """
     Every check is repeated before anything is written, because the
     project may have changed since the review, and all files are applied
@@ -290,14 +307,9 @@ def apply_change_set(changes, generated_tests, project_key, project_root):
     if status == "source_changed":
         return rejected_result(status, "Files changed while applying the changes.")
 
-    saved_tests, saved_tests_note = [], None
-
-    if status == "completed" and generated_tests and config.get("save_generated_tests"):
-        saved_tests, saved_tests_note = save_generated_tests(project_root, generated_tests, config)
-
-    return {
-        "saved_tests": saved_tests,
-        "saved_tests_note": saved_tests_note,
+    result = {
+        "saved_tests": [],
+        "saved_tests_note": None,
         "status": status,
         "applied": status == "completed",
         "initial_project_score": report["project_score"],
@@ -308,3 +320,32 @@ def apply_change_set(changes, generated_tests, project_key, project_root):
         "backup_path": backup_path,
         "report_path": final_report["report_path"]
     }
+
+    if status != "completed":
+        return result
+
+    # The source files are written: from here on nothing may make the
+    # call look failed, and the review must not be applied again (TX-04).
+    if on_applied is not None:
+        on_applied(result)
+
+    if generated_tests and config.get("save_generated_tests"):
+        try:
+            saved_tests, saved_tests_note = save_generated_tests(project_root, generated_tests, config)
+        except (OSError, ValueError, RuntimeError, TimeoutError) as error:
+            # Raised before any test was written (finding the test folder).
+            saved_tests, saved_tests_note = [], f"The generated tests could not be saved: {error}"
+
+        # Undoing the change with its backup also removes these tests,
+        # unless they were edited since (TX-07).
+        try:
+            record_created_files(backup_path, {
+                path: calculate_file_hash(resolve_project_path(project_root, path))
+                for path in saved_tests
+            })
+        except (OSError, RuntimeError) as error:
+            logger.warning("Saved tests not recorded in the backup set: %s", error)
+
+        result = {**result, "saved_tests": saved_tests, "saved_tests_note": saved_tests_note}
+
+    return result

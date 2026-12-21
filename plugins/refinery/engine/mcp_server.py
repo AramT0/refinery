@@ -19,6 +19,7 @@ from config import (
 )
 from setup_check import check_setup as run_setup_check
 from run_lock import project_lock, ProjectBusyError
+from file_manager import recover_interrupted_change
 from backups import (
     BackupError,
     list_backups as find_backups,
@@ -67,7 +68,17 @@ def locked(operation):
             ctx = arguments.get("ctx")
 
             # Checked before the lock, which creates <project>/.refinery.
-            with project_lock(validate_project_root(arguments["project_root"]), operation):
+            project_root = validate_project_root(arguments["project_root"])
+
+            with project_lock(project_root, operation):
+                # A change interrupted in an earlier run (the process was
+                # killed) is undone before anything else sees the project
+                # (TX-10).
+                recovered = recover_interrupted_change(project_root)
+
+                if recovered is not None:
+                    logger.warning("Undid an interrupted change: %s", recovered)
+
                 if ctx is None:
                     return function(*args, **kwargs)
 

@@ -4,6 +4,7 @@ attempts, candidate validation and safe application with rollback.
 improve_code runs the same workflow for a single file of the project.
 """
 
+import hashlib
 import io
 import re
 import logging
@@ -41,7 +42,12 @@ from file_manager import (
     find_changed_files,
     create_backup_set,
     restore_backup_set,
-    write_project_files
+    read_backup_manifest,
+    prepare_project_files,
+    write_prepared_files,
+    start_pending_change,
+    finish_pending_change,
+    SourceChangedError
 )
 
 logger = logging.getLogger(__name__)
@@ -676,14 +682,50 @@ def apply_project_changes(
         logger.warning("Source files changed during improvement: %s", changed_files)
         return "source_changed", report, None
 
+    expected = {path: manifest[path] for path in candidates}
+
     backup_path = create_backup_set(
         project_root,
         sorted(candidates),
         report["project_score"]
     )
 
+    # The backup must hold the version the candidates were made from: a
+    # file saved between the check above and the copy is not overwritten
+    # (TX-02).
+    backed_up = read_backup_manifest(backup_path)["files"]
+
+    if any(backed_up.get(path) != expected[path] for path in candidates):
+        logger.warning("Source files changed while they were backed up.")
+        return "source_changed", report, None
+
     try:
-        write_project_files(project_root, candidates)
+        prepared = prepare_project_files(project_root, candidates, expected)
+    except SourceChangedError as error:
+        logger.warning("%s", error)
+        return "source_changed", report, None
+
+    targets = {path: hashlib.sha256(data).hexdigest() for path, data in prepared.items()}
+
+    # Until the change is kept or undone, the next run can undo it, even
+    # if this process is killed (TX-10).
+    start_pending_change(project_root, backup_path, targets)
+
+    def undo():
+        # Only files that still hold what the engine wrote are restored;
+        # an edit saved meanwhile is kept (TX-02).
+        result = restore_backup_set(backup_path, project_root, expected_current=targets)
+
+        if result["kept"]:
+            logger.warning(
+                "Files edited while the engine worked were kept as they are: %s",
+                result["kept"]
+            )
+
+        finish_pending_change(project_root)
+
+    try:
+        write_prepared_files(project_root, prepared, expected)
 
         # Imports may have changed (e.g. an unused import was removed),
         # so the project is scanned again before the analysis.
@@ -698,9 +740,16 @@ def apply_project_changes(
             graph
         )
 
-    except Exception:
+    except SourceChangedError as error:
+        logger.warning("%s Undoing the files already written.", error)
+        undo()
+        return "source_changed", report, backup_path
+
+    except BaseException:
+        # BaseException: an interrupted run (KeyboardInterrupt) is undone
+        # too, not only an analysis error (TX-10).
         logger.error("Failed to apply or analyze project changes. Rolling back.")
-        restore_backup_set(backup_path, project_root)
+        undo()
         raise
 
     regression = find_regression(report, new_report)
@@ -708,7 +757,7 @@ def apply_project_changes(
     if regression is not None:
         logger.warning("%s Rolling back.", regression)
 
-        restore_backup_set(backup_path, project_root)
+        undo()
 
         restored_report = run_project_analysis(
             project_root,
@@ -718,6 +767,8 @@ def apply_project_changes(
         )
 
         return "rolled_back", restored_report, backup_path
+
+    finish_pending_change(project_root)
 
     logger.info("Project changes applied: %s", sorted(candidates))
 

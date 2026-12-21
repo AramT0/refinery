@@ -273,6 +273,8 @@ Report the following information when available:
 - Ask the user which backup to restore, unless the request clearly names one (for example "undo the last change"). Then confirm the choice: name the backup and the files it will overwrite, and ask for explicit confirmation.
 - Call restore_backup with project_root and the chosen backup_id only after explicit confirmation.
 - Report the restored files and the safety_backup_id. Explain that the files as they were before the restore were backed up under safety_backup_id, so the restore can be undone too.
+- If removed_files is not empty, say that these files did not exist when the backup was made and were removed again. If kept_files is not empty, say that these files were created by the change but edited since, so they were kept; the user decides whether to delete them.
+- If the restore fails because the backup set is damaged, say that nothing was changed and show the reason.
 - Do not restore files manually, and do not restore more than one backup per confirmation.
 - If no backups are listed, tell the user. Suggest git (for example git diff and git checkout) when the project is a git repository.
 

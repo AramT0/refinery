@@ -3,6 +3,7 @@ import os
 import queue
 import sys
 import threading
+from pathlib import Path
 import time
 
 import pytest
@@ -191,9 +192,16 @@ def test_garbage_and_notifications_get_no_answer(fake_server):
 
 @pytest.fixture
 def venv(tmp_path):
+    """A venv whose files look able to start: made from the running Python."""
+
     path = tmp_path / "venv"
-    bootstrap.server_python(path).parent.mkdir(parents=True)
-    bootstrap.server_python(path).write_text("", encoding="utf-8")
+
+    for python in (bootstrap.server_python(path), bootstrap.venv_python(path)):
+        python.parent.mkdir(parents=True, exist_ok=True)
+        python.write_bytes(b"MZ not empty")
+
+    home = Path(sys._base_executable).parent
+    (path / "pyvenv.cfg").write_text(f"home = {home}\n", encoding="utf-8")
     return path
 
 def write_stamp(venv, **values):
@@ -255,3 +263,30 @@ def test_data_folder_argument_wins_over_the_environment(monkeypatch, tmp_path):
 
     monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path))
     assert bootstrap.get_data_dir("${CLAUDE_PLUGIN_DATA}") == tmp_path
+
+
+# BUG-12: a venv that cannot start is not taken for ready.
+@pytest.mark.parametrize("break_it", [
+    lambda venv: bootstrap.server_python(venv).write_bytes(b""),
+    lambda venv: bootstrap.venv_python(venv).unlink(),
+    lambda venv: (venv / "pyvenv.cfg").unlink(),
+    lambda venv: (venv / "pyvenv.cfg").write_text("home = " + str(venv / "uninstalled") + "\n", encoding="utf-8"),
+])
+def test_broken_venv_is_not_ready(venv, break_it):
+    write_stamp(venv, requirements=bootstrap.get_requirements_hash())
+    assert bootstrap.is_ready(venv)
+
+    break_it(venv)
+
+    assert not bootstrap.is_ready(venv)
+    assert bootstrap.find_venv_problem(venv)
+
+def test_broken_venv_is_repaired_not_run(venv, monkeypatch):
+    write_stamp(venv, requirements=bootstrap.get_requirements_hash())
+    bootstrap.server_python(venv).write_bytes(b"")
+    installed = []
+    monkeypatch.setattr(bootstrap, "install", lambda path: installed.append(path))
+
+    bootstrap.prepare(venv.parent)
+
+    assert installed == [venv]

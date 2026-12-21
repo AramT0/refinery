@@ -1,4 +1,5 @@
 import subprocess
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 import pytest
 from analysis import scan_project
@@ -1045,3 +1046,142 @@ def test_unreadable_neighbor_does_not_stop_a_named_file(tmp_path, monkeypatch):
     assert result["status"] == "completed"
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART_FIXED
     assert (project_root / "z.py").read_bytes() == b"x = '\x81'\n"
+
+
+# ---------------------------------------------------------------------
+# An edit saved while the engine works is never lost (TX-02)
+# ---------------------------------------------------------------------
+
+USER_EDIT = "# saved by the user while the engine worked\n"
+
+def project_with_candidates(tmp_path):
+    project_root = tmp_path / "project"
+    create_project(project_root)
+    candidates = {"shop/cart.py": CART_FIXED, "shop/pricing.py": PRICING_FIXED}
+
+    return project_root, candidates, create_manifest(project_root, candidates)
+
+def test_edit_saved_right_after_the_backup_is_not_overwritten(tmp_path):
+    import improvement
+
+    project_root, candidates, manifest = project_with_candidates(tmp_path)
+    real_backup = improvement.create_backup_set
+
+    def backup_then_edit(*args, **kwargs):
+        path = real_backup(*args, **kwargs)
+        (project_root / "shop/cart.py").write_text(CART + USER_EDIT, encoding="utf-8", newline="")
+        return path
+
+    with patch("improvement.create_backup_set", side_effect=backup_then_edit):
+        (status, _, _), mock_analysis = apply(tmp_path, candidates, manifest, [])
+
+    assert status == "source_changed"
+    mock_analysis.assert_not_called()
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART + USER_EDIT
+    assert (project_root / "shop/pricing.py").read_text(encoding="utf-8") == PRICING
+
+@pytest.mark.parametrize("analysis_outcome", ["error", "regression"])
+def test_edit_saved_during_analysis_survives_the_rollback(tmp_path, analysis_outcome):
+    project_root, candidates, manifest = project_with_candidates(tmp_path)
+
+    def analysis(*args, **kwargs):
+        if analysis.calls == 0:
+            (project_root / "shop/cart.py").write_text(CART_FIXED + USER_EDIT, encoding="utf-8", newline="")
+        analysis.calls += 1
+
+        if analysis_outcome == "error" and analysis.calls == 1:
+            raise RuntimeError("Sonar down")
+
+        return create_report(FIXED_SCORES, penalty=999) if analysis.calls == 1 else create_report(INITIAL_SCORES)
+
+    analysis.calls = 0
+
+    if analysis_outcome == "error":
+        with pytest.raises(RuntimeError, match="Sonar down"):
+            apply(tmp_path, candidates, manifest, analysis)
+    else:
+        (status, _, _), _ = apply(tmp_path, candidates, manifest, analysis)
+        assert status == "rolled_back"
+
+    # The engine's own change to pricing.py is undone; the user's save is kept.
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART_FIXED + USER_EDIT
+    assert (project_root / "shop/pricing.py").read_text(encoding="utf-8") == PRICING
+
+
+# ---------------------------------------------------------------------
+# An interrupted change is undone (TX-10)
+# ---------------------------------------------------------------------
+
+def test_interrupt_between_two_writes_is_undone(tmp_path):
+    import file_manager
+
+    project_root, candidates, manifest = project_with_candidates(tmp_path)
+    real_write = file_manager.write_bytes_atomically
+    writes = []
+
+    def interrupt_second(path, data):
+        if Path(path).suffix == ".py":
+            writes.append(path)
+            if len(writes) == 2:
+                raise KeyboardInterrupt
+        return real_write(path, data)
+
+    with patch("file_manager.write_bytes_atomically", side_effect=interrupt_second):
+        with pytest.raises(KeyboardInterrupt):
+            apply(tmp_path, candidates, manifest, [])
+
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+    assert (project_root / "shop/pricing.py").read_text(encoding="utf-8") == PRICING
+
+    from file_manager import get_pending_change_path
+    assert not get_pending_change_path(project_root).exists()
+
+def kill_after_first_write(tmp_path):
+    """Leaves the project as a killed process would: one file written, the record kept."""
+    from file_manager import create_backup_set, start_pending_change, calculate_file_hash
+
+    project_root, candidates, manifest = project_with_candidates(tmp_path)
+    backup = create_backup_set(project_root, sorted(candidates))
+    (project_root / "shop/cart.py").write_text(CART_FIXED, encoding="utf-8", newline="")
+
+    start_pending_change(project_root, backup, {
+        "shop/cart.py": calculate_file_hash(project_root / "shop/cart.py"),
+        "shop/pricing.py": "hash of what would have been written"
+    })
+
+    return project_root
+
+def test_next_run_undoes_a_killed_change(tmp_path):
+    from file_manager import recover_interrupted_change, get_pending_change_path
+
+    project_root = kill_after_first_write(tmp_path)
+
+    recovered = recover_interrupted_change(project_root)
+
+    assert recovered["kept"] == []
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+    assert (project_root / "shop/pricing.py").read_text(encoding="utf-8") == PRICING
+    assert not get_pending_change_path(project_root).exists()
+    assert recover_interrupted_change(project_root) is None
+
+def test_recovery_keeps_an_edit_made_after_the_kill(tmp_path):
+    from file_manager import recover_interrupted_change
+
+    project_root = kill_after_first_write(tmp_path)
+    (project_root / "shop/cart.py").write_text(CART_FIXED + USER_EDIT, encoding="utf-8", newline="")
+
+    recovered = recover_interrupted_change(project_root)
+
+    assert recovered["kept"] == ["shop/cart.py"]
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART_FIXED + USER_EDIT
+
+def test_tools_recover_before_they_run(tmp_path):
+    from mcp_server import analyze_project
+
+    project_root = kill_after_first_write(tmp_path)
+
+    with patch("mcp_server.run_project_analysis", return_value={}) as mock_analysis:
+        analyze_project(project_root=str(project_root.resolve()), project_key="shop")
+
+    mock_analysis.assert_called_once()
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART

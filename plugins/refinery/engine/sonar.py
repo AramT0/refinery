@@ -107,13 +107,24 @@ def run_sonar_scan(
 
     logger.debug("SonarScanner executable: %s", scanner_path)
 
-    work_dir = get_data_dir() / SCANNER_WORK_DIR / get_project_folder_name(project_key)
-    work_dir.mkdir(parents=True, exist_ok=True)
+    project_dir = get_data_dir() / SCANNER_WORK_DIR / get_project_folder_name(project_key)
+    project_dir.mkdir(parents=True, exist_ok=True)
 
+    # A folder of its own for every scan (BUG-03): two scans of projects
+    # with the same key, or a scan that runs while an earlier one is
+    # still cleaning up, never share settings, working files or the task
+    # file, so a scan can never read another scan's task URL.
+    work_dir = Path(tempfile.mkdtemp(prefix="scan_", dir=project_dir))
+
+    try:
+        return run_scan_in(
+            work_dir, scanner_path, sources, tests, project_key, project_root, base_url
+        )
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+def run_scan_in(work_dir, scanner_path, sources, tests, project_key, project_root, base_url):
     metadata_path = work_dir / "report-task.txt"
-
-    # A task file left from an earlier run must never be read as this one.
-    metadata_path.unlink(missing_ok=True)
 
     source_paths = to_relative_paths(sources, project_root)
     test_paths = to_relative_paths(tests, project_root)
