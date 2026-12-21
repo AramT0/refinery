@@ -120,38 +120,40 @@ Analyze Python code using the refinery MCP server and present the analysis resul
 
 ## Output
 
-### File mode
+Present a detailed report, not a verdict. Do not say that the project or a file passed or failed: show its status and why. The passed and failed_files fields are only used by the improvement workflow.
 
-Report the following information:
+### Two scales
 
-- Source file
-- Project key
-- Quality score
-- Quality threshold
-- Passed or failed status
-- Total penalty
-- Total issues
-- Severity counts
-- Detected issues and line numbers
+- **SonarQube ratings** (sonar_ratings): A (best) to E for reliability, security and maintainability.
+- **Refinery score** (score, project_score): starts at 100 and loses points for each open issue. threshold is the target score.
+- Always show them side by side and name each one. Never combine them into one number and never convert one into the other.
+- When sonar_ratings is null, write that SonarQube did not provide ratings. For a file with parse_error, write that it could not be checked. Do not guess a rating.
 
-### Project mode
+### Status
 
-Report the following information:
+- needs_attention: a rating below A, a BLOCKER or HIGH issue, or a syntax error. status_reasons says which.
+- can_improve: every rating is A, but the score is below the target.
+- clean: every rating is A and the score reaches the target. It can still have small issues; mention them when there are any.
+- A file can be rated A / A / A and still need attention, because SonarQube's maintainability rating compares the estimated fix time with the file's size. Explain this when it happens.
 
-- Project root and project key
-- Project score, threshold, and passed or failed status
-- The project passes only when every file passes; say which files keep it from passing (failed_files)
-- Number of files, total issues, and total penalty
-- A table of files with score and passed status, failing files first and lowest score first
-- For each failing file: its issues with line numbers, the files it imports, and the files that import it
-- Files without tests (dependency_graph.untested_files)
-- Import cycles, when any
-- Excluded files (dependency_graph.excluded_files) when any, explaining that they are not scored because of the exclude setting
-- Files with syntax errors, unreadable files (unreadable_files: not UTF-8 and without a coding declaration), dynamic imports, duplicate module names, or files without a module name, when any
-- unscored_issue_count when it is greater than zero, explaining that these issues are in test files (or other files that are not scored) and do not lower the score
-- The report file path
+### Order (both modes)
 
-- Keep the output readable for large projects: summarize passing files in the table and give details only for failing files, unless the user asks for more.
-- Point out when a failing file is imported by many other files, because changes to it affect those files too.
+1. **Summary:** one or two sentences on the overall state and the most urgent problem.
+2. **Overview:** a table with the three ratings and the score. Below it: files per status (project mode), issues per severity, and the estimated fix time (effort_minutes).
+3. **Files** (project mode): a table with file, the three ratings, score, issues and status. Files that need attention first, then the lowest score. The last row is the whole project: its ratings, score, total issues and status.
+4. **Issues,** grouped by file, most severe first. For each: severity, line, message, the code line (code), what it affects (impacts), the estimated fix time (effort_minutes), and the SonarQube link (url). Say in one short sentence, in your own words, why the rule matters (rules, by rule key).
+5. **Also worth knowing** (project mode), only what applies:
+   - Files without tests (dependency_graph.untested_files)
+   - Import cycles, and files that need attention and are imported by many others, because changes to them affect those files too
+   - Excluded files (dependency_graph.excluded_files), explaining that they are not scored because of the exclude setting
+   - Files with syntax errors, unreadable files (unreadable_files: not UTF-8 and without a coding declaration), dynamic imports, duplicate module names, or files without a module name
+   - unscored_issue_count when it is greater than zero, explaining that these issues are in test files (or other files that are not scored) and do not lower the score
+   - The code measures (measures) when they stand out, for example a high cognitive complexity or much duplication
+   - The quality gate (sonar_quality_gate), with the note that by default it judges new code only, so OK does not mean that there are no issues
+6. **Whole project** (in file mode: whole file), at the bottom: the three ratings, the score out of 100, the status, and the issues per severity.
+7. **Report file:** a link to readable_report_path, which holds the full report and shows how the score was calculated.
+
+- Keep the output readable for large projects: when more than 20 issues are open, show every BLOCKER and HIGH issue in detail, count the others per file, and point to the report file. Count the clean files instead of listing them.
+- Null values are unknown, not zero. Leave them out or say that they are unknown.
 
 Respond in the user's language.

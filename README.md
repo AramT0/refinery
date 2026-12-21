@@ -20,7 +20,7 @@ Claude Code ──► Skill (analyze / improve) ──► refinery MCP server
 ```
 
 1. **Scan.** The engine finds the project's Python source and test files and builds a dependency graph with Python's `ast` module: imports, dependents, tests per module, cycles.
-2. **Score.** SonarQube reports issues. Each file starts at 100 and loses points per issue: BLOCKER 20, HIGH 10, MEDIUM 5, LOW 2, INFO 0. The project score is the mean of the file scores, rounded down. The project passes only if every file reaches the threshold (default 96).
+2. **Score.** SonarQube reports issues. Each file starts at 100 and loses points per issue: BLOCKER 20, HIGH 10, MEDIUM 5, LOW 2, INFO 0. The project score is the mean of the file scores, rounded down. The report shows this score next to SonarQube's own A to E ratings (see [The report](#the-report)). Improvement runs work on files below the target score (default 96).
 3. **Improve.** For each failing file, Claude gets the file, its issues, and the files it imports and is imported by. It answers with only the lines it changes, and the engine builds the whole new file from them, so every later check sees the complete file. Proposals that cannot be applied, break syntax or remove names other files use are rejected.
 4. **Verify.** The project's tests run in a Docker container with no network, a read-only file system, and no Linux capabilities. They run first on the current code (baseline), then with each proposal, then with all accepted proposals together.
 5. **Apply.** Files are backed up, written atomically in their original encoding and line endings, and re-analyzed. If the total penalty goes up, everything is restored.
@@ -142,6 +142,25 @@ Call the `apply_*` tools only with the `review_id` returned by an `improve_*` to
 
 Only one run per project works at a time. Long runs send progress notifications, so Claude Code does not stop them.
 
+### The report
+
+Every analysis is saved twice in the project's `.refinery/reports` folder: as a page to read (`.md`) and as data (`.json`). It shows two scales side by side and never mixes them:
+
+- **SonarQube's ratings:** A (best) to E for reliability, security and maintainability, for the project and for each file.
+- **The Refinery score:** 0 to 100. It counts every open issue, so it also shows small improvements that do not change a rating.
+
+Each file has a status instead of a pass or fail:
+
+| Status | Meaning |
+|---|---|
+| Needs attention (`needs_attention`) | A rating below A, a BLOCKER or HIGH issue, or a syntax error |
+| Can improve (`can_improve`) | Every rating is A, but the score is below the target |
+| Clean (`clean`) | Every rating is A and the score reaches the target |
+
+BLOCKER and HIGH issues count on their own because the ratings can hide them: SonarQube's maintainability rating compares the estimated fix time with the size of the code, so a file with a BLOCKER can still be rated A.
+
+For each issue the report has the code line, the rule and why it matters, SonarQube's estimated fix time and a link to the issue. It also has each file's size, complexity and duplication, and SonarQube's quality gate, which by default judges new code only. If SonarQube does not return some of these details, the report leaves them out and the analysis still succeeds.
+
 ### Result statuses
 
 | Status | Meaning |
@@ -168,7 +187,7 @@ your-project/
 └── .refinery/
     ├── .gitignore   # contains "*", so git ignores the whole folder
     ├── backups/     # score_<n>.<timestamp>/ for every change set, with a manifest.json
-    ├── reports/     # one file per run; project reports are in _project/
+    ├── reports/     # a .md and a .json file per run; project reports are in _project/
     └── run.lock     # while a run works on the project
 ```
 
@@ -204,7 +223,7 @@ All layers together are checked when a tool runs: a threshold from 1 to 100, a w
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `threshold` | 96 | Minimum score for a file to pass |
+| `threshold` | 96 | Target score: improvement runs work on files below it |
 | `severity_weights` | 20 / 10 / 5 / 2 / 0 | Points lost per issue severity |
 | `max_attempts` | 3 | Improvement attempts per run |
 | `max_files_per_run` | 10 | Failing files improved per attempt |
@@ -350,6 +369,8 @@ plugins/refinery/                 The plugin: everything a user installs
     dependency_graph.py           Imports, dependents, tests, cycles, public API
     sonar.py                      SonarQube scanner and API
     scoring.py / reporting.py     Scores and reports
+    sonar_details.py              SonarQube's ratings, measures and rule descriptions
+    report_details.py             File status and the readable report
     llm.py                        Prompts and the inner Claude call
     edits.py                      Applying the edits in Claude's fix answers
     sandbox.py                    Docker test runs
