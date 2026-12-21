@@ -794,3 +794,109 @@ def baseline_through(module, mock_tests):
         }
 
     return patch(f"{module}.run_project_baseline", side_effect=baseline)
+
+
+# ---------------------------------------------------------------------
+# Comment protection with commented-out code (BUG-06)
+# ---------------------------------------------------------------------
+
+S125_SOURCE = (
+    "# Copyright example\n"
+    "import os\n"
+    "\n"
+    "x = 1\n"
+    "\n"
+    "# y = 2\n"
+    "# y = y + 1\n"
+    "z = 3\n"
+    "# why z is 3\n"
+)
+
+def test_s125_allows_only_its_own_comment_block():
+    issues = [{"rule": "python:S125", "line": 6}]
+    without_code = "# Copyright example\nimport os\n\nx = 1\n\nz = 3\n# why z is 3\n"
+    without_header = "import os\n\nx = 1\n\nz = 3\n# why z is 3\n"
+    without_reason = "# Copyright example\nimport os\n\nx = 1\n\nz = 3\n"
+
+    assert find_removed_comments(S125_SOURCE, without_code, issues) == []
+    assert find_removed_comments(S125_SOURCE, without_header, issues) == ["# Copyright example"]
+    assert find_removed_comments(S125_SOURCE, without_reason, issues) == ["# why z is 3"]
+
+def test_header_is_kept_next_to_an_issue():
+    source = "#!/usr/bin/env python\n# Shop tools\nimport os\n"
+    issues = [{"rule": "python:S1128", "line": 3}]
+
+    assert find_removed_comments(source, "#!/usr/bin/env python\n", issues) == ["# Shop tools"]
+
+def test_header_todo_named_by_its_issue_may_go():
+    source = "# TODO: rename\nimport os\n"
+    issues = [{"rule": "python:S1135", "line": 1}]
+
+    assert find_removed_comments(source, "import os\n", issues) == []
+
+def test_license_note_is_never_removed():
+    source = "x = 1\n# SPDX-License-Identifier: MIT\n# old = 1\n"
+    issues = [{"rule": "python:S125", "line": 2}, {"rule": "python:S1135", "line": 2}]
+
+    assert find_removed_comments(source, "x = 1\n", issues) == ["# SPDX-License-Identifier: MIT"]
+
+def test_protected_comments_checked_without_issues():
+    from improvement import find_removed_protected_comments
+
+    assert find_removed_protected_comments(S125_SOURCE, "import os\n\nx = 1\n\nz = 3\n") == ["# Copyright example"]
+    assert find_removed_protected_comments(
+        S125_SOURCE, "# Copyright example\nimport os\n\nx = 1\n\nz = 3\n"
+    ) == []
+
+
+def test_failed_test_generation_frees_its_place(tmp_path):
+    # TX-08: report.py comes first (lowest score) and fills the only
+    # place of the attempt; its tests cannot be generated, so the next
+    # failing file takes the place instead of the run ending.
+    invalid_tests = "def test_x():\n    assert True\n"
+    scores = {**INITIAL_SCORES, "shop/report.py": 70}
+
+    result, mock_llm, mock_generate, _, project_root = run_improve_project(
+        tmp_path,
+        [CART_FIXED, PRICING_FIXED],
+        [create_report(scores), create_report({**FIXED_SCORES, "shop/report.py": 70})],
+        generated_tests=[invalid_tests, invalid_tests],
+        config={**CONFIG, "max_files_per_run": 1}
+    )
+
+    files = {file["path"]: file for file in result["files"]}
+
+    assert mock_generate.call_count == 2
+    assert mock_llm.call_count >= 1
+    assert files["shop/report.py"]["skipped_reason"] == "test_generation_failed"
+    assert files["shop/cart.py"]["changed"] is True
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART_FIXED
+
+def test_target_refill_is_bounded(tmp_path):
+    # Every file needs generated tests and none can be generated: test
+    # generation stops once more than max_files_per_run files failed.
+    from improvement import choose_attempt_targets, select_target_files
+
+    report = create_report({"a.py": 50, "b.py": 60, "c.py": 70, "d.py": 80})
+    graph = MagicMock()
+    graph.parse_errors = []
+    graph.module_for_path.side_effect = lambda path: path[:-3]
+    details = {"test_origins": {}, "skipped": {}}
+    generated_tests = {}
+
+    def prepare(root, files, graph, targets, config, details, generated):
+        for path in targets:
+            generated[path] = None
+            details["skipped"][path] = "test_generation_failed"
+        return []
+
+    with patch("improvement.prepare_attempt_targets", side_effect=prepare) as mock_prepare:
+        targets = choose_attempt_targets(
+            None, None, report, graph, {**CONFIG, "max_files_per_run": 2},
+            details, generated_tests, None, {}, set()
+        )
+
+    assert targets == []
+    assert mock_prepare.call_count == 2
+    assert sorted(generated_tests) == ["a.py", "b.py", "c.py", "d.py"]
+    assert all(details["skipped"][path] == "test_generation_failed" for path in generated_tests)

@@ -278,3 +278,19 @@ def test_change_set_without_generated_tests_applied(tmp_path):
     assert result["status"] == "completed"
     assert result["changed_files"] == ["shop/cart.py"]
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART_FIXED
+
+def test_approval_rejects_a_dropped_license_header(tmp_path):
+    # BUG-06: the saved proposal is checked again; a header that
+    # disappeared from it is never written.
+    header = "# Copyright example\n"
+    payload = create_payload()
+    payload["changes"][1]["original_hash"] = calculate_code_hash(header + REPORT_SOURCE)
+
+    def add_header(project_root):
+        (project_root / "shop/report.py").write_bytes((header + REPORT_SOURCE).encode("utf-8"))
+
+    result, _, project_root = run_approval(tmp_path, payload=payload, edit=add_header)
+
+    assert result["status"] == "invalid_proposal"
+    assert "comments_removed: # Copyright example" in result["reason"]
+    assert (project_root / "shop/report.py").read_bytes() == (header + REPORT_SOURCE).encode("utf-8")

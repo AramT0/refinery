@@ -140,3 +140,35 @@ def test_first_line_can_be_edited():
 
     assert reason is None
     assert code.startswith("def total(values):\n")
+
+
+# BUG-07: an answer of which only a part could be used is rejected whole.
+X_AND_Y = "x = 1\ny = 1\n"
+
+@pytest.mark.parametrize("answer", [
+    # The second edit's tags are misspelled.
+    edit("x = 1\n", "x = 2\n") + "<edit>\n<serch>\ny = 1\n</serch>\n<replce>\ny = 2\n</replce>\n</edit>\n",
+    # Misspelled without a wrapper.
+    edit("x = 1\n", "x = 2\n") + "<serch>\ny = 1\n</serch>\n",
+    # NO_CHANGES next to an edit.
+    "NO_CHANGES\n" + edit("x = 1\n", "x = 2\n"),
+    edit("x = 1\n", "x = 2\n") + "NO_CHANGES\n",
+    # A wrapper without a pair, or with two.
+    edit("x = 1\n", "x = 2\n") + "<edit>\n</edit>\n",
+    "<edit>\n<search>\nx = 1\n</search>\n<replace>\nx = 2\n</replace>\n"
+    "<search>\ny = 1\n</search>\n<replace>\ny = 2\n</replace>\n</edit>\n",
+    # A wrapper that never closes.
+    "<edit>\n<search>\nx = 1\n</search>\n<replace>\nx = 2\n</replace>\n",
+])
+def test_partly_usable_answers_are_rejected(answer):
+    assert apply_edits(X_AND_Y, answer) == (None, "invalid_edits")
+
+def test_tag_like_lines_inside_blocks_are_code():
+    source = 'html = """\n<div>\n"""\n'
+
+    assert apply_edits(source, edit("<div>\n", "<span>\n")) == ('html = """\n<span>\n"""\n', None)
+
+def test_unwrapped_pairs_still_work():
+    answer = "<search>\nx = 1\n</search>\n<replace>\nx = 2\n</replace>\n"
+
+    assert apply_edits(X_AND_Y, answer) == ("x = 2\ny = 1\n", None)
