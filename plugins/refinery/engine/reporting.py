@@ -69,7 +69,8 @@ def save_report(
     final_report,
     project_root,
     source_file_path,
-    report_dir
+    report_dir,
+    readable=None
 ):
 
     root_path = Path(project_root).resolve()
@@ -85,10 +86,11 @@ def save_report(
     return write_report_file(
         target_dir,
         final_report,
-        final_report["score"]
+        final_report["score"],
+        readable
     )
 
-def save_project_report(project_report, project_root, report_dir):
+def save_project_report(project_report, project_root, report_dir, readable=None):
     # Project reports are stored next to the single file reports:
     # <project>/.refinery/reports/_project/score_<n>.<timestamp>.json
     target_dir = get_project_data_dir(project_root, report_dir, PROJECT_REPORT_FOLDER)
@@ -96,10 +98,18 @@ def save_project_report(project_report, project_root, report_dir):
     return write_report_file(
         target_dir,
         project_report,
-        project_report["project_score"]
+        project_report["project_score"],
+        readable
     )
 
-def write_report_file(target_dir, report, score):
+def get_readable_path(report_path):
+    """The readable report next to a JSON report."""
+
+    return str(Path(report_path).with_suffix(".md"))
+
+def write_report_file(target_dir, report, score, readable=None):
+    """readable: the same report as Markdown text, saved next to the JSON file."""
+
     target_dir.mkdir(parents=True, exist_ok=True)
 
     report_content = json.dumps(
@@ -127,6 +137,9 @@ def write_report_file(target_dir, report, score):
         report_content,
         encoding="utf-8"
     )
+
+    if readable is not None:
+        Path(get_readable_path(report_path)).write_text(readable, encoding="utf-8")
 
     logger.info("Analysis report saved to: %s", report_path)
 

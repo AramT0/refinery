@@ -201,8 +201,11 @@ def analyze_project(
 
     Discovers source and test files, builds the import dependency graph
     and analyzes every source file with SonarQube in a single run.
-    Returns the project score, a score per file, the files each file
-    imports and is imported by, and dependency graph findings.
+    Returns SonarQube's A to E ratings next to the engine's 0 to 100
+    score for the project and per file, each file's status, the details
+    of every issue, the files each file imports and is imported by, and
+    dependency graph findings. readable_report_path is the same report
+    as a page to read.
     Does not modify any project file; the report is saved in the
     project's .refinery folder.
 

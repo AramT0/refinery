@@ -1,0 +1,383 @@
+"""
+Adds SonarQube's own view to an analysis report, and writes the report
+as a page people can read.
+
+Two scales stand side by side and are never mixed into one number:
+SonarQube's A to E ratings, and Refinery's 0 to 100 score, which counts
+the open issues and shows small steps the ratings do not.
+"""
+
+from file_manager import read_source_code, resolve_project_path, SourceEncodingError
+from scoring import SEVERITY_ORDER, get_scored_severity
+from sonar_details import QUALITIES, get_issue_url, parse_effort
+
+# A file's status, most urgent first.
+NEEDS_ATTENTION = "needs_attention"
+CAN_IMPROVE = "can_improve"
+CLEAN = "clean"
+
+STATUS_LABELS = {
+    NEEDS_ATTENTION: "Needs attention",
+    CAN_IMPROVE: "Can improve",
+    CLEAN: "Clean"
+}
+STATUS_ORDER = tuple(STATUS_LABELS)
+
+SEVERE = ("BLOCKER", "HIGH")
+MAX_CODE_LENGTH = 160
+MAX_TABLE_FILES = 200
+
+def get_file_status(file_report, ratings, threshold):
+    """
+    Returns (status, reasons). The ratings alone are not enough: a
+    BLOCKER maintainability issue can leave a file at A / A / A, because
+    that rating compares the estimated fix time with the file's size.
+    """
+
+    reasons = []
+
+    if file_report.get("parse_error"):
+        return NEEDS_ATTENTION, ["Python cannot parse the file, so SonarQube could not check it"]
+
+    for quality in QUALITIES:
+        rating = (ratings or {}).get(quality)
+
+        if rating not in (None, "A"):
+            reasons.append(f"{quality} is rated {rating}")
+
+    for severity in SEVERE:
+        count = file_report["severity_counts"][severity]
+
+        if count:
+            reasons.append(f"{count} {severity} issue{'s' if count > 1 else ''}")
+
+    if reasons:
+        return NEEDS_ATTENTION, reasons
+
+    if file_report["score"] < threshold:
+        return CAN_IMPROVE, [f"score {file_report['score']} is below the target of {threshold}"]
+
+    return CLEAN, []
+
+def read_lines(project_root, path):
+    try:
+        return read_source_code(resolve_project_path(project_root, path)).splitlines()
+    except (OSError, ValueError, SourceEncodingError):
+        return []
+
+def get_code_line(lines, number):
+    if not isinstance(number, int) or not 1 <= number <= len(lines):
+        return None
+
+    code = lines[number - 1].strip()
+
+    return code if len(code) <= MAX_CODE_LENGTH else code[:MAX_CODE_LENGTH] + "…"
+
+def add_issue_details(file_report, raw_issues, lines, rules, base_url, project_key):
+    """raw_issues: SonarQube's own issues, in the order of file_report["issues"]."""
+
+    issues = []
+
+    for issue, raw in zip(file_report["issues"], raw_issues, strict=True):
+        issues.append({
+            **issue,
+            "key": raw.get("key"),
+            "severity": get_scored_severity(issue["impacts"], issue["rule"]),
+            "rule_name": rules.get(issue["rule"], {}).get("name"),
+            "code": get_code_line(lines, issue["line"]),
+            "effort_minutes": parse_effort(raw.get("effort")),
+            "url": get_issue_url(base_url, project_key, raw.get("key"))
+        })
+
+    return issues
+
+def add_file_details(file_report, raw_issues, details, path, project_root, base_url, project_key, threshold):
+    found = details["files"].get(path) or {}
+    # SonarQube rates a file it cannot parse A, because it found nothing.
+    ratings = None if file_report.get("parse_error") else found.get("ratings")
+    status, reasons = get_file_status(file_report, ratings, threshold)
+    issues = add_issue_details(
+        file_report, raw_issues, read_lines(project_root, path), details["rules"], base_url, project_key
+    )
+
+    return {
+        **file_report,
+        "issues": issues,
+        "status": status,
+        "status_reasons": reasons,
+        "sonar_ratings": ratings,
+        "measures": found.get("measures"),
+        "effort_minutes": sum(issue["effort_minutes"] or 0 for issue in issues)
+    }
+
+def add_project_details(report, raw_issues_by_file, details, project_root, base_url, project_key):
+    files = {
+        path: add_file_details(
+            file_report, raw_issues_by_file[path], details, path,
+            project_root, base_url, project_key, report["threshold"]
+        )
+        for path, file_report in report["files"].items()
+    }
+    status_counts = {status: 0 for status in STATUS_ORDER}
+
+    for file_report in files.values():
+        status_counts[file_report["status"]] += 1
+
+    project = details["project"] or {}
+
+    return {
+        **report,
+        "files": files,
+        "status": next((status for status in STATUS_ORDER if status_counts[status]), CLEAN),
+        "status_counts": status_counts,
+        "severity_counts": {
+            severity: sum(file_report["severity_counts"][severity] for file_report in files.values())
+            for severity in SEVERITY_ORDER
+        },
+        "sonar_ratings": project.get("ratings"),
+        "sonar_quality_gate": details["quality_gate"],
+        "measures": project.get("measures"),
+        "effort_minutes": sum(file_report["effort_minutes"] for file_report in files.values()),
+        "rules": details["rules"]
+    }
+
+# ---------------------------------------------------------------------
+# The readable report
+# ---------------------------------------------------------------------
+
+def format_effort(minutes):
+    if not minutes:
+        return "–"
+
+    hours, rest = divmod(minutes, 60)
+
+    return " ".join(part for part in (f"{hours} h" if hours else "", f"{rest} min" if rest else "") if part)
+
+def escape(text):
+    """Text from code or SonarQube, safe in a Markdown line or table cell."""
+
+    text = " ".join(str(text).split())
+
+    for character in "\\`*_[]<>|#":
+        text = text.replace(character, "\\" + character)
+
+    return text
+
+def format_code(code):
+    # Longer than any run of backticks inside, so code cannot end the span.
+    fence = "`"
+
+    while fence in code:
+        fence += "`"
+
+    return f"{fence} {code} {fence}"
+
+def format_ratings(ratings):
+    return [(ratings or {}).get(quality) or "–" for quality in QUALITIES]
+
+def sort_files(files):
+    """Most urgent first, then the lowest score."""
+
+    return sorted(
+        files.items(),
+        key=lambda item: (STATUS_ORDER.index(item[1]["status"]), item[1]["score"], item[0])
+    )
+
+def sort_issues(issues):
+    return sorted(issues, key=lambda issue: (
+        SEVERITY_ORDER.index(issue["severity"]) if issue["severity"] else len(SEVERITY_ORDER),
+        issue["line"] or 0
+    ))
+
+def table(headers, rows):
+    return [
+        "| " + " | ".join(headers) + " |",
+        "|" + "---|" * len(headers),
+        *("| " + " | ".join(str(cell) for cell in row) + " |" for row in rows),
+        ""
+    ]
+
+def render_issue(issue):
+    location = f"line {issue['line']}" if issue["line"] else "whole file"
+    lines = [
+        f"- **{issue['severity'] or 'UNKNOWN'}** · {location} · {escape(issue['message'])}",
+    ]
+
+    if issue["code"]:
+        lines.append(f"  - Code: {format_code(issue['code'])}")
+
+    rule = f"  - Rule: {escape(issue['rule_name'] or issue['rule'])} ({escape(issue['rule'])})"
+    affects = ", ".join(sorted({
+        str(impact["softwareQuality"]).lower() for impact in issue["impacts"] if impact.get("softwareQuality")
+    }))
+
+    if affects:
+        rule += f" · affects {escape(affects)}"
+
+    lines.append(rule)
+    last = f"  - Estimated fix time: {format_effort(issue['effort_minutes'])}"
+
+    if issue["url"]:
+        last += f" · [Open in SonarQube]({issue['url']})"
+
+    return [*lines, last]
+
+def render_file(path, report):
+    lines = [f"### {escape(path)}", ""]
+    reasons = "; ".join(report["status_reasons"])
+    lines.append(f"**{STATUS_LABELS[report['status']]}**" + (f": {escape(reasons)}" if reasons else ""))
+    lines.append("")
+
+    measures = report["measures"] or {}
+    known = [
+        f"{label}: {measures[name]:g}{unit}"
+        for name, label, unit in (
+            ("lines_of_code", "Lines of code", ""),
+            ("complexity", "complexity", ""),
+            ("cognitive_complexity", "cognitive complexity", ""),
+            ("duplicated_lines_percent", "duplicated", "%")
+        )
+        if measures.get(name) is not None
+    ]
+
+    if known:
+        lines += [" · ".join(known), ""]
+
+    if report.get("imported_by"):
+        lines += [f"Imported by {len(report['imported_by'])} file(s), so a change here can affect them.", ""]
+
+    for issue in sort_issues(report["issues"]):
+        lines += render_issue(issue)
+
+    return [*lines, ""]
+
+def render_total(report, weights):
+    """The closing section: the overall result and how the score was calculated."""
+
+    is_project = "dependency_graph" in report
+    counts = report["severity_counts"]
+    rows = [
+        [severity, counts[severity], weights[severity], counts[severity] * weights[severity]]
+        for severity in SEVERITY_ORDER
+    ]
+    points = sum(row[-1] for row in rows)
+    lines = [
+        "## Whole project" if is_project else "## Whole file",
+        "",
+        *table(
+            ["Reliability", "Security", "Maintainability", "Refinery score", "Status"],
+            [[*format_ratings(report["sonar_ratings"]), f"**{report['project_score']} / 100**",
+              STATUS_LABELS[report["status"]]]]
+        ),
+        "Points lost in the Refinery score:",
+        "",
+        *table(
+            ["Severity", "Issues", "Points each", "Points lost"],
+            [*rows, ["**Total**", f"**{report['total_issues']}**", "", f"**{points}**"]]
+        )
+    ]
+
+    if is_project:
+        lines.append(
+            f"Each file starts at 100 and loses the points of its own issues, but never goes below 0. "
+            f"The project score is the average of its {report['file_count']} file score(s), rounded down: "
+            f"**{report['project_score']}**."
+        )
+    else:
+        lines.append(f"The file starts at 100 and loses {points} point(s), but never goes below 0: **{report['project_score']}**.")
+
+    return [*lines, ""]
+
+def render_report(title, report, weights):
+    """
+    report: a project report with details (see add_project_details).
+    weights: the points lost per severity (the severity_weights setting).
+    """
+
+    counts = report["severity_counts"]
+    gate = {"OK": "Passed", "ERROR": "Failed"}.get(report["sonar_quality_gate"], "–")
+    lines = [
+        f"# Code quality report: {escape(title)}",
+        "",
+        *table(
+            ["", "Reliability", "Security", "Maintainability", "Refinery score"],
+            [["**Overall**", *format_ratings(report["sonar_ratings"]), f"{report['project_score']} / 100"]]
+        ),
+        f"- **Files:** {report['file_count']} (" + ", ".join(
+            f"{STATUS_LABELS[status].lower()}: {report['status_counts'][status]}" for status in STATUS_ORDER
+        ) + ")",
+        f"- **Issues:** {report['total_issues']} (" + ", ".join(
+            f"{counts[severity]} {severity}" for severity in SEVERITY_ORDER
+        ) + ")",
+        f"- **Estimated fix time:** {format_effort(report['effort_minutes'])}",
+        f"- **SonarQube quality gate:** {gate}. By default it judges new code only, so it can pass while older issues remain.",
+        ""
+    ]
+
+    if report["sonar_ratings"] is None:
+        lines += ["SonarQube did not return its ratings for this analysis.", ""]
+
+    ordered = sort_files(report["files"])
+    # A single file's report has no project to sum up.
+    total_row = [[
+        "**Whole project**", *(f"**{rating}**" for rating in format_ratings(report["sonar_ratings"])),
+        f"**{report['project_score']}**", f"**{report['total_issues']}**", f"**{STATUS_LABELS[report['status']]}**"
+    ]] if "dependency_graph" in report else []
+    lines += ["## Files", "", *table(
+        ["File", "Reliability", "Security", "Maintainability", "Score", "Issues", "Status"],
+        [
+            [escape(path), *format_ratings(item["sonar_ratings"]), item["score"], item["total_issues"],
+             STATUS_LABELS[item["status"]]]
+            for path, item in ordered[:MAX_TABLE_FILES]
+        ] + total_row
+    )]
+
+    if len(ordered) > MAX_TABLE_FILES:
+        lines += [f"{len(ordered) - MAX_TABLE_FILES} more files are in the JSON report.", ""]
+
+    detailed = [(path, item) for path, item in ordered if item["issues"] or item["status"] != CLEAN]
+
+    if detailed:
+        lines += ["## Details", ""]
+
+        for path, item in detailed:
+            lines += render_file(path, item)
+
+    if report["rules"]:
+        lines += ["## Why these rules matter", ""]
+
+        for key, rule in sorted(report["rules"].items()):
+            why = f": {escape(rule['why'])}" if rule["why"] else ""
+            lines.append(f"- **{escape(rule['name'])}** ({escape(key)}){why}")
+
+        lines.append("")
+
+    graph = report.get("dependency_graph") or {}
+    notes = [
+        ("Files without tests", graph.get("untested_files")),
+        ("Files with syntax errors", graph.get("parse_errors")),
+        ("Files that could not be read", graph.get("unreadable_files")),
+        ("Excluded files", graph.get("excluded_files"))
+    ]
+
+    if any(paths for _, paths in notes):
+        lines += ["## Also worth knowing", ""]
+        lines += [
+            f"- **{label}:** " + ", ".join(escape(path) for path in paths)
+            for label, paths in notes if paths
+        ]
+        lines.append("")
+
+    lines += [
+        "## How to read this",
+        "",
+        "- **Ratings** are SonarQube's own, from A (best) to E.",
+        f"- **The Refinery score** starts at 100 and loses points for each open issue. The target is {report['threshold']}.",
+        "- **Needs attention:** a rating below A, a BLOCKER or HIGH issue, or a syntax error.",
+        "- **Can improve:** all ratings are A, but the score is below the target.",
+        "- **Clean:** all ratings are A and the score reaches the target.",
+        "",
+        *render_total(report, weights)
+    ]
+
+    return "\n".join(lines)
