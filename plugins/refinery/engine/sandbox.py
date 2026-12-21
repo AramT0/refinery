@@ -167,6 +167,8 @@ class TestRun:
     ok: bool = False
     report_complete: bool = False
     collect_errors: frozenset = frozenset()
+    # Exact ids of the tests that ran and passed (report plugin only).
+    passed_tests: frozenset = frozenset()
 
     def output_tail(self, max_lines=40):
         return "\n".join(self.output.splitlines()[-max_lines:])
@@ -254,15 +256,36 @@ def run_from_output(exit_code, output, tag):
         return TestRun(exit_code, human, failed_tests, passed_count)
 
     failed = {test for test, outcome in outcomes.items() if outcome in ("failed", "error")}
-    passed_count = sum(1 for outcome in outcomes.values() if outcome == "passed")
+    passed = frozenset(test for test, outcome in outcomes.items() if outcome == "passed")
 
     return TestRun(
         exit_code,
         human,
         frozenset(failed | collect_errors),
-        passed_count,
+        len(passed),
         report_complete=True,
-        collect_errors=collect_errors
+        collect_errors=collect_errors,
+        passed_tests=passed
+    )
+
+def is_test_of_file(test_id, path):
+    """
+    True when test_id ("tests/test_x.py::test_y[a]") belongs to the test
+    file path, relative to the project root. Ids are relative to pytest's
+    rootdir, which may be a subfolder of the project.
+    """
+
+    test_file = test_id.split("::", 1)[0]
+
+    return test_file == path or path.endswith("/" + test_file)
+
+def has_passing_test(test_files, passed_tests):
+    """True when a test of one of test_files ran and passed (TX-05)."""
+
+    return any(
+        is_test_of_file(test_id, path)
+        for test_id in passed_tests
+        for path in test_files
     )
 
 def execute_container(command, container_name, test_timeout, sandbox_config, tag=""):
@@ -537,21 +560,40 @@ def collect_test_files(project_root, project_files, test_timeout, sandbox_config
         if match
     }
 
-def with_known_failures(config, known_failures):
+def with_known_failures(config, known_failures, passed_tests=None):
     """
-    Remembers the tests that failed before any change for the rest of
-    the run; every later sandbox run of the project's suite allows them.
+    Remembers the outcome of the tests on the code before any change for
+    the rest of the run: known_failures may still fail, and every test in
+    passed_tests (baseline_passed) must pass again in every later run of
+    the project's suite.
     """
 
-    return {
-        **config,
-        "sandbox": {**config["sandbox"], "known_failures": sorted(known_failures)}
-    }
+    sandbox = {**config["sandbox"], "known_failures": sorted(known_failures)}
+
+    if passed_tests is not None:
+        sandbox["baseline_passed"] = sorted(passed_tests)
+
+    return {**config, "sandbox": sandbox}
+
+def lost_tests(run, required_passing):
+    """The tests of required_passing that did not pass in run, sorted."""
+
+    if not required_passing:
+        return []
+
+    if not run.report_complete:
+        # Without the report nothing proves they ran.
+        return sorted(required_passing)
+
+    return sorted(set(required_passing) - run.passed_tests)
 
 def run_project_baseline(project_root, project_files, overrides, test_timeout, sandbox_config, allow_known_failures):
     """
-    Runs the tests on the current code. Returns a dict:
-    ok, known_failures, failed_tests and output (the end of pytest's output).
+    Runs the tests on the current code. Returns a dict: ok,
+    known_failures, passed_tests (exact ids of the project's tests that
+    ran and passed: the evidence that a file's tests really run, see
+    improvement.get_test_origin), failed_tests and output (the end of
+    pytest's output).
 
     Some tests fail in any sandbox, for example tests that read the
     installed package's metadata. With allow_known_failures, failing
@@ -570,8 +612,17 @@ def run_project_baseline(project_root, project_files, overrides, test_timeout, s
         frozenset()
     )
 
+    def passed(run):
+        return sorted(run.passed_tests) if run is not None else []
+
     if ok:
-        return {"ok": True, "known_failures": [], "failed_tests": [], "output": ""}
+        return {
+            "ok": True,
+            "known_failures": [],
+            "passed_tests": passed(suite_run),
+            "failed_tests": [],
+            "output": ""
+        }
 
     failed_run = generated_run or suite_run
 
@@ -594,7 +645,7 @@ def run_project_baseline(project_root, project_files, overrides, test_timeout, s
         )
 
         # The generated tests have not run yet, because the suite failed first.
-        ok, _, generated_run = check_project_tests(
+        ok, second_suite_run, generated_run = check_project_tests(
             project_root,
             project_files,
             overrides,
@@ -607,6 +658,7 @@ def run_project_baseline(project_root, project_files, overrides, test_timeout, s
             return {
                 "ok": True,
                 "known_failures": sorted(known_failures),
+                "passed_tests": passed(second_suite_run),
                 "failed_tests": [],
                 "output": ""
             }
@@ -616,6 +668,7 @@ def run_project_baseline(project_root, project_files, overrides, test_timeout, s
     return {
         "ok": False,
         "known_failures": [],
+        "passed_tests": [],
         "failed_tests": sorted(failed_run.failed_tests)[:50] if failed_run else [],
         "output": failed_run.output_tail() if failed_run else ""
     }
@@ -702,6 +755,18 @@ def check_project_tests(project_root, project_files, overrides, test_timeout, sa
                 known_failures=known_failures
             )
 
+            # Every test that passed on the original code must pass again:
+            # a change may not make a test skip or disappear (TX-05).
+            lost = lost_tests(suite_run, sandbox_config.get("baseline_passed", ()))
+
+            if suite_run.ok and lost:
+                logger.warning("%s test(s) that passed before no longer pass: %s", len(lost), lost[:20])
+                suite_run.ok = False
+                suite_run.output = (
+                    "Tests that passed on the original code no longer pass or no longer run: "
+                    f"{', '.join(lost[:10])}\n" + suite_run.output
+                )
+
             if not suite_run.ok:
                 return False, suite_run, None
 
@@ -715,6 +780,25 @@ def check_project_tests(project_root, project_files, overrides, test_timeout, sa
                 sandbox_config,
                 no_tests_ok=False
             )
+
+            # Exit 0 alone is no evidence: every generated test may have
+            # been skipped. Each generated file needs a test that ran and
+            # passed, proven by the report plugin (TX-05).
+            if generated_run.ok:
+                not_run = [
+                    path for path in generated_tests
+                    if not generated_run.report_complete
+                    or not has_passing_test([path], generated_run.passed_tests)
+                ]
+
+                if not_run:
+                    logger.warning("Generated tests with no test that ran and passed: %s", not_run)
+                    generated_run.ok = False
+                    generated_run.output = (
+                        "A generated test file had no test that ran and passed "
+                        f"(skipped, not collected, or no test report): {', '.join(not_run)}\n"
+                        + generated_run.output
+                    )
 
             return generated_run.ok, suite_run, generated_run
 

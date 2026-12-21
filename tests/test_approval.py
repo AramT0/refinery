@@ -257,10 +257,15 @@ def baseline_through(module, mock_tests):
     control it the same way and see it in call_args_list.
     """
 
-    def baseline(root, files, overrides, timeout, sandbox, allow_known_failures):
+    def baseline(root, files, overrides, timeout, sandbox, allow_known_failures, passed_tests=None):
+        # By default one test of every project test file ran and passed.
+        if passed_tests is None:
+            passed_tests = [f"{path}::test" for path in files.test_files]
+
         return {
             "ok": bool(mock_tests(root, files, overrides, timeout, sandbox)),
             "known_failures": [],
+            "passed_tests": passed_tests,
             "failed_tests": [],
             "output": ""
         }
@@ -294,3 +299,25 @@ def test_approval_rejects_a_dropped_license_header(tmp_path):
     assert result["status"] == "invalid_proposal"
     assert "comments_removed: # Copyright example" in result["reason"]
     assert (project_root / "shop/report.py").read_bytes() == (header + REPORT_SOURCE).encode("utf-8")
+
+def test_change_without_passing_tests_needs_generated_tests(tmp_path):
+    # TX-05: cart.py's project tests import it, but none of them passed
+    # on the original code, and no generated test covers it.
+    payload = create_payload()
+    payload["changes"] = payload["changes"][:1]
+    payload["generated_tests"] = []
+    project_root = tmp_path / "project"
+
+    def no_passing(module, mock_tests):
+        def baseline(root, files, overrides, timeout, sandbox, allow_known_failures):
+            mock_tests(root, files, overrides, timeout, sandbox)
+            return {"ok": True, "known_failures": [], "passed_tests": [], "failed_tests": [], "output": ""}
+
+        return patch(f"{module}.run_project_baseline", side_effect=baseline)
+
+    with patch(f"{__name__}.baseline_through", side_effect=no_passing):
+        result, _, project_root = run_approval(tmp_path, payload)
+
+    assert result["status"] == "invalid_payload"
+    assert "No generated test imports shop.cart" in result["reason"]
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART

@@ -27,7 +27,7 @@ def test_all_checks_pass(monkeypatch):
 
     assert result["ready"] is True
     assert [item["name"] for item in result["checks"]] == [
-        "Python", "Data folder", "SonarQube token", "SonarQube server",
+        "Python", "Data folder", "Settings", "SonarQube token", "SonarQube server",
         "SonarScanner", "Docker", "Claude Code CLI", "Claude Code sign-in"
     ]
 
@@ -107,3 +107,16 @@ def test_starting_status_says_still_starting():
         result = check("SonarQube server", setup_check.check_sonarqube)
 
     assert "still starting" in result["detail"]
+
+
+def test_invalid_settings_are_reported_not_raised(monkeypatch, data_dir):
+    # BUG-11: a bad setting must leave check_setup usable.
+    import json
+
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "config.json").write_text(json.dumps({"threshold": 0}), encoding="utf-8")
+
+    result = check("Settings", setup_check.check_settings)
+
+    assert result["ok"] is False
+    assert "threshold must be a whole number from 1 to 100" in result["detail"]

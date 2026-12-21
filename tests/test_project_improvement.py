@@ -785,10 +785,15 @@ def baseline_through(module, mock_tests):
     control it the same way and see it in call_args_list.
     """
 
-    def baseline(root, files, overrides, timeout, sandbox, allow_known_failures):
+    def baseline(root, files, overrides, timeout, sandbox, allow_known_failures, passed_tests=None):
+        # By default one test of every project test file ran and passed.
+        if passed_tests is None:
+            passed_tests = [f"{path}::test" for path in files.test_files]
+
         return {
             "ok": bool(mock_tests(root, files, overrides, timeout, sandbox)),
             "known_failures": [],
+            "passed_tests": passed_tests,
             "failed_tests": [],
             "output": ""
         }
@@ -900,3 +905,143 @@ def test_target_refill_is_bounded(tmp_path):
     assert mock_prepare.call_count == 2
     assert sorted(generated_tests) == ["a.py", "b.py", "c.py", "d.py"]
     assert all(details["skipped"][path] == "test_generation_failed" for path in generated_tests)
+
+
+# ---------------------------------------------------------------------
+# An import is no evidence of tests (TX-05)
+# ---------------------------------------------------------------------
+
+def test_test_origin_needs_a_passing_test(tmp_path):
+    from improvement import get_test_origin
+
+    _, graph = create_project(tmp_path)
+    test_files = sorted(graph.tests_for["shop.pricing"])
+    assert test_files
+
+    passing = [f"{test_files[0]}::test_discount"]
+
+    assert get_test_origin("shop/pricing.py", graph, passing) == "existing"
+    # The test file imports the module, but none of its tests passed.
+    assert get_test_origin("shop/pricing.py", graph, ["tests/test_other.py::test_x"]) == "generated"
+    assert get_test_origin("shop/pricing.py", graph, []) == "generated"
+    assert get_test_origin("shop/pricing.py", graph, None) == "generated"
+
+def test_import_only_tests_lead_to_review(tmp_path):
+    # The project's test files import every module but no test passed on
+    # the original code, so nothing may be written automatically.
+    project_root = tmp_path / "project"
+    create_project(project_root)
+    mock_tests = MagicMock(return_value=True)
+
+    def no_passing(root, files, overrides, timeout, sandbox, allow_known_failures):
+        mock_tests(root, files, overrides, timeout, sandbox)
+        return {"ok": True, "known_failures": [], "passed_tests": [], "failed_tests": [], "output": ""}
+
+    with (
+        patch("improvement.get_config", return_value=CONFIG),
+        patch("improvement.get_sonar_properties", return_value={}),
+        patch("improvement.run_project_tests_with_output", side_effect=lambda *args: (mock_tests(*args), "")),
+        patch("improvement.run_project_analysis", side_effect=[create_report(INITIAL_SCORES)]),
+        patch("improvement.call_llm", side_effect=as_edits([CART_FIXED, PRICING_FIXED, REPORT_FIXED])),
+        patch("improvement.generate_tests", side_effect=[REPORT_TESTS] * 6),
+        patch("improvement.run_project_baseline", side_effect=no_passing)
+    ):
+        result = improve_project(str(project_root), "shop")
+
+    assert result["status"] in ("review_required", "no_eligible_files")
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+    assert (project_root / "shop/pricing.py").read_text(encoding="utf-8") == PRICING
+
+
+# ---------------------------------------------------------------------
+# A lower total penalty alone is not an improvement (BUG-04)
+# ---------------------------------------------------------------------
+
+def test_regressions_found_with_real_scores():
+    from improvement import find_regression
+    from scoring import score_file
+    from reporting import create_project_report
+
+    weights = {"BLOCKER": 20, "HIGH": 10, "MEDIUM": 5, "LOW": 2, "INFO": 0}
+
+    def high(count):
+        return [
+            {"rule": "python:S1", "message": "m", "status": "OPEN", "line": n,
+             "impacts": [{"softwareQuality": "MAINTAINABILITY", "severity": "HIGH"}]}
+            for n in range(count)
+        ]
+
+    def project(a_issues, b_issues):
+        graph = MagicMock()
+        graph.modules = {}
+        return create_project_report(
+            {"a.py": score_file(a_issues, weights, 96), "b.py": score_file(b_issues, weights, 96)},
+            graph, 96, 0
+        )
+
+    # The report's example: 15 and 0 HIGH (0/100) become 9 and 5 (10/50).
+    before = project(high(15), [])
+    after = project(high(9), high(5))
+
+    assert after["total_penalty"] < before["total_penalty"]
+    assert "score fell" in find_regression(before, after)
+
+def test_newly_failing_file_and_new_blocker_are_regressions():
+    from improvement import find_regression
+
+    before = create_report({"a.py": 50, "b.py": 100}, penalty=50)
+    after = create_report({"a.py": 100, "b.py": 90}, penalty=10)
+
+    assert find_regression(before, after) == "Files that passed now fail: ['b.py']."
+
+    before = create_report({"a.py": 80}, penalty=20)
+    after = create_report({"a.py": 80}, penalty=20)
+    before["files"]["a.py"]["severity_counts"] = {"MEDIUM": 4}
+    after["files"]["a.py"]["severity_counts"] = {"BLOCKER": 1}
+
+    assert find_regression(before, after) == "The change added a BLOCKER issue."
+
+def test_real_improvement_is_no_regression():
+    from improvement import find_regression
+
+    assert find_regression(create_report(INITIAL_SCORES), create_report(FIXED_SCORES)) is None
+
+def test_score_drop_rolls_back(tmp_path):
+    # The penalty falls, but the project score falls too: rolled back.
+    worse = create_report({**INITIAL_SCORES, "shop/cart.py": 100, "shop/report.py": 70}, penalty=1)
+
+    result, _, _, _, project_root = run_improve_project(
+        tmp_path,
+        [CART_FIXED, PRICING_FIXED, CART_FIXED, PRICING_FIXED],
+        [create_report(INITIAL_SCORES), worse, create_report(INITIAL_SCORES), worse, create_report(INITIAL_SCORES)],
+        generated_tests=[REPORT_TESTS] * 4,
+        only=["shop/cart.py", "shop/pricing.py"]
+    )
+
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+    assert result["status"] != "completed"
+
+
+def test_unreadable_neighbor_does_not_stop_a_named_file(tmp_path, monkeypatch):
+    # BUG-09: z.py cannot be decoded; improving cart.py still works.
+    import sys
+
+    original = create_project
+
+    def with_unreadable_file(root):
+        original(root)
+        (root / "z.py").write_bytes(b"x = '\x81'\n")
+        return scan_project(root, CONFIG)
+
+    monkeypatch.setattr(sys.modules[__name__], "create_project", with_unreadable_file)
+
+    result, _, _, _, project_root = run_improve_project(
+        tmp_path,
+        [CART_FIXED],
+        [create_report({**INITIAL_SCORES, "z.py": 100}), create_report({**FIXED_SCORES, "z.py": 100})],
+        only=["shop/cart.py"]
+    )
+
+    assert result["status"] == "completed"
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART_FIXED
+    assert (project_root / "z.py").read_bytes() == b"x = '\x81'\n"

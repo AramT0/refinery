@@ -136,7 +136,14 @@ def find_changed_files(project_root, manifest):
             changed_files.append(relative_path)
             continue
 
-        if calculate_code_hash(read_source_code(file_path)) != expected_hash:
+        try:
+            current_hash = calculate_code_hash(read_source_code(file_path))
+        except SourceEncodingError:
+            # A file that can no longer be read has changed.
+            changed_files.append(relative_path)
+            continue
+
+        if current_hash != expected_hash:
             changed_files.append(relative_path)
 
     return changed_files

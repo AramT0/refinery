@@ -198,7 +198,9 @@ All other settings are read in three layers; later layers override earlier ones:
 1. **Engine defaults:** `config.json` in the plugin's `engine` folder
 2. **Your settings:** `config.json` in the plugin's data folder. Only the keys you set are changed.
    - The score settings you set in the plugin settings (see above) are applied after this file.
-3. **Project settings:** `.refinery.json` in a project's root. Because a project's files are not trusted, it may only set `threshold`, `severity_weights`, `max_attempts`, `max_files_per_run`, `test_timeout`, `project_test_timeout` and `exclude`. Limits can only be lowered below your own values, never raised, and a project's `exclude` patterns are added to yours.
+3. **Project settings:** `.refinery.json` in a project's root. Because a project's files are not trusted, it may only set `threshold`, `severity_weights`, `max_attempts`, `max_files_per_run`, `project_test_timeout` and `exclude`. Limits can only be lowered below your own values, never raised, and a project's `exclude` patterns are added to yours.
+
+All layers together are checked when a tool runs: a threshold from 1 to 100, a weight from 0 to 100 for each severity, whole numbers above 0 for limits and timeouts, and true or false for switches. Invalid settings stop the tool with a message that names them; `check_setup` reports them too. `test_timeout` is no longer used and is ignored (sandbox test runs use `project_test_timeout`).
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -214,7 +216,7 @@ All other settings are read in three layers; later layers override earlier ones:
 | `llm_timeout` | 120 | Seconds per Claude call |
 | `llm_model` | sonnet | Model for the engine's Claude calls, as `claude --model` takes it (`haiku`, `sonnet`, `opus` or a full model name). `null` uses Claude Code's default model. |
 | `test_generation_max_attempts` | 3 | Tries to generate passing tests for one file |
-| `test_timeout` / `project_test_timeout` | 30 / 120 | Seconds per sandbox test run |
+| `project_test_timeout` | 120 | Seconds per sandbox test run |
 | `install_project_dependencies` | true | Build a sandbox image with the project's dependencies |
 | `review_all_changes` | false | Return every change set for review (`review_required`), not only those that rely on generated tests |
 | `save_generated_tests` | false | After you approve a change set, save its generated tests next to the project's tests (see [Generated tests](#generated-tests)) |

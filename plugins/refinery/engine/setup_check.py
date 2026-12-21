@@ -136,6 +136,11 @@ def check_sonarqube():
 
     return f"SonarQube {status.get('version', '')} at {base_url}, token accepted"
 
+def check_settings():
+    get_config()
+
+    return "config.json and the plugin settings are valid"
+
 def check_scanner():
     scanner_path = get_scanner_path()
 
@@ -177,15 +182,16 @@ def check_setup(include_claude_sign_in=True):
     checks = [
         check("Python", check_python),
         check("Data folder", check_data_dir),
+        check("Settings", check_settings),
         check("SonarQube token", check_token),
         check("SonarScanner", check_scanner),
         check("Docker", check_docker),
         check("Claude Code CLI", check_claude)
     ]
 
-    token_ok = checks[2]["ok"]
+    token_ok = checks[3]["ok"]
 
-    checks.insert(3, check("SonarQube server", check_sonarqube) if token_ok else {
+    checks.insert(4, check("SonarQube server", check_sonarqube) if token_ok else {
         "name": "SonarQube server",
         "ok": False,
         "detail": "Skipped until SONAR_TOKEN is set."

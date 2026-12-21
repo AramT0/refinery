@@ -140,7 +140,7 @@ def test_project_cannot_raise_user_limits(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
     (project / ".refinery.json").write_text(
-        json.dumps({"max_attempts": 50, "test_timeout": 5}),
+        json.dumps({"max_attempts": 50, "project_test_timeout": 5}),
         encoding="utf-8"
     )
 
@@ -149,7 +149,7 @@ def test_project_cannot_raise_user_limits(tmp_path):
 
     # Raising is capped at the user's value; lowering is allowed.
     assert config["max_attempts"] == base["max_attempts"]
-    assert config["test_timeout"] == 5
+    assert config["project_test_timeout"] == 5
 
 
 def test_exclude_from_user_and_project(tmp_path, monkeypatch):
@@ -273,3 +273,74 @@ def test_plugin_options_match_the_engine():
     for name in PLUGIN_SCORE_OPTIONS:
         key = env[name].removeprefix("${user_config.").removesuffix("}")
         assert options[key]["type"] == "number"
+
+
+# ---------------------------------------------------------------------
+# The merged settings are checked as a whole (BUG-11)
+# ---------------------------------------------------------------------
+
+import pytest
+
+@pytest.mark.parametrize("user_settings, message", [
+    ({"severity_weights": {"HIGH": -10}}, "severity_weights.HIGH must be a whole number from 0 to 100"),
+    ({"severity_weights": {"HIGH": 150}}, "severity_weights.HIGH"),
+    ({"severity_weights": {"CRITICAL": 5}}, "must give a weight for each"),
+    ({"threshold": 0}, "threshold must be a whole number from 1 to 100"),
+    ({"threshold": 96.5}, "threshold"),
+    ({"max_attempts": 0}, "max_attempts must be a whole number above 0"),
+    ({"llm_timeout": "120"}, "llm_timeout"),
+    ({"review_all_changes": "yes"}, "review_all_changes must be true or false"),
+    ({"log_level": "LOUD"}, "log_level"),
+])
+def test_invalid_user_settings_refused(user_settings, message):
+    import json
+    from config import get_config, get_data_dir, SetupError
+
+    get_data_dir().mkdir(parents=True, exist_ok=True)
+    (get_data_dir() / "config.json").write_text(json.dumps(user_settings), encoding="utf-8")
+
+    with pytest.raises(SetupError, match=message):
+        get_config()
+
+def test_scores_stay_between_0_and_100_with_valid_settings():
+    from config import get_config
+    from scoring import score_file
+
+    config = get_config()
+    issue = {"rule": "r", "message": "m", "status": "OPEN", "line": 1,
+             "impacts": [{"softwareQuality": "MAINTAINABILITY", "severity": "HIGH"}]}
+
+    assert 0 <= score_file([issue], config["severity_weights"], config["threshold"])["score"] <= 100
+
+def test_project_weight_above_100_refused(tmp_path):
+    import json
+    from config import get_config, SetupError
+
+    (tmp_path / ".refinery.json").write_text(json.dumps({"severity_weights": {"LOW": 101}}), encoding="utf-8")
+
+    with pytest.raises(SetupError, match="severity_weights"):
+        get_config(tmp_path)
+
+def test_old_test_timeout_setting_still_loads(tmp_path, caplog):
+    import json
+    from config import get_config
+
+    (tmp_path / ".refinery.json").write_text(json.dumps({"test_timeout": 5}), encoding="utf-8")
+
+    config = get_config(tmp_path)
+
+    assert config["project_test_timeout"] == 120
+    assert "test_timeout is no longer used" in caplog.text
+
+def test_server_starts_with_invalid_plugin_settings(monkeypatch, caplog):
+    # BUG-11: REFINERY_THRESHOLD=96.5 used to stop the server before it logged.
+    from unittest.mock import patch
+    import mcp_server
+
+    monkeypatch.setenv("REFINERY_THRESHOLD", "96.5")
+
+    with patch.object(mcp_server.mcp, "run") as mock_run, patch("mcp_server.setup_logging"):
+        mcp_server.main()
+
+    mock_run.assert_called_once()
+    assert "Settings invalid" in caplog.text

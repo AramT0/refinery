@@ -212,13 +212,74 @@ def is_valid_project_setting(key, value):
         return (
             isinstance(value, dict)
             and set(value) <= SEVERITIES
-            and all(isinstance(weight, int) and not isinstance(weight, bool) and weight >= 0 for weight in value.values())
+            and all(is_whole_number(weight, 0, MAX_WEIGHT) for weight in value.values())
         )
 
     if key == "exclude":
         return is_valid_exclude(value)
 
     return isinstance(value, expected_type)
+
+MAX_WEIGHT = 100
+
+def is_whole_number(value, lowest, highest=None):
+    # bool is a subclass of int, so it is never a number here.
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and value >= lowest
+        and (highest is None or value <= highest)
+    )
+
+# The settings every layer together must end with (BUG-11): a user's
+# config.json is checked as strictly as a project's .refinery.json.
+POSITIVE_SETTINGS = (
+    "max_attempts", "max_wait_time", "api_timeout", "polling_interval", "llm_timeout",
+    "test_generation_max_attempts", "max_project_files", "max_files_per_run",
+    "max_context_chars", "project_test_timeout", "max_parallel_llm_calls", "max_file_size_kb"
+)
+BOOLEAN_SETTINGS = (
+    "install_project_dependencies", "allow_known_test_failures",
+    "review_all_changes", "save_generated_tests"
+)
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
+# Kept only so old settings files still load; nothing uses it.
+DEPRECATED_SETTINGS = {
+    "test_timeout": "Sandbox test runs use project_test_timeout"
+}
+
+def find_config_problems(config):
+    """Every problem of the merged settings, as short sentences."""
+
+    problems = []
+
+    if not is_whole_number(config.get("threshold"), 1, 100):
+        problems.append(f"threshold must be a whole number from 1 to 100, not {config.get('threshold')!r}.")
+
+    weights = config.get("severity_weights")
+
+    if not isinstance(weights, dict) or set(weights) != SEVERITIES:
+        problems.append(f"severity_weights must give a weight for each of {sorted(SEVERITIES)}.")
+    else:
+        for severity, weight in sorted(weights.items()):
+            if not is_whole_number(weight, 0, MAX_WEIGHT):
+                problems.append(
+                    f"severity_weights.{severity} must be a whole number from 0 to {MAX_WEIGHT}, not {weight!r}."
+                )
+
+    for key in POSITIVE_SETTINGS:
+        if key in config and not is_whole_number(config[key], 1):
+            problems.append(f"{key} must be a whole number above 0, not {config[key]!r}.")
+
+    for key in BOOLEAN_SETTINGS:
+        if key in config and not isinstance(config[key], bool):
+            problems.append(f"{key} must be true or false, not {config[key]!r}.")
+
+    if config.get("log_level", "INFO") not in LOG_LEVELS:
+        problems.append(f"log_level must be one of {', '.join(LOG_LEVELS)}, not {config.get('log_level')!r}.")
+
+    return problems
 
 def is_valid_exclude(value):
     # Relative glob patterns only, e.g. "typing_tests/*".
@@ -308,4 +369,22 @@ def get_config(project_root=None):
 
         config = merge_settings(config, project_settings)
 
+    problems = find_config_problems(config)
+
+    if problems:
+        raise SetupError(
+            "The settings are not valid: " + " ".join(problems) + f" Check {user_config}"
+            + (f" and {Path(project_root) / PROJECT_CONFIG_NAME}" if project_root is not None else "")
+            + " and the plugin settings (run /plugin, open refinery and choose Configure)."
+        )
+
+    for key, replacement in DEPRECATED_SETTINGS.items():
+        if key in config:
+            logger.warning("Setting %s is no longer used and is ignored. %s.", key, replacement)
+
     return config
+
+def get_default_config():
+    """The engine's own settings, without any user, plugin or project layer."""
+
+    return read_json_settings(ENGINE_ROOT / "config.json")

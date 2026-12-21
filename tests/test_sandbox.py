@@ -198,8 +198,10 @@ def run_project_with_results(project_root, project_files, overrides, results):
     cleanup_result = MagicMock(returncode=0, stderr="")
     side_effect = []
 
-    for code in results:
-        side_effect += [MagicMock(returncode=code, stdout="", stderr=""), cleanup_result]
+    # A result is an exit code (empty output) or (exit code, stdout).
+    for result in results:
+        code, stdout = result if isinstance(result, tuple) else (result, "")
+        side_effect += [MagicMock(returncode=code, stdout=stdout, stderr=""), cleanup_result]
 
     with patch("sandbox.subprocess.run", side_effect=side_effect) as mock_run:
         passed = run_project_tests(project_root, project_files, overrides, 120, SANDBOX_CONFIG)
@@ -213,7 +215,10 @@ def test_generated_tests_run_separately(tmp_path):
     project_files = create_project(project_root)
     overrides = {"tests_generated/test_shop_cart.py": "def test_x():\n    pass\n"}
 
-    passed, commands = run_project_with_results(project_root, project_files, overrides, [0, 0])
+    passed, commands = run_project_with_results(
+        project_root, project_files, overrides,
+        [0, (0, report(passed=["tests_generated/test_shop_cart.py::test_x"]))]
+    )
 
     assert passed is True
     assert len(commands) == 2
@@ -583,3 +588,74 @@ def test_report_plugin_reports_exact_ids(tmp_path):
     assert run.report_complete is True
     assert run.failed_tests == {"test_p.py::test_total[price - case0]"}
     assert run.passed_count == 1
+
+
+# ---------------------------------------------------------------------
+# Tests that really ran (TX-05)
+# ---------------------------------------------------------------------
+
+GENERATED = "tests_generated/test_shop_cart.py"
+
+@pytest.mark.parametrize("generated_stdout", [
+    report(done=5),                                                   # nothing collected
+    report(skipped=[f"{GENERATED}::test_x"]),                         # everything skipped
+    report(passed=["tests_generated/test_other.py::test_y"]),         # another file's test
+    "1 passed in 0.1s\n",                                            # no report
+])
+def test_generated_tests_must_run_and_pass(tmp_path, generated_stdout):
+    project_root = tmp_path / "project"
+    project_files = create_project(project_root)
+    overrides = {GENERATED: "def test_x():\n    pass\n"}
+    code = 5 if '"done": 5' in generated_stdout else 0
+
+    passed, _ = run_project_with_results(
+        project_root, project_files, overrides, [0, (code, generated_stdout)]
+    )
+
+    assert passed is False
+
+def test_tests_that_passed_before_must_pass_again(tmp_path):
+    from sandbox import with_known_failures
+
+    project_root = tmp_path / "project"
+    project_files = create_project(project_root)
+    config = with_known_failures(
+        {"sandbox": SANDBOX_CONFIG}, [],
+        ["tests/test_cart.py::test_total", "tests/test_cart.py::test_other"]
+    )
+
+    def check(stdout):
+        return run_with(
+            project_root, project_files, {}, [pytest_result(0, stdout)],
+            lambda root, files, overrides: run_project_tests(root, files, overrides, 120, config["sandbox"])
+        )
+
+    both = report(passed=["tests/test_cart.py::test_total", "tests/test_cart.py::test_other"])
+
+    assert check(both) is True
+    assert check(report(passed=["tests/test_cart.py::test_total"])) is False
+    assert check(report(passed=["tests/test_cart.py::test_total"], skipped=["tests/test_cart.py::test_other"])) is False
+    assert check("2 passed\n") is False
+
+def test_baseline_reports_passed_tests(tmp_path):
+    from sandbox import run_project_baseline
+
+    project_root = tmp_path / "project"
+    project_files = create_project(project_root)
+    stdout = report(passed=["tests/test_cart.py::test_total"], skipped=["tests/test_cart.py::test_s"])
+
+    baseline = run_with(
+        project_root, project_files, {}, [pytest_result(0, stdout)],
+        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, True)
+    )
+
+    assert baseline["ok"] is True
+    assert baseline["passed_tests"] == ["tests/test_cart.py::test_total"]
+
+def test_test_ids_relative_to_a_subfolder_rootdir():
+    from sandbox import has_passing_test
+
+    assert has_passing_test(["pkg/tests/test_a.py"], ["tests/test_a.py::test_x"])
+    assert has_passing_test(["tests/test_a.py"], ["tests/test_a.py::test_x[a::b]"])
+    assert not has_passing_test(["tests/test_a.py"], ["tests/test_ab.py::test_x"])
+    assert not has_passing_test(["tests/test_a.py"], [])
