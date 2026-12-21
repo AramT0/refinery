@@ -12,6 +12,7 @@ from improvement import improve_project as run_project_improvement
 from approval import apply_approved_changes as apply_changes
 from config import (
     get_config,
+    get_default_config,
     get_sonar_properties,
     initialize_environment,
     SetupError
@@ -367,8 +368,14 @@ def check_setup(include_claude_sign_in: bool = True) -> dict:
     return run_setup_check(include_claude_sign_in)
 
 
-if __name__ == "__main__":
-    setup_logging(get_config())
+def main():
+    # Invalid settings must not stop the server: check_setup and every
+    # tool then explain them (BUG-11).
+    try:
+        setup_logging(get_config())
+    except SetupError as error:
+        setup_logging(get_default_config())
+        logger.error("Settings invalid: %s", error)
 
     # The server starts even when setup is incomplete, so the tools can
     # report what is missing instead of the server failing silently.
@@ -379,3 +386,6 @@ if __name__ == "__main__":
 
     logger.info("Starting MCP server.")
     mcp.run(transport="stdio")
+
+if __name__ == "__main__":
+    main()

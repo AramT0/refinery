@@ -15,7 +15,6 @@
     "llm_timeout": 120,
     "llm_model": "sonnet",
     "test_generation_max_attempts": 3,
-    "test_timeout": 30,
     "sandbox": {
         "image": "python-test-sandbox",
         "memory": "256m",

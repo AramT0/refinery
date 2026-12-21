@@ -1,3 +1,4 @@
+import json
 import os
 import requests
 import subprocess
@@ -117,11 +118,18 @@ def run_sonar_scan(
     source_paths = to_relative_paths(sources, project_root)
     test_paths = to_relative_paths(tests, project_root)
 
-    # An empty pyproject.toml owned by the engine replaces the project's own.
-    # pysonar expects the folder that contains it.
+    # A pyproject.toml owned by the engine replaces the project's own;
+    # pysonar expects the folder that contains it. The file lists go in
+    # it, not on the command line, which Windows limits to 32,767
+    # characters and where a path starting with "-" reads as an option
+    # (BUG-10). pysonar passes them on to the scanner engine through its
+    # standard input, which has no such limit.
     settings_dir = work_dir / "settings"
     settings_dir.mkdir(exist_ok=True)
-    (settings_dir / "pyproject.toml").write_text("", encoding="utf-8")
+    (settings_dir / "pyproject.toml").write_text(
+        create_scan_settings(source_paths, test_paths),
+        encoding="utf-8"
+    )
 
     with tempfile.TemporaryDirectory() as copy_dir:
         create_scan_copy(project_root, source_paths + test_paths, copy_dir)
@@ -129,16 +137,12 @@ def run_sonar_scan(
         command = [
             str(scanner_path),
             "--sonar-project-key", project_key,
-            "--sonar-sources", ",".join(source_paths),
             "--sonar-project-base-dir", copy_dir,
             "--toml-path", str(settings_dir),
             "--sonar-host-url", base_url,
             "--sonar-working-directory", str(work_dir / "work"),
             "--sonar-scanner-metadata-filepath", str(metadata_path)
         ]
-
-        if test_paths:
-            command += ["--sonar-tests", ",".join(test_paths)]
 
         try:
             with scan_lock():
@@ -173,6 +177,32 @@ def run_sonar_scan(
     )
 
     return get_task_url(metadata_path, base_url)
+
+def create_scan_settings(source_paths, test_paths):
+    """
+    The [tool.sonar] settings with the scanned files. SonarQube separates
+    paths with commas, so a path that contains one cannot be scanned and
+    is refused before anything runs.
+    """
+
+    with_comma = [path for path in source_paths + test_paths if "," in path]
+
+    if with_comma:
+        raise ValueError(
+            f"SonarQube cannot scan files whose path contains a comma: {', '.join(with_comma[:5])}. "
+            "Rename them or leave them out with the exclude setting."
+        )
+
+    def toml_string(paths):
+        # A JSON string is a valid TOML basic string.
+        return json.dumps(",".join(paths), ensure_ascii=False)
+
+    lines = ["[tool.sonar]", "sources = " + toml_string(source_paths)]
+
+    if test_paths:
+        lines.append("tests = " + toml_string(test_paths))
+
+    return "\n".join(lines) + "\n"
 
 @contextmanager
 def scan_lock():

@@ -29,6 +29,7 @@ from sandbox import (
     run_project_tests_with_output,
     run_project_baseline,
     with_known_failures,
+    has_passing_test,
     GENERATED_TESTS_DIR
 )
 from analysis import run_project_analysis, scan_project, without_file_limit
@@ -181,12 +182,21 @@ def select_target_files(
 
     return targets, skipped
 
-def get_test_origin(path, graph):
-    # "existing": a project test imports the module directly.
-    # "generated": the engine has to generate tests for it.
-    module_name = graph.module_for_path(path)
+def get_test_origin(path, graph, passed_tests=None):
+    """
+    "existing": a project test imports the module, and one of those test
+    files had a test that ran and passed on the original code.
+    "generated": the engine has to generate tests for it. An import
+    alone is no evidence: a test file may import the module and test
+    nothing, or all its tests may be skipped (TX-05).
+    passed_tests: the baseline's passed test ids; None means unknown,
+    which never counts as evidence.
+    """
 
-    if graph.tests_for[module_name]:
+    module_name = graph.module_for_path(path)
+    test_files = graph.tests_for[module_name]
+
+    if test_files and passed_tests and has_passing_test(test_files, passed_tests):
         return "existing"
 
     return "generated"
@@ -604,6 +614,42 @@ def select_passing_candidates(
 
     return {}
 
+def count_severity(report, severity):
+    return sum(
+        file_report.get("severity_counts", {}).get(severity, 0)
+        for file_report in report["files"].values()
+    )
+
+def find_regression(old_report, new_report):
+    """
+    Why the analysis after a change is worse than before, or None. A
+    lower total penalty alone is not enough (BUG-04): file scores stop
+    at 0, so the total can fall while the project score falls, a file
+    that passed fails, or a BLOCKER replaces several smaller issues.
+    """
+
+    if new_report["total_penalty"] > old_report["total_penalty"]:
+        return (
+            f"Project penalty increased from {old_report['total_penalty']} "
+            f"to {new_report['total_penalty']}."
+        )
+
+    if new_report["project_score"] < old_report["project_score"]:
+        return (
+            f"Project score fell from {old_report['project_score']} "
+            f"to {new_report['project_score']}."
+        )
+
+    newly_failed = sorted(set(new_report["failed_files"]) - set(old_report["failed_files"]))
+
+    if newly_failed:
+        return f"Files that passed now fail: {newly_failed}."
+
+    if count_severity(new_report, "BLOCKER") > count_severity(old_report, "BLOCKER"):
+        return "The change added a BLOCKER issue."
+
+    return None
+
 def apply_project_changes(
     project_root,
     project_key,
@@ -657,12 +703,10 @@ def apply_project_changes(
         restore_backup_set(backup_path, project_root)
         raise
 
-    if new_report["total_penalty"] > report["total_penalty"]:
-        logger.warning(
-            "Project penalty increased from %s to %s. Rolling back.",
-            report["total_penalty"],
-            new_report["total_penalty"]
-        )
+    regression = find_regression(report, new_report)
+
+    if regression is not None:
+        logger.warning("%s Rolling back.", regression)
 
         restore_backup_set(backup_path, project_root)
 
@@ -777,7 +821,9 @@ def prepare_attempt_targets(project_root, project_files, graph, targets, config,
     ready_targets = []
 
     for path in targets:
-        details["test_origins"][path] = get_test_origin(path, graph)
+        details["test_origins"][path] = get_test_origin(
+            path, graph, config["sandbox"].get("baseline_passed")
+        )
 
     # Test generation is tried once per file and run; a failure
     # is remembered as None so it is not repeated in every attempt.
@@ -904,9 +950,14 @@ def improve_project(project_root, project_key, only=None):
         result["test_output"] = baseline["output"]
         return result
 
-    config = with_known_failures(config, baseline["known_failures"])
+    config = with_known_failures(config, baseline["known_failures"], baseline["passed_tests"])
 
-    start_manifest = create_manifest(project_root, project_files.source_files)
+    # Files Python cannot read are never targets (see select_target_files)
+    # and are left out, so one of them does not stop the run (BUG-09).
+    start_manifest = create_manifest(
+        project_root,
+        [path for path in project_files.source_files if path not in graph.unreadable_files]
+    )
 
     report_progress("Analyzing the project with SonarQube.")
     initial_report = run_project_analysis(

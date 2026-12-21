@@ -90,6 +90,14 @@ def fake_scanner(task_url, seen):
 
     return run
 
+def scan_settings(command):
+    """The [tool.sonar] settings the engine gave the scanner."""
+    import tomllib
+
+    toml_dir = Path(command[command.index("--toml-path") + 1])
+
+    return tomllib.loads((toml_dir / "pyproject.toml").read_text(encoding="utf-8")).get("tool", {}).get("sonar", {})
+
 def run_scan(project_root, sources, tests=None, task_url="http://localhost:9000/api/ce/task?id=1"):
     seen = {}
 
@@ -111,14 +119,14 @@ def test_scan_with_sources_and_tests(project):
 
     assert task_url == "http://localhost:9000/api/ce/task?id=1"
 
-    assert command[command.index("--sonar-sources") + 1] == "shop/cart.py,shop/pricing.py"
-    assert command[command.index("--sonar-tests") + 1] == "tests/test_cart.py"
+    assert scan_settings(command) == {"sources": "shop/cart.py,shop/pricing.py", "tests": "tests/test_cart.py"}
+    # The file lists are never on the command line (BUG-10).
+    assert "--sonar-sources" not in command and "--sonar-tests" not in command
 
 def test_scan_single_file_uses_relative_path(project):
     command, _, seen = run_scan(project, str(project / "calculator.py"))
 
-    assert command[command.index("--sonar-sources") + 1] == "calculator.py"
-    assert "--sonar-tests" not in command
+    assert scan_settings(command) == {"sources": "calculator.py"}
     assert seen["files"] == ["calculator.py"]
 
 def test_scanner_never_sees_project_settings(project):
@@ -129,8 +137,8 @@ def test_scanner_never_sees_project_settings(project):
     assert seen["files"] == ["shop/cart.py", "shop/pricing.py", "tests/test_cart.py"]
     assert seen["base_dir"] != project
 
-    toml_dir = Path(command[command.index("--toml-path") + 1])
-    assert (toml_dir / "pyproject.toml").read_text(encoding="utf-8") == ""
+    # Only the engine's own settings: the file lists, nothing else.
+    assert set(scan_settings(command)) == {"sources", "tests"}
     # The temporary copy is removed after the scan.
     assert not seen["base_dir"].exists()
 
@@ -314,3 +322,30 @@ def test_issue_repeated_across_pages_counted_once():
         issues = get_sonar_issues("http://localhost:9000", "shop", 10)
 
     assert [issue["key"] for issue in issues] == [str(number) for number in range(501)]
+
+
+def test_long_file_lists_fit(project):
+    # BUG-10: 400 names of 90 characters exceed Windows' 32,767-character
+    # command line (kept short enough for Windows' 260-character paths).
+    names = [f"lib_{number:03d}_{'a' * 80}.py" for number in range(400)] + ["-first.py"]
+
+    for name in names:
+        (project / name).write_text("x = 1\n", encoding="utf-8")
+
+    command, _, _ = run_scan(project, names)
+
+    assert scan_settings(command)["sources"].split(",") == names
+    assert sum(len(part) + 1 for part in command) < 2000
+
+def test_path_with_a_comma_refused_before_scanning(project):
+    (project / "part,b.py").write_text("x = 1\n", encoding="utf-8")
+
+    with (
+        patch("sonar.sonar_get"),
+        patch("sonar.Path.is_file", return_value=True),
+        patch("sonar.subprocess.run") as mock_run,
+        pytest.raises(ValueError, match="contains a comma")
+    ):
+        run_sonar_scan(["part,b.py"], "shop", str(project), "http://localhost:9000")
+
+    mock_run.assert_not_called()

@@ -16,7 +16,13 @@ from file_manager import (
     find_changed_files
 )
 from analysis import run_project_analysis, scan_project, without_file_limit
-from sandbox import run_project_tests, run_project_baseline, with_known_failures, collect_test_files
+from sandbox import (
+    run_project_tests,
+    run_project_baseline,
+    with_known_failures,
+    collect_test_files,
+    has_passing_test
+)
 from improvement import check_candidate, apply_project_changes, find_removed_protected_comments
 
 logger = logging.getLogger(__name__)
@@ -43,10 +49,12 @@ def rejected_result(status, reason):
         "reason": reason
     }
 
-def find_test_coverage_problem(changes, generated_tests, graph):
+def find_test_coverage_problem(changes, generated_tests, graph, passed_tests=None):
     """
     A changed file without project tests is only checked by its generated
-    tests, so at least one of them must import that module.
+    tests, so at least one of them must import that module. With
+    passed_tests (the baseline's), project tests count only when one of
+    them ran and passed on the original code (TX-05).
     """
 
     for change in changes:
@@ -56,7 +64,9 @@ def find_test_coverage_problem(changes, generated_tests, graph):
         if path in graph.parse_errors or module_name is None:
             return f"File cannot be checked as a module: {path}"
 
-        if graph.tests_for[module_name]:
+        test_files = graph.tests_for[module_name]
+
+        if test_files and (passed_tests is None or has_passing_test(test_files, passed_tests)):
             continue
 
         if not any(validate_test_code(test["code"], module_name) for test in generated_tests):
@@ -213,7 +223,12 @@ def apply_change_set(changes, generated_tests, project_key, project_root):
             f"Tests fail on the current code: {failed}\n{baseline['output']}"
         )
 
-    config = with_known_failures(config, baseline["known_failures"])
+    config = with_known_failures(config, baseline["known_failures"], baseline["passed_tests"])
+
+    problem = find_test_coverage_problem(changes, generated_tests, graph, baseline["passed_tests"])
+
+    if problem is not None:
+        return rejected_result("invalid_payload", problem)
 
     candidates = {}
 
