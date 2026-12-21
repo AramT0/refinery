@@ -148,3 +148,69 @@ def test_project_without_sources(tmp_path):
 
     with pytest.raises(ValueError, match="No Python source files found"):
         run_project_analysis(str(tmp_path), "shop", PROPERTIES, CONFIG)
+
+
+# ---------------------------------------------------------------------
+# Single file analysis: scope (BUG-05) and parse errors (BUG-02)
+# ---------------------------------------------------------------------
+
+def analyze_single(project_root, relative_path, config=CONFIG, issues=()):
+    from analysis import run_analysis
+
+    with (
+        patch("analysis.run_sonar_scan", return_value="task-url") as mock_scan,
+        patch("analysis.wait_for_analysis"),
+        patch("analysis.get_sonar_issues", return_value=list(issues))
+    ):
+        report = run_analysis(
+            str(project_root / relative_path), "shop", str(project_root), PROPERTIES, config
+        )
+
+    return report, mock_scan
+
+@pytest.mark.parametrize("exclude, relative_path", [
+    (["shop/pricing.py"], "shop/pricing.py"),
+    (["shop"], "shop/pricing.py"),
+    (["*/pricing.py"], "shop/pricing.py"),
+    ([], ".hidden/tool.py"),
+])
+def test_single_file_out_of_scope_is_never_scanned(tmp_path, exclude, relative_path):
+    project_root = tmp_path / "project"
+    create_shop_project(project_root)
+    (project_root / ".hidden").mkdir()
+    (project_root / ".hidden" / "tool.py").write_text("x = 1\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="not analyzed"):
+        analyze_single(project_root, relative_path, {**CONFIG, "exclude": exclude})
+
+def test_single_file_exclude_does_not_cover_tests_or_other_files(tmp_path):
+    project_root = tmp_path / "project"
+    create_shop_project(project_root)
+    config = {**CONFIG, "exclude": ["shop/cart.py", "tests"]}
+
+    for relative_path in ("shop/pricing.py", "tests/test_pricing.py"):
+        report, mock_scan = analyze_single(project_root, relative_path, config)
+
+        assert mock_scan.called
+        assert report["passed"] is True
+
+def test_single_file_with_syntax_error_fails(tmp_path):
+    project_root = tmp_path / "project"
+    create_shop_project(project_root)
+
+    report, _ = analyze_single(project_root, "broken.py")
+
+    assert report["score"] == 100
+    assert report["passed"] is False
+    assert report["parse_error"] is True
+    assert "line 1" in report["parse_error_reason"]
+
+def test_single_file_that_cannot_be_decoded_fails(tmp_path):
+    project_root = tmp_path / "project"
+    create_shop_project(project_root)
+    (project_root / "latin.py").write_bytes(b"x = '\x81'\n")
+
+    report, _ = analyze_single(project_root, "latin.py")
+
+    assert report["passed"] is False
+    assert report["parse_error"] is True
