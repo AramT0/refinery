@@ -3,10 +3,12 @@ SonarQube analysis for a single file and for a whole project.
 This module never modifies source files.
 """
 
+import ast
 import logging
 import sys
+from file_manager import read_source_code, SourceEncodingError
 from progress import report_progress
-from project_scanner import discover_project_files
+from project_scanner import discover_project_files, why_file_is_out_of_scope
 from dependency_graph import build_dependency_graph
 from scoring import score_file
 from reporting import (
@@ -27,6 +29,18 @@ logger = logging.getLogger(__name__)
 # Single file analysis
 # ---------------------------------------------------------------------
 
+def find_parse_error(source_file_path):
+    """Why Python cannot read or parse the file, or None when it can."""
+
+    try:
+        ast.parse(read_source_code(source_file_path))
+    except SourceEncodingError as error:
+        return str(error)
+    except SyntaxError as error:
+        return f"Syntax error at line {error.lineno}: {error.msg}"
+
+    return None
+
 def run_analysis(
     source_file_path,
     project_key,
@@ -34,6 +48,16 @@ def run_analysis(
     properties,
     config
 ):
+
+    # A file the project scan would leave out is never sent to SonarQube,
+    # even when it is asked for by name.
+    out_of_scope = why_file_is_out_of_scope(project_root, source_file_path, config.get("exclude", []))
+
+    if out_of_scope:
+        raise ValueError(
+            f"{source_file_path} is not analyzed because {out_of_scope}. "
+            "Remove it from the exclude setting to analyze it."
+        )
 
     base_url = properties["sonar.host.url"]
 
@@ -59,8 +83,18 @@ def run_analysis(
 
     final_report = {
         **score_file(issues, config["severity_weights"], config["threshold"]),
-        "threshold": config["threshold"]
+        "threshold": config["threshold"],
+        "parse_error": False
     }
+
+    # As in score_project_files: SonarQube reports no issues for a file it
+    # cannot parse, so its score of 100 must not pass.
+    parse_error = find_parse_error(source_file_path)
+
+    if parse_error:
+        final_report["parse_error"] = True
+        final_report["parse_error_reason"] = parse_error
+        final_report["passed"] = False
 
     save_report(
         final_report,

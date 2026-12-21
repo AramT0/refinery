@@ -91,6 +91,36 @@ def is_excluded_file(relative_path, exclude_patterns):
 
     return False
 
+def why_file_is_out_of_scope(project_root, file_path, exclude_patterns=()):
+    """
+    The same scope decision discover_project_files makes, for one file.
+    Returns a short reason when the file would not be scanned, else None.
+    """
+
+    root_path = Path(project_root).resolve()
+    path = Path(file_path).resolve()
+
+    try:
+        relative = path.relative_to(root_path)
+    except ValueError:
+        return "it is outside the project root"
+
+    current = root_path
+
+    for part in relative.parts[:-1]:
+        current = current / part
+
+        if is_excluded_directory(current):
+            return f"its folder {current.relative_to(root_path).as_posix()} is never scanned"
+
+    relative_path = relative.as_posix()
+
+    # Test files are never excluded (see discover_project_files).
+    if not is_test_file(relative_path) and is_excluded_file(relative_path, exclude_patterns):
+        return "it matches the exclude setting"
+
+    return None
+
 def discover_project_files(project_root, max_project_files=200, exclude_patterns=()):
     root_path = Path(project_root).resolve()
 

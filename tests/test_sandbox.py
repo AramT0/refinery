@@ -6,6 +6,25 @@ from pathlib import Path
 from sandbox import copy_project, run_project_tests, get_python_path
 from project_scanner import discover_project_files
 
+# The report plugin's tag for every run in these tests (see report()).
+TAG = "@@refinery-test@@"
+
+@pytest.fixture(autouse=True)
+def fixed_report_tag():
+    with patch("sandbox.new_report_tag", return_value=TAG):
+        yield
+
+def report(passed=(), failed=(), collect_errors=(), skipped=(), done=0):
+    """The lines the sandbox's report plugin prints at the end of a run."""
+
+    lines = [f'{TAG}{{"test": "{test}", "outcome": "passed"}}' for test in passed]
+    lines += [f'{TAG}{{"test": "{test}", "outcome": "failed"}}' for test in failed]
+    lines += [f'{TAG}{{"test": "{test}", "outcome": "skipped"}}' for test in skipped]
+    lines += [f'{TAG}{{"collect_error": "{path}"}}' for path in collect_errors]
+    lines.append(f'{TAG}{{"done": {done}}}')
+
+    return "\n".join(lines) + "\n"
+
 SANDBOX_CONFIG = {
     "image": "python-test-sandbox",
     "memory": "256m",
@@ -15,10 +34,10 @@ SANDBOX_CONFIG = {
     "cleanup_timeout": 10
 }
 
-def run_with_result(tmp_path, pytest_result):
+def run_with_result(tmp_path, pytest_result, cleanup_result=None):
     (tmp_path / "example.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
     (tmp_path / "test_example.py").write_text("def test_add():\n    assert True\n", encoding="utf-8")
-    cleanup_result = MagicMock(returncode=0, stderr="")
+    cleanup_result = cleanup_result or MagicMock(returncode=0, stderr="")
 
     with patch(
         "sandbox.subprocess.run",
@@ -33,10 +52,14 @@ def run_with_result(tmp_path, pytest_result):
         )
 
 # A project's own suite may collect no tests (5): nothing to break.
+# Exit codes 3 and 4 (internal or usage error, e.g. a conftest.py that
+# cannot be loaded) are failed runs, not infrastructure errors (BUG-08).
 @pytest.mark.parametrize("return_code, expected", [
     (0, True),
     (1, False),
     (2, False),
+    (3, False),
+    (4, False),
     (5, True)
 ])
 def test_pytest_return_codes(tmp_path, return_code, expected):
@@ -54,6 +77,31 @@ def test_timeout_counts_as_failure(tmp_path):
     timeout = subprocess.TimeoutExpired(cmd="docker", timeout=30)
 
     assert run_with_result(tmp_path, timeout) is False
+
+# BUG-13: a cleanup problem is reported as an infrastructure error with
+# instructions, never as a bare TimeoutExpired.
+@pytest.mark.parametrize("cleanup", [
+    subprocess.TimeoutExpired(cmd="docker", timeout=10),
+    MagicMock(returncode=1, stderr="Error response from daemon: busy")
+])
+def test_cleanup_failure_is_an_infrastructure_error(tmp_path, cleanup):
+    passing = MagicMock(returncode=0, stdout="", stderr="")
+
+    with pytest.raises(RuntimeError, match="could not be removed"):
+        run_with_result(tmp_path, passing, cleanup)
+
+def test_container_already_gone_is_fine(tmp_path):
+    passing = MagicMock(returncode=0, stdout="", stderr="")
+    gone = MagicMock(returncode=1, stderr="Error: No such container: python-project-test-x")
+
+    assert run_with_result(tmp_path, passing, gone) is True
+
+def test_run_error_is_not_hidden_by_cleanup_error(tmp_path):
+    docker_error = MagicMock(returncode=125, stdout="", stderr="daemon error")
+    cleanup = subprocess.TimeoutExpired(cmd="docker", timeout=10)
+
+    with pytest.raises(RuntimeError, match="Unexpected sandbox return code"):
+        run_with_result(tmp_path, docker_error, cleanup)
 
 
 # ---------------------------------------------------------------------
@@ -123,8 +171,9 @@ def test_project_tests_command(tmp_path):
 
     assert passed is True
     assert "--network" in command and "none" in command
-    assert "PYTHONPATH=/app" in command
-    assert command[-4:] == ["-q", "-rfE", "-p", "no:cacheprovider"]
+    assert "PYTHONPATH=/refinery-plugin:/app" in command
+    assert f"REFINERY_REPORT_TAG={TAG}" in command
+    assert command[-6:] == ["-q", "-rfE", "-p", "no:cacheprovider", "-p", "_refinery_sandbox_report"]
 
 def test_src_layout_python_path(tmp_path):
     assert get_python_path(tmp_path) == "/app"
@@ -168,7 +217,10 @@ def test_generated_tests_run_separately(tmp_path):
 
     assert passed is True
     assert len(commands) == 2
-    assert "--ignore" in commands[0] and "tests_generated" in commands[0]
+    # Only the generated file is left out of the suite, never the folder
+    # (TX-09): the project may keep its own tests there.
+    ignored = [commands[0][i + 1] for i, part in enumerate(commands[0]) if part == "--ignore"]
+    assert ignored == ["tests_generated/test_shop_cart.py"]
     assert "addopts=" in commands[1]
     assert "tests_generated/test_shop_cart.py" in commands[1]
 
@@ -221,6 +273,12 @@ SUITE_OUTPUT = (
     "2 failed, 120 passed in 3.2s\n"
 )
 
+SUITE_REPORT = SUITE_OUTPUT + report(
+    passed=["tests/test_cart.py::test_total", "tests/test_cart.py::test_other"],
+    failed=["tests/test_cart.py::test_version", "tests/test_cart.py::test_meta[attrs]"],
+    done=1
+)
+
 def pytest_result(code, stdout=""):
     return MagicMock(returncode=code, stdout=stdout, stderr="")
 
@@ -264,13 +322,15 @@ def test_collected_test_files(tmp_path, output):
 
     assert collected == {"toolz/tests/test_a.py", "toolz/tests/test_b.py"}
 
-def test_baseline_shows_why_pytest_could_not_start(tmp_path):
+# pytest 9 exits with 4 when a conftest.py cannot be loaded (BUG-08).
+@pytest.mark.parametrize("return_code", [1, 4])
+def test_baseline_shows_why_pytest_could_not_start(tmp_path, return_code):
     from sandbox import run_project_baseline
 
     project_root = tmp_path / "project"
     project_files = create_project(project_root)
     conftest_error = MagicMock(
-        returncode=1,
+        returncode=return_code,
         stdout="",
         stderr="pluggy.PluginValidationError: hookimpl pytest_collect_file(path, parent)\n"
     )
@@ -292,7 +352,7 @@ def test_baseline_accepts_known_failures(tmp_path):
     # Strict run fails, then the run with known failures passes.
     baseline = run_with(
         project_root, project_files, {},
-        [pytest_result(1, SUITE_OUTPUT), pytest_result(1, SUITE_OUTPUT)],
+        [pytest_result(1, SUITE_REPORT), pytest_result(1, SUITE_REPORT)],
         lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, True)
     )
 
@@ -349,9 +409,13 @@ def test_known_failures_allowed_but_new_ones_not(tmp_path):
     def check(root, files, overrides):
         return run_project_tests(root, files, overrides, 120, config["sandbox"])
 
-    assert run_with(project_root, project_files, {}, [pytest_result(1, SUITE_OUTPUT)], check) is True
+    assert run_with(project_root, project_files, {}, [pytest_result(1, SUITE_REPORT)], check) is True
 
-    new_failure = SUITE_OUTPUT.replace("2 failed", "3 failed") + "FAILED tests/test_cart.py::test_total - x\n"
+    new_failure = report(
+        passed=["tests/test_cart.py::test_other"],
+        failed=["tests/test_cart.py::test_version", "tests/test_cart.py::test_total"],
+        done=1
+    )
 
     assert run_with(project_root, project_files, {}, [pytest_result(1, new_failure)], check) is False
 
@@ -402,3 +466,120 @@ def test_sandbox_directory_is_private(tmp_path):
         assert os.stat(mount_dir).st_mode & 0o777 == 0o755
 
     assert not os.path.exists(mount_dir)
+
+
+# ---------------------------------------------------------------------
+# Exact test ids from the report plugin (TX-06)
+# ---------------------------------------------------------------------
+
+def check_known(tmp_path, known, stdout, code=1):
+    from sandbox import with_known_failures
+
+    project_root = tmp_path / "project"
+    project_files = create_project(project_root)
+    config = with_known_failures({"sandbox": SANDBOX_CONFIG}, known)
+
+    return run_with(
+        project_root, project_files, {}, [pytest_result(code, stdout)],
+        lambda root, files, overrides: run_project_tests(root, files, overrides, 120, config["sandbox"])
+    )
+
+def test_new_parametrized_failure_is_not_a_known_one(tmp_path):
+    # pytest's summary cuts both ids at " - " to "test_total[price"; the
+    # report keeps them apart.
+    known = ["tests/test_cart.py::test_total[price - case0]"]
+    summary = (
+        "FAILED tests/test_cart.py::test_total[price - case0] - assert 1 == 0\n"
+        "FAILED tests/test_cart.py::test_total[price - case1] - assert 2 == 1\n"
+    )
+
+    only_known = summary + report(
+        passed=["tests/test_cart.py::test_total[price - case1]"],
+        failed=known,
+        done=1
+    )
+    both = summary + report(
+        failed=known + ["tests/test_cart.py::test_total[price - case1]"],
+        done=1
+    )
+
+    assert check_known(tmp_path, known, only_known) is True
+    assert check_known(tmp_path, known, both) is False
+
+def test_known_failures_need_the_report(tmp_path):
+    # Without the plugin's report the summary's ids cannot be trusted.
+    known = ["tests/test_cart.py::test_version", "tests/test_cart.py::test_meta[attrs]"]
+
+    assert check_known(tmp_path, known, SUITE_OUTPUT) is False
+
+def test_collection_error_is_never_a_known_failure(tmp_path):
+    known = ["tests/test_cart.py::test_version"]
+    stdout = report(
+        passed=["tests/test_cart.py::test_total"],
+        failed=known,
+        collect_errors=["tests/test_broken.py"],
+        done=1
+    )
+
+    assert check_known(tmp_path, known, stdout) is False
+
+def test_forged_report_lines_are_ignored(tmp_path):
+    # A test that prints a report-shaped line cannot guess the run's tag.
+    known = ["tests/test_cart.py::test_version"]
+    forged = (
+        "FAILED tests/test_cart.py::test_version - x\n"
+        '@@refinery-0000000000000000@@{"test": "tests/test_cart.py::test_version", "outcome": "failed"}\n'
+        '@@refinery-0000000000000000@@{"done": 1}\n'
+    )
+
+    assert check_known(tmp_path, known, forged) is False
+
+def test_parse_report_reads_only_tagged_lines():
+    from sandbox import parse_report
+
+    output = (
+        "....\n"
+        'TAG{"test": "a.py::t[x - y]", "outcome": "failed"}\n'
+        'TAG{"test": "a.py::u", "outcome": "passed"}\n'
+        'TAG{"collect_error": "b.py"}\n'
+        "TAGnot json\n"
+        'TAG["a list"]\n'
+        'TAG{"done": 1}\n'
+        "1 failed, 1 passed\n"
+    )
+
+    outcomes, collect_errors, complete, human = parse_report(output, "TAG")
+
+    assert outcomes == {"a.py::t[x - y]": "failed", "a.py::u": "passed"}
+    assert collect_errors == {"b.py"}
+    assert complete is True
+    assert "TAG" not in human and "1 failed, 1 passed" in human
+
+def test_report_plugin_reports_exact_ids(tmp_path):
+    # Runs the real plugin source in a local pytest (no Docker).
+    import sandbox
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "test_p.py").write_text(
+        "import pytest\n"
+        "@pytest.mark.parametrize('v', [0, 1], ids=['price - case0', 'price - case1'])\n"
+        "def test_total(v):\n    assert v == 1\n"
+        "@pytest.mark.skip\ndef test_skipped():\n    pass\n",
+        encoding="utf-8"
+    )
+    plugin_dir = sandbox.write_report_plugin(project)
+
+    env = {**os.environ, "PYTHONPATH": str(plugin_dir), "REFINERY_REPORT_TAG": TAG}
+    env.pop("PYTEST_ADDOPTS", None)
+    result = subprocess.run(
+        [os.sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider",
+         "-p", sandbox.REPORT_PLUGIN_NAME, "test_p.py"],
+        cwd=project, capture_output=True, text=True, env=env, timeout=120
+    )
+
+    run = sandbox.run_from_output(result.returncode, result.stdout + result.stderr, TAG)
+
+    assert run.report_complete is True
+    assert run.failed_tests == {"test_p.py::test_total[price - case0]"}
+    assert run.passed_count == 1

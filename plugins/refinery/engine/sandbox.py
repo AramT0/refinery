@@ -3,8 +3,10 @@ Runs a project's tests inside an isolated Docker container: no network,
 read-only file system, limited memory/CPU/processes, no Linux capabilities.
 """
 
+import json
 import os
 import re
+import secrets
 import subprocess
 import shutil
 import tempfile
@@ -21,17 +23,74 @@ logger = logging.getLogger(__name__)
 # Pytest exit codes:
 # 0 = all tests passed
 # 1 = some tests failed
-# 2 = collection error (e.g. the code under test cannot be imported)
+# 2 = interrupted, e.g. a collection error (the code under test cannot be imported)
+# 3 = internal error
+# 4 = usage error, which includes a conftest.py that cannot be loaded
 # 5 = no tests were collected
-# Other codes (3, 4, Docker errors) indicate an infrastructure problem.
+# All of them are results of the tests and their configuration: the
+# engine's own pytest arguments are fixed, and the baseline run shows the
+# project's configuration loads. Anything else (Docker's 125-127, a
+# killed container) is an infrastructure problem.
 PYTEST_PASSED = 0
-PYTEST_TEST_FAILURES = {1, 2, 5}
-PYTEST_NO_TESTS = 5
 PYTEST_SOME_FAILED = 1
+PYTEST_NO_TESTS = 5
+PYTEST_EXIT_CODES = {0, 1, 2, 3, 4, 5}
 
-# "FAILED tests/test_x.py::test_y - AssertionError" in pytest's summary
+# "FAILED tests/test_x.py::test_y - AssertionError" in pytest's summary.
+# Only a fallback for the human-readable output: ids that contain " - "
+# (e.g. "test_total[price - case0]") are cut there, so verdicts about
+# known failures use the report plugin's exact ids instead (TX-06).
 FAILED_PREFIXES = ("FAILED ", "ERROR ")
 FAILED_REASON = " - "
+
+# The sandbox loads this small pytest plugin, which prints one line per
+# test with its exact id and outcome, after the run's random tag. A test
+# that prints a line of the same shape cannot guess the tag.
+REPORT_PLUGIN_NAME = "_refinery_sandbox_report"
+REPORT_PLUGIN_DIR = "/refinery-plugin"
+REPORT_TAG_VARIABLE = "REFINERY_REPORT_TAG"
+REPORT_OUTCOMES = ("passed", "xpassed", "skipped", "failed", "error")
+
+REPORT_PLUGIN_SOURCE = '''"""Written by Refinery into its test sandbox: one line per test result."""
+
+import json
+import os
+
+TAG = os.environ.get("REFINERY_REPORT_TAG", "")
+RANK = {"passed": 0, "xpassed": 1, "skipped": 2, "failed": 3, "error": 4}
+results = {}
+collect_errors = []
+
+def record(nodeid, outcome):
+    # A test that passes but fails in teardown is an error.
+    if RANK[outcome] >= RANK.get(results.get(nodeid), -1):
+        results[nodeid] = outcome
+
+def pytest_runtest_logreport(report):
+    if report.when == "call":
+        if report.passed:
+            record(report.nodeid, "xpassed" if hasattr(report, "wasxfail") else "passed")
+        elif report.skipped:
+            record(report.nodeid, "skipped")
+        else:
+            record(report.nodeid, "failed")
+    elif report.failed:
+        record(report.nodeid, "error")
+    elif report.skipped:
+        record(report.nodeid, "skipped")
+
+def pytest_collectreport(report):
+    if report.failed:
+        collect_errors.append(report.nodeid or "<collection>")
+
+def pytest_terminal_summary(terminalreporter, exitstatus):
+    write = terminalreporter.write_line
+    for nodeid, outcome in results.items():
+        write(TAG + json.dumps({"test": nodeid, "outcome": outcome}))
+    for nodeid in collect_errors:
+        write(TAG + json.dumps({"collect_error": nodeid}))
+    write(TAG + json.dumps({"done": int(exitstatus)}))
+'''
 
 # Generated tests live here in the sandbox copy. Only approval.py may save
 # approved ones into the project, and never into this folder.
@@ -44,7 +103,20 @@ MAX_DATA_TOTAL_BYTES = 100 * 1024 * 1024
 # Project-level files that configure pytest, e.g. "pythonpath" or markers.
 PYTEST_CONFIG_FILES = ["pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini"]
 
-def build_docker_command(container_name, mount_dir, sandbox_config, pytest_args, environment=None):
+def new_report_tag():
+    return f"@@refinery-{secrets.token_hex(8)}@@"
+
+def write_report_plugin(mount_dir):
+    """Writes the report plugin next to the copy, inside the same private folder."""
+
+    plugin_dir = Path(mount_dir).parent / "refinery-plugin"
+    plugin_dir.mkdir(exist_ok=True)
+    (plugin_dir / f"{REPORT_PLUGIN_NAME}.py").write_text(REPORT_PLUGIN_SOURCE, encoding="utf-8")
+    make_readable(plugin_dir)
+
+    return plugin_dir
+
+def build_docker_command(container_name, mount_dir, sandbox_config, pytest_args, environment=None, plugin_dir=None):
     command = [
         "docker", "run",
         "--name", container_name,
@@ -61,6 +133,9 @@ def build_docker_command(container_name, mount_dir, sandbox_config, pytest_args,
         f"type=bind,source={mount_dir},target=/app,readonly"
     ]
 
+    if plugin_dir is not None:
+        command += ["--mount", f"type=bind,source={plugin_dir},target={REPORT_PLUGIN_DIR},readonly"]
+
     for name, value in (environment or {}).items():
         command += ["--env", f"{name}={value}"]
 
@@ -71,17 +146,27 @@ def build_docker_command(container_name, mount_dir, sandbox_config, pytest_args,
         "-p", "no:cacheprovider"
     ]
 
+    if plugin_dir is not None:
+        command += ["-p", REPORT_PLUGIN_NAME]
+
     return command
 
 @dataclass
 class TestRun:
-    """One pytest run in the sandbox."""
+    """
+    One pytest run in the sandbox. report_complete: the report plugin's
+    final line arrived, so failed_tests holds exact test ids (including
+    files that could not be collected, also in collect_errors). Without
+    it, failed_tests comes from pytest's summary and may be cut short.
+    """
 
     exit_code: int | None
     output: str = ""
     failed_tests: frozenset = frozenset()
     passed_count: int = 0
     ok: bool = False
+    report_complete: bool = False
+    collect_errors: frozenset = frozenset()
 
     def output_tail(self, max_lines=40):
         return "\n".join(self.output.splitlines()[-max_lines:])
@@ -127,15 +212,86 @@ def parse_passed_count(output):
 
     return passed
 
-def execute_container(command, container_name, test_timeout, sandbox_config):
+def parse_report(output, tag):
+    """
+    Splits a run's output into (outcomes, collect_errors, complete,
+    human_output). Lines that start with the run's tag come from the
+    report plugin; everything else is pytest's own output.
+    """
+
+    outcomes = {}
+    collect_errors = set()
+    complete = False
+    human = []
+
+    for line in output.splitlines():
+        if not tag or not line.startswith(tag):
+            human.append(line)
+            continue
+
+        try:
+            entry = json.loads(line[len(tag):])
+        except ValueError:
+            continue
+
+        if not isinstance(entry, dict):
+            continue
+
+        if isinstance(entry.get("test"), str) and entry.get("outcome") in REPORT_OUTCOMES:
+            outcomes[entry["test"]] = entry["outcome"]
+        elif isinstance(entry.get("collect_error"), str):
+            collect_errors.add(entry["collect_error"])
+        elif "done" in entry:
+            complete = True
+
+    return outcomes, frozenset(collect_errors), complete, "\n".join(human)
+
+def run_from_output(exit_code, output, tag):
+    outcomes, collect_errors, complete, human = parse_report(output, tag)
+
+    if not complete:
+        failed_tests, passed_count = parse_pytest_output(human)
+        return TestRun(exit_code, human, failed_tests, passed_count)
+
+    failed = {test for test, outcome in outcomes.items() if outcome in ("failed", "error")}
+    passed_count = sum(1 for outcome in outcomes.values() if outcome == "passed")
+
+    return TestRun(
+        exit_code,
+        human,
+        frozenset(failed | collect_errors),
+        passed_count,
+        report_complete=True,
+        collect_errors=collect_errors
+    )
+
+def execute_container(command, container_name, test_timeout, sandbox_config, tag=""):
     """
     Runs the pytest container and returns a TestRun (exit_code None on a
-    timeout). Infrastructure errors (e.g. Docker is not running) raise
-    RuntimeError.
+    timeout). Infrastructure errors (e.g. Docker is not running, or the
+    container could not be removed) raise RuntimeError.
     """
 
     logger.debug("Sandbox container name: %s", container_name)
 
+    try:
+        run = run_container(command, test_timeout, tag)
+    except BaseException:
+        # The run's own error is the one to report; a cleanup problem on
+        # top of it is only logged.
+        try:
+            remove_container(container_name, sandbox_config)
+        except RuntimeError as cleanup_error:
+            logger.warning("%s", cleanup_error)
+        raise
+
+    # A container that may still run is an infrastructure problem: no
+    # verdict is given while that is unclear.
+    remove_container(container_name, sandbox_config)
+
+    return run
+
+def run_container(command, test_timeout, tag=""):
     try:
         result = subprocess.run(
             command,
@@ -143,44 +299,56 @@ def execute_container(command, container_name, test_timeout, sandbox_config):
             text=True,
             timeout=test_timeout
         )
-
-        logger.debug("Sandbox return code: %s", result.returncode)
-        logger.debug("Sandbox output:\n%s", result.stdout)
-
-        if result.returncode != PYTEST_PASSED and result.returncode not in PYTEST_TEST_FAILURES:
-            raise RuntimeError(
-                f"Unexpected sandbox return code: {result.returncode}\n"
-                f"{result.stderr}"
-            )
-
-        # pytest writes errors that stop it before any test runs (e.g. a
-        # conftest.py it cannot load) to stderr, so both are kept.
-        output = (result.stdout or "") + (result.stderr or "")
-        failed_tests, passed_count = parse_pytest_output(output)
-
-        return TestRun(result.returncode, output, failed_tests, passed_count)
     except subprocess.TimeoutExpired:
         return TestRun(None, f"Timed out after {test_timeout} seconds.")
-    finally:
-        logger.debug("Cleaning up sandbox container: %s", container_name)
+
+    logger.debug("Sandbox return code: %s", result.returncode)
+    logger.debug("Sandbox output:\n%s", result.stdout)
+
+    if result.returncode not in PYTEST_EXIT_CODES:
+        raise RuntimeError(
+            f"Unexpected sandbox return code: {result.returncode}. "
+            "Check that Docker is running and the sandbox image exists (run check_setup).\n"
+            f"{(result.stderr or '')[-500:]}"
+        )
+
+    # pytest writes errors that stop it before any test runs (e.g. a
+    # conftest.py it cannot load) to stderr, so both are kept.
+    output = (result.stdout or "") + (result.stderr or "")
+
+    return run_from_output(result.returncode, output, tag)
+
+def remove_container(container_name, sandbox_config):
+    """Makes sure the container is gone; raises RuntimeError when that is unclear."""
+
+    logger.debug("Cleaning up sandbox container: %s", container_name)
+
+    try:
         cleanup_result = subprocess.run(
             ["docker", "rm", "-f", container_name],
             capture_output=True,
             text=True,
             timeout=sandbox_config["cleanup_timeout"]
         )
-        if cleanup_result.returncode != 0:
-            if "No such container" not in cleanup_result.stderr:
-                raise RuntimeError(
-                    f"Container cleanup failed. "
-                    f"Return code: {cleanup_result.returncode}"
-                )
+    except (subprocess.TimeoutExpired, OSError) as error:
+        raise RuntimeError(
+            f"The test container {container_name} could not be removed ({error}). "
+            "Check Docker, remove the container with 'docker rm -f', then try again."
+        ) from error
+
+    # --rm may have removed it already.
+    if cleanup_result.returncode != 0 and "no such container" not in (cleanup_result.stderr or "").lower():
+        raise RuntimeError(
+            f"The test container {container_name} could not be removed "
+            f"(return code {cleanup_result.returncode}). Check Docker, then try again."
+        )
 
 def judge_run(run, no_tests_ok=False, known_failures=frozenset()):
     """
     True when all tests pass. "No tests collected" passes only with
     no_tests_ok. Tests that already failed before any change (known
-    failures) may still fail, but nothing else may.
+    failures) may still fail, but nothing else may; that exception needs
+    the report plugin's exact test ids (TX-06).
     """
 
     if run.exit_code is None:
@@ -197,9 +365,11 @@ def judge_run(run, no_tests_ok=False, known_failures=frozenset()):
 
     if (
         run.exit_code == PYTEST_SOME_FAILED
+        and run.report_complete
+        and not run.collect_errors
         and known_failures
         and run.failed_tests
-        and run.failed_tests <= known_failures
+        and run.failed_tests <= frozenset(known_failures)
     ):
         logger.info(
             "Sandbox tests passed except %s test(s) that already failed before any change.",
@@ -207,7 +377,7 @@ def judge_run(run, no_tests_ok=False, known_failures=frozenset()):
         )
         return True
 
-    new_failures = sorted(run.failed_tests - known_failures)
+    new_failures = sorted(run.failed_tests - frozenset(known_failures))
 
     logger.warning(
         "Sandbox tests failed. Pytest return code: %s | New failures: %s\n%s",
@@ -327,16 +497,22 @@ def get_python_path(project_root):
 
 def run_pytest(temp_dir, project_root, pytest_args, test_timeout, sandbox_config, no_tests_ok, known_failures=frozenset()):
     container_name = f"python-project-test-{uuid.uuid4().hex}"
+    plugin_dir = write_report_plugin(temp_dir)
+    tag = new_report_tag()
 
     command = build_docker_command(
         container_name,
         temp_dir,
         sandbox_config,
         pytest_args,
-        environment={"PYTHONPATH": get_python_path(project_root)}
+        environment={
+            "PYTHONPATH": f"{REPORT_PLUGIN_DIR}:{get_python_path(project_root)}",
+            REPORT_TAG_VARIABLE: tag
+        },
+        plugin_dir=plugin_dir
     )
 
-    run = execute_container(command, container_name, test_timeout, sandbox_config)
+    run = execute_container(command, container_name, test_timeout, sandbox_config, tag)
     run.ok = judge_run(run, no_tests_ok, known_failures)
 
     return run
@@ -404,6 +580,8 @@ def run_project_baseline(project_root, project_files, overrides, test_timeout, s
         and generated_run is None
         and suite_run is not None
         and suite_run.exit_code == PYTEST_SOME_FAILED
+        and suite_run.report_complete
+        and not suite_run.collect_errors
         and suite_run.failed_tests
         and suite_run.passed_count > 0
     ):
@@ -508,9 +686,11 @@ def check_project_tests(project_root, project_files, overrides, test_timeout, sa
             # whatever the project's own -r option says.
             suite_args = ["-q", "-rfE"]
 
-            # The generated tests get their own run below.
-            if generated_tests:
-                suite_args += ["--ignore", GENERATED_TESTS_DIR]
+            # The generated tests get their own run below. Only the
+            # generated files are left out, never the whole folder: the
+            # project may keep its own tests in a folder of that name.
+            for path in generated_tests:
+                suite_args += ["--ignore", path]
 
             suite_run = run_pytest(
                 temp_dir,
