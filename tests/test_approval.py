@@ -46,10 +46,13 @@ def run_approval(
     edit=None,
     review_id=None,
     config=CONFIG,
-    collected=None
+    collected=None,
+    project_exists=False
 ):
     project_root = tmp_path / "project"
-    create_project(project_root)
+
+    if not project_exists:
+        create_project(project_root)
 
     if edit is not None:
         edit(project_root)
@@ -321,3 +324,69 @@ def test_change_without_passing_tests_needs_generated_tests(tmp_path):
     assert result["status"] == "invalid_payload"
     assert "No generated test imports shop.cart" in result["reason"]
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+
+def test_undoing_an_approved_change_removes_its_saved_tests(tmp_path):
+    # TX-07: the saved tests are part of the change, so its backup set
+    # removes them too.
+    from backups import restore_backup
+    from pathlib import Path
+
+    result, _, project_root = run_approval(tmp_path, config=SAVE_CONFIG)
+
+    assert result["saved_tests"] == ["tests/test_shop_report.py"]
+
+    undo = restore_backup(str(project_root), Path(result["backup_path"]).name)
+
+    assert undo["removed_files"] == ["tests/test_shop_report.py"]
+    assert not (project_root / "tests/test_shop_report.py").exists()
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+
+# ---------------------------------------------------------------------
+# An applied review is never applied twice (TX-04)
+# ---------------------------------------------------------------------
+
+def test_infrastructure_error_while_saving_tests_keeps_the_change_applied(tmp_path):
+    calls = []
+
+    def collected(root, files, timeout, sandbox):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("Docker stopped")
+        return set(files.test_files)
+
+    result, _, project_root = run_approval(tmp_path, config=SAVE_CONFIG, collected=collected)
+
+    assert result["status"] == "completed"
+    assert result["applied"] is True
+    assert result["saved_tests"] == []
+    assert "Docker stopped" in result["saved_tests_note"]
+    assert not (project_root / "tests/test_shop_report.py").exists()
+
+def test_review_applied_before_a_crash_is_not_applied_again(tmp_path):
+    import approval
+    from pending_reviews import load_review
+
+    project_root = tmp_path / "project"
+    create_project(project_root)
+    review_id = save_review("project", project_root, create_payload())
+    real_save = approval.save_generated_tests
+
+    def crash(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    # The first call writes the source files, then dies while saving tests.
+    with patch("approval.save_generated_tests", side_effect=crash), pytest.raises(KeyboardInterrupt):
+        run_approval(tmp_path, review_id=review_id, config=SAVE_CONFIG, project_exists=True)
+
+    assert load_review(review_id, "project", project_root)["applied_result"]["status"] == "completed"
+
+    # The files are put back by hand; the same review must not write them again.
+    (project_root / "shop/cart.py").write_text(CART, encoding="utf-8", newline="")
+
+    result, mock_tests, _ = run_approval(tmp_path, review_id=review_id, config=SAVE_CONFIG, project_exists=True)
+
+    assert result["already_applied"] is True
+    assert result["status"] == "completed"
+    mock_tests.assert_not_called()
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+    assert load_review(review_id, "project", project_root) is None

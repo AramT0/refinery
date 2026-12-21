@@ -83,6 +83,9 @@ def fake_scanner(task_url, seen):
         base_dir = Path(command[command.index("--sonar-project-base-dir") + 1])
         seen["files"] = sorted(path.relative_to(base_dir).as_posix() for path in base_dir.rglob("*") if os.path.isfile(path))
         seen["base_dir"] = base_dir
+        # Read while the scan runs: its folder is removed afterwards.
+        seen["settings"] = scan_settings(command)
+        seen["work_dir"] = Path(command[command.index("--sonar-working-directory") + 1]).parent
 
         metadata_path = Path(command[command.index("--sonar-scanner-metadata-filepath") + 1])
         metadata_path.write_text(f"projectKey=shop\nceTaskUrl={task_url}\n", encoding="utf-8")
@@ -111,7 +114,7 @@ def run_scan(project_root, sources, tests=None, task_url="http://localhost:9000/
     return mock_run.call_args.args[0], result, seen
 
 def test_scan_with_sources_and_tests(project):
-    command, task_url, _ = run_scan(
+    command, task_url, seen = run_scan(
         project,
         ["shop/cart.py", "shop/pricing.py"],
         tests=["tests/test_cart.py"]
@@ -119,14 +122,14 @@ def test_scan_with_sources_and_tests(project):
 
     assert task_url == "http://localhost:9000/api/ce/task?id=1"
 
-    assert scan_settings(command) == {"sources": "shop/cart.py,shop/pricing.py", "tests": "tests/test_cart.py"}
+    assert seen["settings"] == {"sources": "shop/cart.py,shop/pricing.py", "tests": "tests/test_cart.py"}
     # The file lists are never on the command line (BUG-10).
     assert "--sonar-sources" not in command and "--sonar-tests" not in command
 
 def test_scan_single_file_uses_relative_path(project):
     command, _, seen = run_scan(project, str(project / "calculator.py"))
 
-    assert scan_settings(command) == {"sources": "calculator.py"}
+    assert seen["settings"] == {"sources": "calculator.py"}
     assert seen["files"] == ["calculator.py"]
 
 def test_scanner_never_sees_project_settings(project):
@@ -138,7 +141,7 @@ def test_scanner_never_sees_project_settings(project):
     assert seen["base_dir"] != project
 
     # Only the engine's own settings: the file lists, nothing else.
-    assert set(scan_settings(command)) == {"sources", "tests"}
+    assert set(seen["settings"]) == {"sources", "tests"}
     # The temporary copy is removed after the scan.
     assert not seen["base_dir"].exists()
 
@@ -332,9 +335,9 @@ def test_long_file_lists_fit(project):
     for name in names:
         (project / name).write_text("x = 1\n", encoding="utf-8")
 
-    command, _, _ = run_scan(project, names)
+    command, _, seen = run_scan(project, names)
 
-    assert scan_settings(command)["sources"].split(",") == names
+    assert seen["settings"]["sources"].split(",") == names
     assert sum(len(part) + 1 for part in command) < 2000
 
 def test_path_with_a_comma_refused_before_scanning(project):
@@ -349,3 +352,34 @@ def test_path_with_a_comma_refused_before_scanning(project):
         run_sonar_scan(["part,b.py"], "shop", str(project), "http://localhost:9000")
 
     mock_run.assert_not_called()
+
+
+def test_every_scan_has_its_own_folder_and_cleans_it_up(project, data_dir):
+    # BUG-03: scans with the same project key never share their files.
+    _, _, first = run_scan(project, ["shop/cart.py"])
+    _, _, second = run_scan(project, ["shop/cart.py"])
+
+    assert first["work_dir"] != second["work_dir"]
+    assert first["work_dir"].parent == data_dir / "scannerwork" / "shop"
+    assert not first["work_dir"].exists()
+    assert not second["work_dir"].exists()
+
+def test_scan_reads_only_its_own_task_file(project, data_dir):
+    # A concurrent scan with the same key writes its task file meanwhile.
+    def scanner(command, **kwargs):
+        other = data_dir / "scannerwork" / "shop" / "scan_other"
+        other.mkdir(parents=True, exist_ok=True)
+        (other / "report-task.txt").write_text("ceTaskUrl=http://localhost:9000/api/ce/task?id=other\n", encoding="utf-8")
+
+        metadata_path = Path(command[command.index("--sonar-scanner-metadata-filepath") + 1])
+        metadata_path.write_text("ceTaskUrl=http://localhost:9000/api/ce/task?id=mine\n", encoding="utf-8")
+        return MagicMock(returncode=0, stderr="")
+
+    with (
+        patch("sonar.sonar_get"),
+        patch("sonar.Path.is_file", return_value=True),
+        patch("sonar.subprocess.run", side_effect=scanner)
+    ):
+        task_url = run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
+
+    assert task_url.endswith("id=mine")

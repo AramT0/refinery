@@ -63,3 +63,22 @@ def delete_review(review_id):
     # shortcut: reviews that are never applied stay in the data folder; add
     # an expiry if the folder grows noticeably.
     get_review_path(review_id).unlink(missing_ok=True)
+
+def mark_review_applied(review_id, result):
+    """
+    Remembers that a review's changes were written, with their result,
+    before anything optional runs after them (TX-04). Applying the same
+    review_id again then returns this result instead of writing again.
+    """
+
+    review_path = get_review_path(review_id)
+    content = json.loads(review_path.read_text(encoding="utf-8"))
+    content["applied_result"] = result
+
+    temporary_path = review_path.with_name(f".{review_path.name}.{secrets.token_hex(8)}.tmp")
+
+    try:
+        temporary_path.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+        os.replace(temporary_path, review_path)
+    finally:
+        temporary_path.unlink(missing_ok=True)

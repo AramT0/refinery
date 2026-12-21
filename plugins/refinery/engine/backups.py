@@ -14,8 +14,11 @@ from datetime import datetime
 from pathlib import Path
 from file_manager import (
     MANIFEST_NAME,
+    calculate_file_hash,
     create_backup_set,
     get_backup_root,
+    read_backup_manifest,
+    record_created_files,
     resolve_project_path,
     restore_backup_set
 )
@@ -66,12 +69,27 @@ def restore_backup(project_root, backup_id):
     backup_root, backup_path = resolve_backup(project_root, backup_id)
     root_path = Path(project_root).resolve()
 
-    files = sorted(read_manifest(backup_path)["files"])
+    manifest = read_backup_manifest(backup_path)
+    files = sorted(manifest["files"])
     existing = [path for path in files if resolve_project_path(root_path, path).is_file()]
+    # Files the restore removes again (see restore_backup_set) are backed
+    # up too, so undoing the restore brings them back.
+    removable = [
+        path for path in manifest.get("created", {})
+        if path not in manifest["files"] and resolve_project_path(root_path, path).is_file()
+    ]
 
-    safety_backup = create_backup_set(root_path, existing) if existing else None
+    # Always made, even when no file exists yet: undoing the restore must
+    # remove the files it creates (TX-07).
+    safety_backup = create_backup_set(root_path, existing + removable)
 
-    restore_backup_set(backup_path, root_path)
+    result = restore_backup_set(backup_path, root_path)
+
+    created = {
+        path: calculate_file_hash(resolve_project_path(root_path, path))
+        for path in files if path not in existing
+    }
+    record_created_files(safety_backup, created)
 
     logger.info("Backup restored: %s | Files: %s", backup_id, files)
 
@@ -79,6 +97,9 @@ def restore_backup(project_root, backup_id):
         "status": "restored",
         "backup_id": backup_id,
         "restored_files": files,
+        "removed_files": result["removed"],
+        # Created by the change, but edited since: never removed.
+        "kept_files": result["kept"],
         # The state before the restore, so the restore can be undone.
-        "safety_backup_id": Path(safety_backup).relative_to(backup_root).as_posix() if safety_backup else None
+        "safety_backup_id": Path(safety_backup).relative_to(backup_root).as_posix()
     }
