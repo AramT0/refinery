@@ -303,10 +303,13 @@ def get_sonar_issues(base_url, project_key, api_timeout):
     headers = {"Authorization": f"Bearer {token}"}
 
     issues = []
+    seen_keys = set()
     page = 1
 
-    # The API returns at most ISSUES_PAGE_SIZE issues per request,
-    # so the pages are requested until all issues are collected.
+    # The API returns at most ISSUES_PAGE_SIZE issues per request, so the
+    # pages are requested until all issues are collected. A list that is
+    # not provably complete is an error, never a result: one missing
+    # issue could be the only one in a changed file (BUG-01).
     while True:
         params = {
             "componentKeys": project_key,
@@ -318,22 +321,45 @@ def get_sonar_issues(base_url, project_key, api_timeout):
         response = sonar_get(url, headers, api_timeout, params)
 
         data = response.json()
-        page_issues = data["issues"]
-        issues.extend(page_issues)
+        page_issues = data.get("issues")
+        total = (data.get("paging") or {}).get("total")
 
-        total = data.get("paging", {}).get("total", len(issues))
-
-        if not page_issues or len(issues) >= total:
-            break
+        if not isinstance(page_issues, list) or not isinstance(total, int):
+            raise RuntimeError(
+                "SonarQube's issue list has no issues or no total count, so it cannot be "
+                "shown to be complete. Check the SonarQube server version, then try again."
+            )
 
         # SonarQube does not return results beyond the first 10,000 issues.
-        if page * ISSUES_PAGE_SIZE >= MAX_ISSUES:
-            logger.warning(
-                "Issue limit reached. Retrieved %s of %s issues.",
-                len(issues),
-                total
+        if total > MAX_ISSUES:
+            raise RuntimeError(
+                f"SonarQube reports {total} issues, more than the {MAX_ISSUES} it can list. "
+                "Narrow the analysis with the exclude setting, then try again."
             )
+
+        new_issues = 0
+
+        for issue in page_issues:
+            key = issue.get("key")
+
+            if key is not None and key in seen_keys:
+                continue
+
+            if key is not None:
+                seen_keys.add(key)
+
+            issues.append(issue)
+            new_issues += 1
+
+        if len(issues) >= total:
             break
+
+        if new_issues == 0:
+            raise RuntimeError(
+                f"SonarQube listed {len(issues)} of {total} issues and then stopped "
+                "(an empty or repeated page). The issues may have changed during the "
+                "request; run the analysis again."
+            )
 
         page += 1
 

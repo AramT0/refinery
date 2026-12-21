@@ -1,19 +1,26 @@
 import json
 import os
 import pytest
-from run_lock import ProjectBusyError, get_lock_path, is_process_running, project_lock
+import subprocess
+import sys
+import threading
+from run_lock import ProjectBusyError, get_lock_path, get_holder_path, is_process_running, project_lock
 
 def test_lock_released_after_run(tmp_path):
     with project_lock(tmp_path, "analysis"):
-        assert get_lock_path(tmp_path).exists()
+        assert json.loads(get_holder_path(tmp_path).read_text(encoding="utf-8"))["operation"] == "analysis"
 
-    assert not get_lock_path(tmp_path).exists()
+    assert not get_holder_path(tmp_path).exists()
+
+    with project_lock(tmp_path, "analysis"):
+        pass
 
 def test_lock_released_after_error(tmp_path):
     with pytest.raises(KeyError), project_lock(tmp_path, "analysis"):
         raise KeyError("boom")
 
-    assert not get_lock_path(tmp_path).exists()
+    with project_lock(tmp_path, "analysis"):
+        pass
 
 def test_second_run_refused(tmp_path):
     with project_lock(tmp_path, "improvement"):
@@ -31,22 +38,84 @@ def test_other_projects_not_blocked(tmp_path):
     with project_lock(tmp_path / "a", "improvement"), project_lock(tmp_path / "b", "improvement"):
         pass
 
-def test_stale_lock_taken_over(tmp_path):
+def test_files_left_by_a_crash_do_not_block(tmp_path):
+    # An old lock file (also one of the earlier format) and a holder
+    # file of a process that is gone are not locks.
     lock_path = get_lock_path(tmp_path)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    # A process id that is not running.
     lock_path.write_text(json.dumps({"pid": 2**22 + 12345, "operation": "improvement"}), encoding="utf-8")
+    get_holder_path(tmp_path).write_text("not json", encoding="utf-8")
 
     with project_lock(tmp_path, "analysis"):
-        assert json.loads(lock_path.read_text(encoding="utf-8"))["pid"] == os.getpid()
+        assert json.loads(get_holder_path(tmp_path).read_text(encoding="utf-8"))["pid"] == os.getpid()
 
-def test_unreadable_lock_taken_over(tmp_path):
-    lock_path = get_lock_path(tmp_path)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path.write_text("not json", encoding="utf-8")
+def test_only_one_of_many_threads_holds_the_lock(tmp_path):
+    # TX-01: no two runs ever hold the lock together.
+    start = threading.Barrier(8)
+    inside = []
+    most_inside = []
+    lock = threading.Lock()
 
-    with project_lock(tmp_path, "analysis"):
-        pass
+    def run():
+        start.wait()
+        try:
+            with project_lock(tmp_path, "analysis"):
+                with lock:
+                    inside.append(1)
+                    most_inside.append(len(inside))
+                threading.Event().wait(0.05)
+                with lock:
+                    inside.pop()
+        except ProjectBusyError:
+            pass
+
+    threads = [threading.Thread(target=run) for _ in range(8)]
+
+    for thread in threads:
+        thread.start()
+
+    for thread in threads:
+        thread.join()
+
+    assert most_inside and max(most_inside) == 1
+
+HOLD_LOCK = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from run_lock import project_lock
+with project_lock(sys.argv[2], "improvement"):
+    print("locked", flush=True)
+    time.sleep(60)
+"""
+
+def test_lock_of_a_killed_process_is_free(tmp_path):
+    engine = os.path.dirname(sys.modules["run_lock"].__file__)
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLD_LOCK, engine, str(tmp_path)],
+        stdout=subprocess.PIPE, text=True
+    )
+
+    try:
+        assert holder.stdout.readline().strip() == "locked"
+
+        with pytest.raises(ProjectBusyError, match="already working"):
+            with project_lock(tmp_path, "analysis"):
+                pass
+    finally:
+        holder.kill()
+        holder.wait()
+        holder.stdout.close()
+
+    # The holder file stays behind after a kill, but the lock is gone.
+    # Windows releases a killed process's locks shortly after it ends.
+    for _ in range(50):
+        try:
+            with project_lock(tmp_path, "analysis"):
+                return
+        except ProjectBusyError:
+            threading.Event().wait(0.1)
+
+    pytest.fail("The lock of the killed process was not released within 5 seconds.")
 
 def test_process_check():
     assert is_process_running(os.getpid())

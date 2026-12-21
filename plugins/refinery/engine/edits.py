@@ -18,9 +18,14 @@ complete candidate file from the edits, so every later check (syntax,
 API, comments, tests, re-analysis) still sees the whole file.
 """
 
+import re
 from file_manager import match_line_endings
 
 NO_CHANGES = "NO_CHANGES"
+
+# A line outside the blocks that starts like a tag, e.g. "<serch>" or
+# "</replce>": a misspelled block, never prose to skip (BUG-07).
+TAG_LINE = re.compile(r"^</?[A-Za-z_][\w-]*>")
 
 class EditFormatError(ValueError):
     pass
@@ -30,12 +35,18 @@ def parse_edits(answer):
     Returns a list of (search_lines, replace_lines). Text outside the
     blocks is ignored; <edit> and </edit> are optional wrappers.
     Raises EditFormatError for an answer that is neither edits nor
-    NO_CHANGES.
+    NO_CHANGES, and for an answer of which only a part could be used:
+    a misspelled or unknown tag, an <edit> without exactly one
+    search/replace pair, or NO_CHANGES next to edits (BUG-07). A part of
+    a fix is never applied as if it were the whole fix.
     """
 
     edits = []
     search = replace = None
     section = None
+    # len(edits) when the current <edit> wrapper opened, else None.
+    open_edit = None
+    no_changes_line = False
 
     for line in answer.replace("\r\n", "\n").split("\n"):
         tag = line.strip()
@@ -46,8 +57,22 @@ def parse_edits(answer):
             if opened is None:
                 if tag in ("</search>", "</replace>"):
                     raise EditFormatError(f"{tag} without its opening tag")
-                if tag == "</edit>" and search is not None:
-                    raise EditFormatError("an edit without a replace")
+
+                if tag == "<edit>":
+                    if open_edit is not None or search is not None:
+                        raise EditFormatError("an <edit> inside another edit")
+                    open_edit = len(edits)
+                elif tag == "</edit>":
+                    if search is not None:
+                        raise EditFormatError("an edit without a replace")
+                    if open_edit is not None and len(edits) != open_edit + 1:
+                        raise EditFormatError("an <edit> without exactly one search and replace")
+                    open_edit = None
+                elif tag == NO_CHANGES:
+                    no_changes_line = True
+                elif TAG_LINE.match(tag):
+                    raise EditFormatError(f"an unknown tag: {tag[:40]}")
+
                 continue
 
             if opened == "search":
@@ -86,11 +111,14 @@ def parse_edits(answer):
         else:
             (search if section == "search" else replace).append(line)
 
-    if section is not None or search is not None:
+    if section is not None or search is not None or open_edit is not None:
         raise EditFormatError("an unclosed edit")
 
     if not edits and answer.strip() != NO_CHANGES:
         raise EditFormatError("no edits")
+
+    if edits and no_changes_line:
+        raise EditFormatError("NO_CHANGES next to edits")
 
     if any(not "".join(search).strip() for search, _ in edits):
         raise EditFormatError("an empty search")

@@ -17,7 +17,7 @@ from file_manager import (
 )
 from analysis import run_project_analysis, scan_project, without_file_limit
 from sandbox import run_project_tests, run_project_baseline, with_known_failures, collect_test_files
-from improvement import check_candidate, apply_project_changes
+from improvement import check_candidate, apply_project_changes, find_removed_protected_comments
 
 logger = logging.getLogger(__name__)
 
@@ -220,8 +220,10 @@ def apply_change_set(changes, generated_tests, project_key, project_root):
     for change in changes:
         path = change["path"]
 
+        source_code = read_source_code(resolve_project_path(project_root, path))
+
         candidate_code, reason = check_candidate(
-            read_source_code(resolve_project_path(project_root, path)),
+            source_code,
             change["proposed_code"],
             path,
             graph
@@ -229,6 +231,16 @@ def apply_change_set(changes, generated_tests, project_key, project_root):
 
         if reason is not None:
             return rejected_result("invalid_proposal", f"{path}: {reason}")
+
+        # The same header and license protection as when the change was
+        # made (BUG-06): a saved proposal is never trusted on its own.
+        removed = find_removed_protected_comments(source_code, candidate_code)
+
+        if removed:
+            return rejected_result(
+                "invalid_proposal",
+                f"{path}: comments_removed: " + "; ".join(removed[:3])
+            )
 
         candidates[path] = candidate_code
 

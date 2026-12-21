@@ -5,6 +5,7 @@ improve_code runs the same workflow for a single file of the project.
 """
 
 import io
+import re
 import logging
 import tokenize
 from collections import Counter
@@ -137,7 +138,8 @@ def was_left_unfixed(path, report, attempted_issues):
     return remaining <= issue_keys(attempted_issues[path])
 
 def select_target_files(
-    report, graph, config, project_root=None, only=None, attempted_issues=None, followed_up=None
+    report, graph, config, project_root=None, only=None, attempted_issues=None, followed_up=None,
+    unavailable=()
 ):
     """
     Chooses the failing files to improve in this attempt, lowest score
@@ -146,6 +148,8 @@ def select_target_files(
     attempted_issues: path -> the issues sent with a change that was
     applied (or answered unchanged) in an earlier attempt of this run.
     followed_up: files that already had their one follow-up try.
+    unavailable: files whose tests could not be generated in this run;
+    they do not count against max_files_per_run (TX-08).
     """
 
     attempted_issues = attempted_issues or {}
@@ -168,6 +172,8 @@ def select_target_files(
             skipped[path] = "file_too_large"
         elif was_left_unfixed(path, report, attempted_issues) and path in followed_up:
             skipped[path] = "left_unfixed"
+        elif path in unavailable:
+            skipped[path] = "test_generation_failed"
         elif len(targets) >= config["max_files_per_run"]:
             skipped[path] = "max_files_per_run"
         else:
@@ -407,26 +413,104 @@ def get_comments(source_code):
     except (tokenize.TokenError, SyntaxError):
         return []
 
+# Comments that are never removed without the user's review: a file's
+# header (shebang, encoding, license) and any license or copyright note.
+LICENSE_WORDS = re.compile(r"copyright|licen[cs]e|spdx-license|\(c\)", re.IGNORECASE)
+
+def get_header_end(source_code):
+    """The line of the first code token: comments above it are the file's header."""
+
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(source_code).readline):
+            if token.type not in (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.ENCODING):
+                return token.start[0]
+    except (tokenize.TokenError, SyntaxError):
+        return 1
+
+    return len(source_code.splitlines()) + 1
+
+def get_comment_block(source_code, line):
+    """
+    The lines of the run of comment-only lines around line, e.g. one
+    block of commented-out code (S125), whose issue names its first line.
+    """
+
+    lines = source_code.splitlines()
+
+    def is_comment_line(number):
+        return 1 <= number <= len(lines) and lines[number - 1].lstrip().startswith("#")
+
+    if not is_comment_line(line):
+        return set()
+
+    start = end = line
+
+    while is_comment_line(start - 1):
+        start -= 1
+
+    while is_comment_line(end + 1):
+        end += 1
+
+    return set(range(start, end + 1))
+
+def is_protected_comment(line, text, header_end):
+    return line < header_end or bool(LICENSE_WORDS.search(text))
+
 def find_removed_comments(source_code, candidate_code, issues):
     """
     Comments of the original that the candidate drops. Tests and SonarQube
     never see comments, so a dropped license header would otherwise be
     applied unnoticed. A comment next to a reported issue may go (e.g. a
-    TODO the issue is about), and so may any comment when the file has
-    commented-out code to remove (S125), whose block spans many lines.
+    TODO the issue is about), and so may the comment block that holds
+    commented-out code (S125), but never the file's header or a license
+    or copyright note (BUG-06).
     """
 
-    if any(issue["rule"] == "python:S125" for issue in issues):
-        return []
-
+    header_end = get_header_end(source_code)
     issue_lines = [issue["line"] for issue in issues if issue.get("line")]
+    commented_code = set()
+
+    for issue in issues:
+        if issue.get("rule") == "python:S125" and issue.get("line"):
+            commented_code |= get_comment_block(source_code, issue["line"])
+
+    def may_go(line, text):
+        if LICENSE_WORDS.search(text):
+            return False
+
+        if line < header_end:
+            # A header comment goes only when an issue names it: it is
+            # the commented-out code, or the issue is on its own line
+            # (e.g. a TODO), never because an issue is next to it.
+            return line in commented_code or line in issue_lines
+
+        return line in commented_code or any(abs(line - issue_line) <= 1 for issue_line in issue_lines)
+
+    return removed_comments(source_code, candidate_code, may_go)
+
+def find_removed_protected_comments(source_code, candidate_code):
+    """
+    The header and license comments the candidate drops. Checked again
+    when an approved change set is applied, where the issues that
+    allowed other comments to go are no longer known.
+    """
+
+    header_end = get_header_end(source_code)
+
+    return removed_comments(
+        source_code,
+        candidate_code,
+        lambda line, text: not is_protected_comment(line, text, header_end)
+    )
+
+def removed_comments(source_code, candidate_code, may_go):
     remaining = Counter(text for _, text in get_comments(candidate_code))
     removed = []
 
     for line, text in get_comments(source_code):
         if remaining[text] > 0:
             remaining[text] -= 1
-        elif not any(abs(line - issue_line) <= 1 for issue_line in issue_lines):
+        elif not may_go(line, text):
             removed.append(text)
 
     return removed
@@ -733,6 +817,36 @@ def prepare_attempt_targets(project_root, project_files, graph, targets, config,
 
     return ready_targets
 
+def choose_attempt_targets(
+    project_root, project_files, report, graph, config, details,
+    generated_tests, only, attempted_issues, followed_up
+):
+    """
+    The targets of the next attempt. When tests cannot be generated for
+    a chosen file, the next failing files take its place (TX-08), until
+    the attempt is full or more than max_files_per_run files failed test
+    generation, which bounds the extra Claude calls.
+    """
+
+    generation_failures = 0
+
+    while True:
+        unavailable = {path for path, test in generated_tests.items() if test is None}
+
+        targets, details["skipped"] = select_target_files(
+            report, graph, config, project_root, only, attempted_issues, followed_up, unavailable
+        )
+
+        ready = prepare_attempt_targets(
+            project_root, project_files, graph, targets, config, details, generated_tests
+        )
+
+        failed_now = len(targets) - len(ready)
+        generation_failures += failed_now
+
+        if failed_now == 0 or generation_failures > config["max_files_per_run"]:
+            return ready
+
 def improve_project(project_root, project_key, only=None):
     """
     Improves every failing source file of a project, or with only (a
@@ -844,18 +958,9 @@ def improve_project(project_root, project_key, only=None):
     test_outputs = {}
 
     while not is_done(report) and details["attempt"] < config["max_attempts"]:
-        targets, details["skipped"] = select_target_files(
-            report, graph, config, project_root, only, attempted_issues, followed_up
-        )
-
-        targets = prepare_attempt_targets(
-            project_root,
-            project_files,
-            graph,
-            targets,
-            config,
-            details,
-            generated_tests
+        targets = choose_attempt_targets(
+            project_root, project_files, report, graph, config, details,
+            generated_tests, only, attempted_issues, followed_up
         )
 
         if not targets:

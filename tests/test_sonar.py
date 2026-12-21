@@ -265,3 +265,52 @@ def test_scan_waits_for_a_running_scan(project, data_dir, monkeypatch):
 
     mock_run.assert_not_called()
     assert lock_path.read_text(encoding="utf-8") == "12345"
+
+
+# ---------------------------------------------------------------------
+# An incomplete issue list is an error, never a result (BUG-01)
+# ---------------------------------------------------------------------
+
+def page_of(start, count):
+    return [{"key": str(number)} for number in range(start, start + count)]
+
+@pytest.mark.parametrize("pages, message", [
+    # More issues than SonarQube can list.
+    ([create_response(page_of(0, 500), 10001)], "more than the 10000"),
+    # An empty page before the total is reached.
+    ([create_response(page_of(0, 500), 501), create_response([], 501)], "500 of 501"),
+    # The same page again.
+    ([create_response(page_of(0, 500), 501), create_response(page_of(0, 500), 501)], "500 of 501"),
+    # No total count.
+    ([MagicMock(**{"json.return_value": {"issues": []}})], "no total count"),
+])
+def test_incomplete_issue_list_raises(pages, message):
+    with (
+        patch("sonar.requests.get", side_effect=pages),
+        pytest.raises(RuntimeError, match=message)
+    ):
+        get_sonar_issues("http://localhost:9000", "shop", 10)
+
+@pytest.mark.parametrize("total", [0, 499, 500, 501, 10000])
+def test_complete_issue_lists(total):
+    pages = [
+        create_response(page_of(start, min(500, total - start)), total)
+        for start in range(0, max(total, 1), 500)
+    ]
+
+    with patch("sonar.requests.get", side_effect=pages):
+        issues = get_sonar_issues("http://localhost:9000", "shop", 10)
+
+    assert len(issues) == total
+    assert len({issue["key"] for issue in issues}) == total
+
+def test_issue_repeated_across_pages_counted_once():
+    pages = [
+        create_response(page_of(0, 500), 501),
+        create_response(page_of(499, 2), 501)
+    ]
+
+    with patch("sonar.requests.get", side_effect=pages):
+        issues = get_sonar_issues("http://localhost:9000", "shop", 10)
+
+    assert [issue["key"] for issue in issues] == [str(number) for number in range(501)]
