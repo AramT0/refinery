@@ -208,7 +208,7 @@ def test_failed_command_keeps_its_output(tmp_path):
     assert raised.value.returncode == 1
     assert "bad" in raised.value.stderr
 
-def test_the_users_hooks_do_not_run(tmp_path):
+def test_the_users_hooks_and_output_style_stay_out(tmp_path):
     # Hooks of the user's plugins would add their own text to every request.
     # Through a real program, because the setting holds quotes.
     (tmp_path / "show.py").write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
@@ -224,7 +224,7 @@ def test_the_users_hooks_do_not_run(tmp_path):
     with patch("services.claude.find_claude", return_value=str(program)):
         arguments = json.loads(call_llm("prompt", 30))
 
-    assert json.loads(arguments[arguments.index("--settings") + 1]) == {"disableAllHooks": True}
+    assert json.loads(arguments[arguments.index("--settings") + 1]) == {"disableAllHooks": True, "outputStyle": "default"}
 
 def test_issues_are_listed_briefly():
     issues = [

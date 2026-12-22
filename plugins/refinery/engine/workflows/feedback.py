@@ -12,6 +12,9 @@ REJECTION_FEEDBACK = {
         "The answer was not in the edit format. Answer only with <edit> blocks, "
         "or only NO_CHANGES."
     ),
+    "hidden_code_changed": (
+        "The answer changed a line that stands for code that was not shown. Now the whole file is shown."
+    ),
     # An unchanged file is not retried (see improve_project).
     "unchanged": None,
     "tests_failed": "The project's tests failed with the changed file. Keep the behavior exactly the same.",

@@ -30,26 +30,42 @@ def describe_previous_attempt(feedback):
         "</previous_attempt>\n\n"
     )
 
-def describe_issue(issue):
+EXCERPT_RULES = (
+    "Only parts of the file are shown. A line such as \"[... lines 40-160 are left out ...]\" stands for code "
+    "you do not see: never copy or change such a line. The hidden code may use everything that is defined in this "
+    "file, so keep every name and signature. Leave an issue unfixed when its fix depends on hidden code.\n"
+)
+
+def describe_issue(issue, blocks):
     """
-    One line for Claude. Severity, links and times are left out: in tests on
+    One line for Claude. blocks: see services.excerpt.Excerpt. Severity, links and times are left out: in tests on
     real projects they only cost tokens and did not change the fixes.
     """
 
     place = f"line {issue['line']}" if issue.get("line") else "whole file"
 
+    if issue.get("line") in blocks:
+        place += f', in "{blocks[issue["line"]].strip()}"'
+
     return f"- {place}, {issue['rule']}: {' '.join((issue.get('message') or '').split())}"
 
-def create_project_fix_prompt(file_path, source_code, issues, context, feedback=None, empty_values="null", rules=""):
+def create_project_fix_prompt(file_path, source_code, issues, context, feedback=None, empty_values="null", rules="", excerpt=None):
     """
     Prompt for one file of a project. context (see
     candidates.build_file_context) describes the project modules this
     file uses and the names other files use from it. feedback says why
     the previous answer for this file was rejected. empty_values and rules
     come from the file's language (see languages.base.FixChecker).
+    excerpt: what to show instead of source_code (services.excerpt.Excerpt).
     """
 
-    issue_list = "\n".join(map(describe_issue, issues))
+    blocks = {}
+
+    if excerpt is not None:
+        source_code, blocks = excerpt.text, excerpt.blocks
+        rules += EXCERPT_RULES
+
+    issue_list = "\n".join(describe_issue(issue, blocks) for issue in issues)
 
     prompt = (
         f"File to fix: {file_path}\n"

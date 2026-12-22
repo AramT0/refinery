@@ -15,15 +15,16 @@ SYSTEM_PROMPT = f"You are used by an automated pipeline. {DATA_RULE}Return only 
 
 # The inner Claude CLI call is isolated from the user's environment:
 # no built-in tools, no MCP servers, no skills or slash commands,
-# no hooks (those of the user's plugins would add their own text to every
-# request), no saved session and a minimal system prompt.
+# no hooks and no output style (the user's own would add their text to every
+# request and ask for explanations), no saved session and a minimal system
+# prompt.
 CLAUDE_ARGUMENTS = [
     "-p",
     "--tools", "",
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--no-session-persistence",
-    "--settings", '{"disableAllHooks":true}'
+    "--settings", '{"disableAllHooks":true,"outputStyle":"default"}'
 ]
 
 # The opening line of a Markdown code fence: ``` and an optional language.

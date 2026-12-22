@@ -5,7 +5,8 @@ Asks Claude for a fix of one file, and tests the proposed fixes.
 import logging
 from core.services import AssistantError
 from services.edits import apply_edits
-from services.file_manager import read_project_file
+from services.excerpt import make_excerpt, restore_excerpt
+from services.file_manager import match_line_endings, read_project_file
 from services.prompts import create_project_fix_prompt, get_editor_prompt
 from languages import find_language, join_names
 from project.test_runs import run_project_tests_with_output
@@ -49,14 +50,19 @@ def create_candidate(project_root, path, report, graph, config, assistant, feedb
         config["max_context_chars"]
     )
 
+    issues = report["files"][path]["issues"]
+    # A retry gets the whole file: the hidden code may be what was missing.
+    excerpt = None if feedback else make_excerpt(source_code, [issue.get("line") for issue in issues])
+
     prompt = create_project_fix_prompt(
         path,
         source_code,
-        report["files"][path]["issues"],
+        issues,
         context,
         feedback,
         language.fix_checker.empty_values,
-        language.fix_checker.prompt_rules
+        language.fix_checker.prompt_rules,
+        excerpt
     )
 
     try:
@@ -71,7 +77,15 @@ def create_candidate(project_root, path, report, graph, config, assistant, feedb
 
     # The answer holds only the edits; the whole candidate file is built
     # here, so the checks below see it as before.
-    candidate_code, reason = apply_edits(source_code, answer)
+    candidate_code, reason = apply_edits(excerpt.text if excerpt else source_code, answer)
+
+    if excerpt and reason is None:
+        candidate_code = restore_excerpt(excerpt, candidate_code)
+
+        if candidate_code is None:
+            reason = "hidden_code_changed"
+        else:
+            candidate_code = match_line_endings(candidate_code, source_code)
 
     if reason is not None:
         # The start of the answer shows how the format went wrong.
