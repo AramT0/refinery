@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.6.1 (2026-12-22)
 
 The fixes of an audit of 4.6.0.
 
