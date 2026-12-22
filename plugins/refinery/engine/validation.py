@@ -8,6 +8,7 @@ import logging
 import re
 import warnings
 from pathlib import Path
+from languages import is_script
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +107,9 @@ def validate_test_code(test_code, module_name=None):
 # MCP tool argument validation
 # ---------------------------------------------------------------------
 
-def validate_file_path(file_path: str, project_root: Path) -> Path:
+def validate_file_path(file_path: str, project_root: Path, analyze_only=False) -> Path:
+    """analyze_only: also accept languages the engine can analyze but not change."""
+
     path = Path(file_path)
 
     if not path.is_absolute():
@@ -128,10 +131,19 @@ def validate_file_path(file_path: str, project_root: Path) -> Path:
             f"Path is not a file: {file_path}"
         )
 
+    if is_script(resolved_path.name):
+        if analyze_only:
+            return resolved_path
+
+        raise ValueError(
+            f"JavaScript and TypeScript files can be analyzed, but not improved yet: {resolved_path.name}"
+        )
+
     # Like the project scan: Python itself does not import "OTHER.PY".
     if resolved_path.suffix != ".py":
         raise ValueError(
-            f"Only Python files with the lowercase extension .py are supported: {resolved_path.name}"
+            "Only Python (.py), JavaScript and TypeScript files with a lowercase extension "
+            f"are supported: {resolved_path.name}"
         )
 
     return resolved_path

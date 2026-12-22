@@ -1,6 +1,15 @@
 # Multi-language support: design proposal
 
-**Status:** proposal, not started. **Basis:** release 2.7.0 (tag `v2.7.0`). **Written:** 6 December 2026.
+**Status:** agreed on 22 December 2026, in this order. Where the text below differs, this list counts.
+
+1. **4.0: analysis of JavaScript and TypeScript, nothing else.** Improvement refuses these files.
+2. **Mixed projects are analyzed in one run,** with a score per language and one for the project (instead of the `language` argument in 4.3).
+3. **No overall score when a file could not be analyzed.** The report names the missing files and the reason.
+4. **The refactor (stage 1) waits** until improvement for JavaScript and TypeScript needs it. 4.0 only adds `languages.py`; the Python code stays where it is.
+5. **Next: improvement for JavaScript and TypeScript** (stage 3). At first every change needs approval.
+6. **Other languages after that,** one at a time.
+
+**Original proposal:** not started at the time. **Basis:** release 2.7.0 (tag `v2.7.0`). **Written:** 6 December 2026.
 
 Refinery analyzes and improves Python code only. This document describes how it could support other languages, what would change in the engine, and in which order to do it. Nothing here is built yet.
 

@@ -164,7 +164,8 @@ def test_analyze_project_success(tmp_path):
         project_root,
         "mcp-project-test",
         {},
-        {}
+        {},
+        include_scripts=True
     )
 
 

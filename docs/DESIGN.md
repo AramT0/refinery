@@ -20,7 +20,7 @@ The v1.0 tools (`analyze_code`, `improve_code`, `apply_approved_code`) stay as t
 
 | Topic | Decision |
 |---|---|
-| Scope | Every `.py` file under `project_root`, except excluded folders |
+| Scope | Every `.py` file under `project_root`, except excluded folders. Since 4.0 the analysis also covers JavaScript and TypeScript (`languages.py`); everything else in this document is about Python. |
 | Applying | All or nothing: one hash manifest, one backup set, one rollback for everything |
 | Pace | Stage by stage; each stage is its own commit and is approved separately |
 

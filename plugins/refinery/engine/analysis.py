@@ -11,8 +11,15 @@ from file_manager import read_source_code, SourceEncodingError
 from progress import report_progress
 from project_scanner import discover_project_files, why_file_is_out_of_scope
 from dependency_graph import build_dependency_graph
+from languages import find_script_files, is_script, why_script_is_skipped, ScriptFiles
 from scoring import score_file
-from report_details import add_file_details, add_project_details, render_report, STATUS_ORDER
+from report_details import (
+    add_file_details,
+    add_language_details,
+    add_project_details,
+    render_report,
+    STATUS_ORDER
+)
 from reporting import (
     save_report,
     create_project_report,
@@ -32,6 +39,38 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------
 # Single file analysis
 # ---------------------------------------------------------------------
+
+# SonarQube indexes every file it is given, but counts the lines of code
+# only in files it really analyzed.
+NOT_ANALYZED = (
+    "SonarQube did not analyze it: the file has a syntax error, looks like bundled code, "
+    "is too large, or the server has no analyzer for the language."
+)
+UNCONFIRMED = "SonarQube did not confirm which JavaScript and TypeScript files it analyzed."
+
+def find_unanalyzed_scripts(project_root, paths, details):
+    """
+    Returns (unanalyzed, problem). unanalyzed: path → why, for JavaScript
+    and TypeScript files. The engine cannot parse these languages itself,
+    so without SonarQube's measures nothing is known (problem says why).
+    """
+
+    if not paths:
+        return {}, None
+
+    if not details["files"]:
+        return {}, " ".join(part for part in (UNCONFIRMED, details["ratings_problem"]) if part)
+
+    unanalyzed = {}
+
+    for path in paths:
+        measures = (details["files"].get(path) or {}).get("measures") or {}
+
+        # An empty file has nothing to analyze.
+        if measures.get("lines_of_code") is None and (Path(project_root) / path).read_bytes().strip():
+            unanalyzed[path] = NOT_ANALYZED
+
+    return unanalyzed, None
 
 def find_parse_error(source_file_path):
     """Why Python cannot read or parse the file, or None when it can."""
@@ -63,6 +102,13 @@ def run_analysis(
             "Remove it from the exclude setting to analyze it."
         )
 
+    relative_path = Path(source_file_path).resolve().relative_to(Path(project_root).resolve()).as_posix()
+    script = is_script(relative_path)
+    skipped = why_script_is_skipped(project_root, relative_path) if script else None
+
+    if skipped:
+        raise ValueError(f"{source_file_path} is not analyzed because {skipped}.")
+
     base_url = properties["sonar.host.url"]
 
     task_url = run_sonar_scan(
@@ -85,6 +131,9 @@ def run_analysis(
         config["api_timeout"]
     )
 
+    details = get_sonar_details(
+        base_url, project_key, [issue["rule"] for issue in issues], config["api_timeout"]
+    )
     final_report = {
         **score_file(issues, config["severity_weights"], config["threshold"]),
         "threshold": config["threshold"],
@@ -93,24 +142,25 @@ def run_analysis(
 
     # As in score_project_files: SonarQube reports no issues for a file it
     # cannot parse, so its score of 100 must not pass.
-    parse_error = find_parse_error(source_file_path)
+    if script:
+        unanalyzed, coverage_problem = find_unanalyzed_scripts(project_root, [relative_path], details)
+        parse_error = unanalyzed.get(relative_path)
+        final_report["coverage_problem"] = coverage_problem
+    else:
+        parse_error = find_parse_error(source_file_path)
 
     if parse_error:
         final_report["parse_error"] = True
         final_report["parse_error_reason"] = parse_error
         final_report["passed"] = False
 
-    relative_path = Path(source_file_path).resolve().relative_to(Path(project_root).resolve()).as_posix()
-    details = get_sonar_details(
-        base_url, project_key, [issue["rule"] for issue in issues], config["api_timeout"]
-    )
     final_report = {
         **add_file_details(
             final_report, issues, details, relative_path,
             project_root, base_url, project_key, config["threshold"]
         ),
         "sonar_ratings_problem": (
-            "The file could not be read as Python, so there is nothing to rate."
+            "The file could not be analyzed, so there is nothing to rate."
             if final_report.get("parse_error") else details["ratings_problem"]
         ),
         "rules": details["rules"]
@@ -150,6 +200,7 @@ def as_project_report(path, file_report, details):
         "status_counts": {status: int(status == file_report["status"]) for status in STATUS_ORDER},
         "sonar_ratings": file_report["sonar_ratings"],
         "sonar_ratings_problem": file_report["sonar_ratings_problem"],
+        "coverage_problem": file_report.get("coverage_problem"),
         "sonar_quality_gate": details["quality_gate"],
         "effort_minutes": file_report["effort_minutes"],
         "files": {path: file_report},
@@ -171,9 +222,9 @@ def without_file_limit(config):
     # a very large repository, narrow it with the exclude setting.
     return {**config, "max_project_files": sys.maxsize}
 
-def scan_project(project_root, config):
+def scan_project(project_root, config, python_required=True):
     """
-    Discovers the project files and builds the dependency graph.
+    Discovers the project's Python files and builds the dependency graph.
     Returns (project_files, graph).
     """
 
@@ -183,9 +234,10 @@ def scan_project(project_root, config):
         config.get("exclude", [])
     )
 
-    if not project_files.source_files:
+    if python_required and not project_files.source_files:
         raise ValueError(
-            f"No Python source files found in project: {project_root}"
+            f"No Python source files found in project: {project_root}. "
+            "JavaScript and TypeScript files can be analyzed, but not improved yet."
         )
 
     graph = build_dependency_graph(project_root, project_files)
@@ -239,26 +291,43 @@ def run_project_analysis(
     properties,
     config,
     project_files=None,
-    graph=None
+    graph=None,
+    include_scripts=False
 ):
     """
     Analyzes every source file of the project in a single SonarScanner run.
     project_files and graph can be passed in to avoid scanning the project
     again, e.g. after applying changes.
+    include_scripts: also analyze JavaScript and TypeScript. Improvements
+    leave them out, because they judge only the Python files they change.
     """
 
+    scripts = ScriptFiles()
+
+    if include_scripts:
+        scripts = find_script_files(project_root, config["max_project_files"], config.get("exclude", []))
+
     if project_files is None or graph is None:
-        project_files, graph = scan_project(project_root, config)
+        project_files, graph = scan_project(project_root, config, python_required=not include_scripts)
+
+    source_files = project_files.source_files + scripts.source_files
+
+    if not source_files:
+        # Only the reasons of files that could not be scanned are left.
+        raise ValueError(next(
+            iter(scripts.not_analyzed.values()),
+            f"No Python, JavaScript or TypeScript source files found in project: {project_root}"
+        ))
 
     base_url = properties["sonar.host.url"]
 
-    report_progress(f"Running the SonarQube scanner on {len(project_files.source_files)} source file(s).")
+    report_progress(f"Running the SonarQube scanner on {len(source_files)} source file(s).")
     task_url = run_sonar_scan(
-        project_files.source_files,
+        source_files,
         project_key,
         project_root,
         base_url,
-        tests=project_files.test_files
+        tests=project_files.test_files + scripts.test_files
     )
 
     wait_for_analysis(
@@ -274,10 +343,18 @@ def run_project_analysis(
         config["api_timeout"]
     )
 
+    details = get_sonar_details(
+        base_url,
+        project_key,
+        [issue["rule"] for issue in issues if get_issue_file_path(issue, project_key) in set(source_files)],
+        config["api_timeout"]
+    )
+    unanalyzed, coverage_problem = find_unanalyzed_scripts(project_root, scripts.source_files, details)
+
     issues_by_file, unscored_issue_count = group_issues_by_file(
         issues,
         project_key,
-        project_files.source_files
+        [path for path in source_files if path not in unanalyzed]
     )
 
     file_reports = score_project_files(issues_by_file, graph, config)
@@ -289,15 +366,13 @@ def run_project_analysis(
         unscored_issue_count
     )
 
-    details = get_sonar_details(
-        base_url,
-        project_key,
-        [issue["rule"] for file_issues in issues_by_file.values() for issue in file_issues],
-        config["api_timeout"]
-    )
     project_report = add_project_details(
         project_report, issues_by_file, details, project_root, base_url, project_key
     )
+
+    if include_scripts:
+        scripts.not_analyzed.update(unanalyzed)
+        project_report = add_language_details(project_report, scripts, coverage_problem)
 
     report_path = save_project_report(
         project_report,

@@ -17,7 +17,7 @@ In both modes each fix is made with the files it imports and the files that impo
 ## Rules
 
 - Use the refinery MCP server for code improvement.
-- Only improve Python source files.
+- Only improve Python source files. JavaScript and TypeScript can be analyzed with the analyze skill, but not improved yet. When the project has such files, say that they were not checked or changed.
 - In file mode, improve only one source file per request.
 - Do not modify source code directly.
 - Do not generate replacement source code manually.
