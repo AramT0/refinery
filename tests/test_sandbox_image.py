@@ -261,3 +261,52 @@ def test_comment_and_tab_end_a_requirement(tmp_path):
     write(tmp_path, "requirements.txt", "attrs==1 \\\n# note\nsix==1.16.0\t--index-url https://example.com/simple\n")
 
     assert collect_project_requirements(tmp_path) == ["attrs==1", "six==1.16.0"]
+
+@pytest.mark.parametrize("line", [
+    "-r base.txt", "-r base.txt  # shared", "-rbase.txt", "--requirement base.txt", "--requirement=base.txt", "-r\tbase.txt"
+])
+def test_every_way_to_include_a_requirements_file(tmp_path, line):
+    write(tmp_path, "requirements.txt", f"{line}\nsix\n")
+    write(tmp_path, "base.txt", "attrs\n")
+
+    assert collect_project_requirements(tmp_path) == ["attrs", "six"]
+
+# A list that Refinery cannot read: file, content, what the message names.
+UNREAD_LISTS = [
+    ("setup.cfg", "[options]\ninstall_requires =\n    requests\n", "setup.cfg"),
+    ("setup.cfg", "[options.extras_require]\ntest = pytest-mock\n", "setup.cfg"),
+    ("setup.py", "from setuptools import setup\nsetup(install_requires=['requests'])\n", "setup.py"),
+    ("setup.py", "import setuptools\nsetuptools.setup(tests_require=read('x'))\n", "setup.py"),
+    ("requirements/dev.txt", "requests\n", "requirements/dev.txt"),
+    ("pyproject.toml", "[tool.uv]\ndev-dependencies = ['requests']\n", "[tool.uv]"),
+    ("pyproject.toml", "[tool.pdm.dev-dependencies]\ntest = ['requests']\n", "[tool.pdm]"),
+    ("pyproject.toml", "[project]\nname = 'a'\ndynamic = ['version', 'dependencies']\n", "dynamic"),
+]
+
+@pytest.mark.parametrize("path, content, place", UNREAD_LISTS)
+def test_unread_package_list_is_named(tmp_path, path, content, place):
+    write(tmp_path, path, content)
+
+    with pytest.raises(SetupError, match="requirements.txt") as raised:
+        collect_project_requirements(tmp_path)
+
+    assert place in str(raised.value)
+
+    # With a list that can be read, the project has said what it needs.
+    write(tmp_path, "requirements.txt", "requests\n")
+    assert collect_project_requirements(tmp_path) == ["requests"]
+
+@pytest.mark.parametrize("path, content", [
+    ("setup.cfg", "[options]\npackages = find:\n[options.extras_require]\ndocs = sphinx\n"),
+    ("setup.cfg", "no section\n"),
+    ("setup.py", "from setuptools import setup\nsetup(name='a', install_requires=[])\n"),
+    ("setup.py", "not python\n"),
+    ("requirements/dev.txt", "# nothing yet\n"),
+    ("pyproject.toml", "[project]\nname = 'a'\ndynamic = ['version']\n"),
+    ("pyproject.toml", "project = 1\n"),
+    ("pyproject.toml", "[project]\ndependencies = 'requests'\n"),
+])
+def test_project_that_lists_no_packages(tmp_path, path, content):
+    write(tmp_path, path, content)
+
+    assert collect_project_requirements(tmp_path) == []
