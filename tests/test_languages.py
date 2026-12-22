@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import pytest
-from analysis import run_analysis, run_project_analysis
+from workflows.analyze import run_analysis, run_project_analysis
 from languages import get_language
 from languages.javascript.files import is_script_test_file, why_script_is_skipped
 from project_files import find_files, scan_python
@@ -10,7 +10,7 @@ from services.sonar_api import PermissionDenied
 from stand_ins import fake_sonar
 from test_analysis import CONFIG, create_issue
 from test_report_details import ANSWERS, measures, real_details, sonar_answers
-from validation import validate_file_path
+from workflows.validation import validate_file_path
 
 def create(root, *paths, content="x = 1;\n"):
     for path in paths:

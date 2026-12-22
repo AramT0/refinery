@@ -20,7 +20,7 @@ import posixpath
 import re
 import tomllib
 from pathlib import Path
-from config import ENGINE_ROOT
+from core.config import ENGINE_ROOT
 from services.file_manager import resolve_project_path
 from services.sandbox import get_dependency_image_tag
 

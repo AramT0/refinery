@@ -9,7 +9,7 @@ import logging
 import hashlib
 from pathlib import Path
 from datetime import datetime
-from config import get_project_data_dir
+from core.config import get_project_data_dir
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +112,9 @@ def resolve_project_path(project_root, relative_path):
         raise ValueError(f"Path is outside the project directory: {relative_path}")
 
     return file_path
+
+def read_project_file(project_root, relative_path):
+    return read_source_code(resolve_project_path(project_root, relative_path))
 
 def create_manifest(project_root, relative_paths):
     """

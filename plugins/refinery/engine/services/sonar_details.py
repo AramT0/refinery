@@ -11,7 +11,7 @@ import logging
 import os
 import re
 from html.parser import HTMLParser
-from config import SetupError
+from core.config import SetupError
 from services.sonar_api import PermissionDenied, sonar_get
 from services.sonar_data import NO_RATINGS
 

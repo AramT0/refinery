@@ -1,6 +1,6 @@
 import logging
 import pytest
-from logger_config import setup_logging
+from core.logger_config import setup_logging
 
 @pytest.fixture(autouse=True)
 def restore_root_logger():

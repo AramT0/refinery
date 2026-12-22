@@ -1,5 +1,5 @@
 import pytest
-from backups import BackupError, list_backups, restore_backup
+from workflows.backups import BackupError, list_backups, restore_backup
 from services.file_manager import create_backup_set
 
 def write(root, relative_path, content):

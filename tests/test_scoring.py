@@ -1,4 +1,4 @@
-from scoring import analyze_issues
+from project.scoring import analyze_issues
 
 
 def issue(**fields):
@@ -59,7 +59,7 @@ def test_report_keeps_every_impact():
     assert reports[0]["impacts"] == impacts
 
 def test_file_score_with_several_impacts():
-    from scoring import score_file
+    from project.scoring import score_file
 
     weights = {"BLOCKER": 20, "HIGH": 10, "MEDIUM": 5, "LOW": 2, "INFO": 0}
     result = score_file([

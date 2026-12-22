@@ -17,7 +17,7 @@ def data_dir(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def no_sandbox_build(monkeypatch):
     # Workflow tests never build Docker images; test_sandbox_image.py does.
-    for module in ("improvement", "approval"):
+    for module in ("workflows.improve", "workflows.approve"):
         monkeypatch.setattr(f"{module}.prepare_sandbox", lambda project_root, config, containers: config)
 
     # The Claude CLI does not have to be installed to run the unit tests.

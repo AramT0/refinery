@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.3.2 (2026-12-22)
+
+Internal: the last step of the rework in `docs/ARCHITECTURE.md`. Refinery works as before; no settings or tool arguments changed.
+
+### Changed
+- **The workflows are in `engine/workflows/`, one file per job.** `improvement.py` (1,262 lines) is split into choosing files, writing tests, asking Claude, checking a fix, applying it and the result. Its longest function went from 270 lines to 80.
+- Settings and progress are in `engine/core/`, scoring is in `engine/project/`.
+
 ## 4.3.1 (2026-12-22)
 
 Internal: SonarQube, Claude and Docker are now separate, replaceable parts. Refinery works as before; no settings or tool arguments changed.

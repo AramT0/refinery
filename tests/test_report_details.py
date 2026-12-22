@@ -2,8 +2,9 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 import pytest
-from config import SetupError
-from report_details import get_file_status, render_report
+from core.config import SetupError
+from workflows.report_details import get_file_status
+from workflows.report_page import render_report
 from services.sonar_data import parse_effort
 from services.sonar_details import get_sonar_details, html_to_text
 from stand_ins import fake_sonar
@@ -62,7 +63,7 @@ ANSWERS = {
 }
 
 def analyze_shop(tmp_path, issues, answers=ANSWERS, config=CONFIG):
-    from analysis import run_project_analysis
+    from workflows.analyze import run_project_analysis
 
     project_root = tmp_path / "project"
     create_shop_project(project_root)
@@ -243,7 +244,7 @@ def test_text_from_the_project_cannot_break_the_page(tmp_path):
     assert "``` x = `y` | ``z`` ```" in text
 
 def test_single_file_report_has_the_details(tmp_path):
-    from analysis import run_analysis
+    from workflows.analyze import run_analysis
 
     project_root = tmp_path / "project"
     create_shop_project(project_root)
@@ -283,7 +284,7 @@ def test_whole_project_scoring_is_at_the_bottom(tmp_path):
 # ---------------------------------------------------------------------
 
 def test_issues_are_compared_by_their_sonarqube_key():
-    from improvement import compare_issues
+    from workflows.results import compare_issues
 
     def report(*keys):
         return {"files": {"a.py": {"issues": [{"key": key} for key in keys]}}}
@@ -291,7 +292,7 @@ def test_issues_are_compared_by_their_sonarqube_key():
     assert compare_issues(report("1", "2", "3"), report("3", "4")) == {"fixed": 2, "remaining": 1, "new": 1}
 
 def test_claude_gets_only_what_it_needs_to_fix_an_issue():
-    from improvement import get_prompt_issues
+    from workflows.candidates import get_prompt_issues
 
     issue = {"rule": "r", "message": "m", "line": 1, "status": "OPEN", "impacts": [], "url": "http://x", "effort_minutes": 5}
 

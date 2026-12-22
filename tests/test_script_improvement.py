@@ -4,9 +4,11 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 import pytest
-from approval import apply_approved_changes
+from workflows.approve import apply_approved_changes
 from services.file_manager import create_manifest
-from improvement import check_candidate, find_regression, find_removed_comments, improve_project
+from project.scoring import find_regression
+from workflows.fix_checks import check_candidate, find_removed_comments
+from workflows.improve import improve_project
 from languages.javascript.files import KEY as SCRIPTS
 from services.sandbox import TestRun as Run
 from languages.javascript.node_runner import HIDDEN_CONFIG_FILES, run_from_node_output
@@ -81,8 +83,8 @@ def flow(tmp_path):
     services = fake_services(sonar, fake_claude(FIX), fake_docker(lambda *args: good_run()))
 
     with (
-        patch("improvement.get_config", return_value=CONFIG),
-        patch("approval.get_config", return_value=CONFIG)
+        patch("workflows.improve.get_config", return_value=CONFIG),
+        patch("workflows.approve.get_config", return_value=CONFIG)
     ):
         yield root, server, services
 
@@ -161,7 +163,7 @@ def test_single_file(flow):
 def test_run_scans_once_before_the_first_change(flow):
     root, _, services = flow
 
-    with patch("improvement.scan_files", wraps=scan_files) as first, patch("analysis.scan_files", wraps=scan_files) as again:
+    with patch("workflows.improve.scan_files", wraps=scan_files) as first, patch("workflows.analyze.scan_files", wraps=scan_files) as again:
         improve_project(str(root), "key", services)
 
     assert first.call_count == 1
@@ -194,7 +196,7 @@ def test_mixed_project_takes_python_unless_asked(flow):
     assert result["status"] == "review_required"
     assert result["other_language_files"] == 1
 
-    with patch("improvement.run_project_baseline", return_value={"ok": False, "failed_tests": [], "output": ""}):
+    with patch("workflows.improve.run_project_baseline", return_value={"ok": False, "failed_tests": [], "output": ""}):
         result = improve_project(str(root), "key", services)
 
     assert result["other_language_files"] == 2

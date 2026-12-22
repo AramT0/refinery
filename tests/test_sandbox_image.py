@@ -1,6 +1,6 @@
 from unittest.mock import MagicMock, patch
 import pytest
-from config import SetupError
+from core.config import SetupError
 from languages.python.packages import clean_requirement, collect_project_requirements
 from project.test_runs import prepare_sandbox
 from services.docker import Docker

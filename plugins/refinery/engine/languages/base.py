@@ -29,7 +29,7 @@ class FixChecker(ABC):
         """
         Why the changed file may break others or hides an issue, or None:
         "api_break: ..." or "suppression_added: ..." with the details
-        (see improvement.describe_rejection).
+        (see workflows.feedback.describe_rejection).
         """
 
     @abstractmethod

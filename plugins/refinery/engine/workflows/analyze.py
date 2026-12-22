@@ -6,31 +6,16 @@ This module never modifies source files.
 import logging
 import sys
 from pathlib import Path
-from progress import report_progress
+from core.progress import report_progress
 from core.scan import AnalysisFiles
+from services.sonar_data import get_issue_file_path
 from languages import find_language, get_display_names, get_language_by_key, join_names
 from project.graph import build_graph
-from project.scanner import (
-    scan_files,
-    select_for_analysis,
-    select_for_improvement,
-    why_file_is_out_of_scope
-)
-from scoring import score_file
-from report_details import (
-    add_file_details,
-    add_language_details,
-    add_project_details,
-    render_report,
-    STATUS_ORDER
-)
-from reporting import (
-    save_report,
-    create_project_report,
-    save_project_report,
-    get_readable_path
-)
-from services.sonar_data import get_issue_file_path
+from project.scanner import scan_files, select_for_analysis, select_for_improvement, why_file_is_out_of_scope
+from project.scoring import score_file
+from workflows.report_details import STATUS_ORDER, add_file_details, add_language_details, add_project_details
+from workflows.report_page import render_report
+from workflows.reporting import create_project_report, get_readable_path, save_project_report, save_report
 
 logger = logging.getLogger(__name__)
 
@@ -241,6 +226,31 @@ def score_project_files(issues_by_file, graph, config):
 
     return file_reports
 
+def select_files(project_root, config, project_files=None, graph=None):
+    """
+    Returns (files, graph) of an analysis: the given files of an
+    improvement run, or every file of the project. Raises ValueError
+    when there is nothing to analyze.
+    """
+
+    if project_files is None:
+        scan = scan_files(project_root, config.get("exclude", []))
+        selected = select_for_analysis(scan, config["max_project_files"])
+        graph = build_graph(project_root, [
+            (get_language_by_key(key), files) for key, files in selected.by_language.items()
+        ])
+    else:
+        selected = AnalysisFiles({config["target"]: project_files})
+
+    if not selected.collect("source_files"):
+        # Only the reasons of files that could not be scanned are left.
+        names = join_names(get_display_names().values(), "or")
+        raise ValueError(next(
+            iter(selected.not_analyzed.values()), f"No {names} source files found in project: {project_root}"
+        ))
+
+    return selected, graph
+
 def run_project_analysis(
     project_root,
     project_key,
@@ -255,23 +265,8 @@ def run_project_analysis(
     graph (see scan_project), and is judged by the language it changes.
     """
 
-    if project_files is None:
-        scan = scan_files(project_root, config.get("exclude", []))
-        selected = select_for_analysis(scan, config["max_project_files"])
-        graph = build_graph(project_root, [
-            (get_language_by_key(key), files) for key, files in selected.by_language.items()
-        ])
-    else:
-        selected = AnalysisFiles({config["target"]: project_files})
-
+    selected, graph = select_files(project_root, config, project_files, graph)
     source_files = selected.collect("source_files")
-
-    if not source_files:
-        # Only the reasons of files that could not be scanned are left.
-        names = join_names(get_display_names().values(), "or")
-        raise ValueError(next(
-            iter(selected.not_analyzed.values()), f"No {names} source files found in project: {project_root}"
-        ))
 
     report_progress(f"Running the SonarQube scanner on {len(source_files)} source file(s).")
     issues = analyzer.find_issues(

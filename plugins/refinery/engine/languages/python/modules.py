@@ -305,8 +305,8 @@ def get_extra_import_roots(project_root, project_files):
 
 def add_import_names(graph, import_roots):
     """
-    Records the other names a module is imported by, for example "sandbox"
-    for plugins/refinery/engine/scoring.py when pytest's pythonpath lists
+    Records the other names a module is imported by, for example "launcher"
+    for plugins/refinery/engine/launcher.py when pytest's pythonpath lists
     plugins/refinery/engine. A name two files could have is left out.
     """
 

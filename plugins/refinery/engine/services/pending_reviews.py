@@ -16,7 +16,7 @@ import os
 import re
 import secrets
 from pathlib import Path
-from config import get_data_dir
+from core.config import get_data_dir
 
 REVIEW_DIR = "reviews"
 REVIEW_ID_PATTERN = re.compile(r"[0-9a-f]{32}")

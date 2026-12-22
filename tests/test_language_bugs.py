@@ -5,17 +5,20 @@ from unittest.mock import patch
 
 import pytest
 
-import improvement
-from analysis import scan_project, without_file_limit
-from approval import find_test_coverage_problem
+from workflows import generated_tests
+from workflows.analyze import scan_project, without_file_limit
+from workflows.approve import find_test_coverage_problem
 from languages.python.api import find_api_breaks
 from languages.python.modules import get_importable_name
 from languages.python.syntax import validate_code, validate_test_code
 from project.graph import find_cycles
-from improvement import build_file_context, check_candidate, select_target_files, generate_project_tests
+from workflows.candidates import build_file_context
+from workflows.fix_checks import check_candidate
+from workflows.generated_tests import generate_project_tests
+from workflows.targets import select_target_files
 from languages.python.pytest_runner import get_python_path
 from stand_ins import fake_services
-from validation import validate_file_path
+from workflows.validation import validate_file_path
 
 CONFIG = {"max_project_files": 200, "target": "python"}
 
@@ -208,8 +211,8 @@ def test_nested_project_uses_its_short_name(tmp_path):
     project_files, graph = scan(tmp_path, NESTED)
 
     with (
-        patch.object(improvement, "generate_tests", return_value=PRICE_TESTS) as generate,
-        patch.object(improvement, "run_project_tests_with_output", return_value=(True, ""))
+        patch.object(generated_tests, "generate_tests", return_value=PRICE_TESTS) as generate,
+        patch.object(generated_tests, "run_project_tests_with_output", return_value=(True, ""))
     ):
         result = generate_project_tests(tmp_path, project_files, PRICE, graph, GENERATION, fake_services(), "tests_generated/test_x.py")
 

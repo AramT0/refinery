@@ -1,6 +1,6 @@
 import json
 import pytest
-from config import SetupError
+from core.config import SetupError
 from languages.javascript.node_project import (
     create_node_dockerfile,
     create_run_script,

@@ -1,9 +1,9 @@
 from services.pending_reviews import save_review, load_review
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from services.file_manager import calculate_code_hash
 
 import pytest
-from approval import apply_approved_changes
+from workflows.approve import apply_approved_changes
 from stand_ins import fake_services
 from test_project_improvement import (
     create_project,
@@ -61,23 +61,23 @@ def run_approval(
     if review_id is None:
         review_id = save_review("project", project_root, payload or create_payload())
 
+    mock_tests = MagicMock(side_effect=tests_pass if callable(tests_pass) else lambda *args: tests_pass)
+
     with (
-        patch("approval.get_config", return_value=config),
-        patch(
-            "approval.run_project_tests",
-            side_effect=tests_pass if callable(tests_pass) else lambda *args: tests_pass
-        ) as mock_tests,
+        patch("workflows.approve.get_config", return_value=config),
+        patch("workflows.approve.run_project_tests", mock_tests),
+        patch("workflows.saved_tests.run_project_tests", mock_tests),
         patch(
             "languages.python.test_writer.collect_test_files",
             side_effect=collected or (lambda root, files, timeout, sandbox, containers: set(files.test_files))
         ),
-        patch("approval.run_project_analysis", return_value=create_report(INITIAL_SCORES)),
+        patch("workflows.approve.run_project_analysis", return_value=create_report(INITIAL_SCORES)),
         patch(
-            "improvement.run_project_analysis",
+            "workflows.apply_changes.run_project_analysis",
             side_effect=analysis_results or [create_report(FIXED_SCORES)]
         )
     ):
-        with baseline_through("approval", mock_tests):
+        with baseline_through("workflows.approve", mock_tests):
             result = apply_approved_changes(str(project_root), review_id, fake_services())
 
     return result, mock_tests, project_root
@@ -143,7 +143,7 @@ def test_saved_tests_removed_when_pytest_does_not_collect_them(tmp_path):
     assert not (project_root / "tests/test_shop_report.py").exists()
 
 def test_tests_saved_where_pytest_collects():
-    from approval import choose_test_folder
+    from workflows.saved_tests import choose_test_folder
 
     # bench/ holds more test files, but pytest only collects pkg/tests.
     assert choose_test_folder({"pkg/tests/test_a.py"}) == "pkg/tests"
@@ -214,7 +214,7 @@ def test_change_set_no_longer_checkable(tmp_path, change_payload, expected_reaso
 
 @pytest.mark.parametrize("review_id", ["0" * 32, "../../config", "", None])
 def test_unknown_review_refused(tmp_path, review_id):
-    with patch("approval.prepare_sandbox") as mock_sandbox:
+    with patch("workflows.approve.prepare_sandbox") as mock_sandbox:
         result = apply_approved_changes(str(tmp_path), review_id, fake_services())
 
     assert result["status"] == "review_mismatch"
@@ -328,7 +328,7 @@ def test_change_without_passing_tests_needs_generated_tests(tmp_path):
 def test_undoing_an_approved_change_removes_its_saved_tests(tmp_path):
     # TX-07: the saved tests are part of the change, so its backup set
     # removes them too.
-    from backups import restore_backup
+    from workflows.backups import restore_backup
     from pathlib import Path
 
     result, _, project_root = run_approval(tmp_path, config=SAVE_CONFIG)
@@ -363,19 +363,19 @@ def test_infrastructure_error_while_saving_tests_keeps_the_change_applied(tmp_pa
     assert not (project_root / "tests/test_shop_report.py").exists()
 
 def test_review_applied_before_a_crash_is_not_applied_again(tmp_path):
-    import approval
+    from workflows import approve
     from services.pending_reviews import load_review
 
     project_root = tmp_path / "project"
     create_project(project_root)
     review_id = save_review("project", project_root, create_payload())
-    real_save = approval.save_generated_tests
+    real_save = approve.save_generated_tests
 
     def crash(*args, **kwargs):
         raise KeyboardInterrupt
 
     # The first call writes the source files, then dies while saving tests.
-    with patch("approval.save_generated_tests", side_effect=crash), pytest.raises(KeyboardInterrupt):
+    with patch("workflows.approve.save_generated_tests", side_effect=crash), pytest.raises(KeyboardInterrupt):
         run_approval(tmp_path, review_id=review_id, config=SAVE_CONFIG, project_exists=True)
 
     assert load_review(review_id, "project", project_root)["applied_result"]["status"] == "completed"

@@ -37,7 +37,7 @@ import pytest
 from services import claude, prompts
 from services.claude import Claude
 from core.services import AssistantError
-from config import SetupError
+from core.config import SetupError
 
 def test_find_claude_uses_which(monkeypatch):
     monkeypatch.undo()

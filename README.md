@@ -7,7 +7,7 @@ Code quality for Claude Code: an MCP server and two Claude Code Skills that anal
 - **All or nothing.** In a project, all changes of one attempt are applied together or not at all. Every change is backed up, and changes that make the result worse are rolled back automatically.
 - **You stay in control.** When a change can only be checked with tests that the engine wrote itself, and for every change to JavaScript or TypeScript, nothing is written until you review and approve the change set. Every applied change can be undone with `restore_backup`.
 
-> Status: 4.3.1. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
+> Status: 4.3.2. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
 
 ## How it works
 
@@ -393,15 +393,33 @@ plugins/refinery/                 The plugin: everything a user installs
     launcher.py                   Starts the server; answers Claude Code while the environment is prepared
     bootstrap.py                  Creates the server's Python environment
     mcp_server.py                 MCP tools
-    analysis.py                   Single-file and project analysis
-    improvement.py                Improvement workflows
-    approval.py                   Applying reviewed proposals
-    backups.py                    Listing and restoring backups
+    config.json                   Default settings
+    workflows/                    What the tools do, one file per job
+      analyze.py                  Single-file and project analysis
+      improve.py                  An improvement run, attempt by attempt
+      targets.py                  Which files it works on
+      generated_tests.py          Letting Claude write tests for a file without any
+      candidates.py               Asking Claude for a fix and testing it
+      feedback.py                 What Claude is told about a rejected fix
+      fix_checks.py               Whether a fix may be used at all
+      apply_changes.py            Writing fixes, and undoing them when they make it worse
+      results.py                  What an improvement returns
+      approve.py                  Applying reviewed proposals
+      saved_tests.py              Saving approved generated tests
+      backups.py                  Listing and restoring backups
+      report_details.py           File status and SonarQube's ratings
+      report_page.py              The readable report
+      reporting.py                Writing the reports
+      setup_check.py              check_setup
+      validation.py               Checks of the tools' arguments
     core/                         Shared data types and rules (ProjectScan)
       services.py                 What the workflows need from SonarQube, Claude and Docker
+      config.py                   Settings and where data is kept
+      progress.py                 Progress notifications
     project/scanner.py            Looking at the project once: what is every file?
     project/graph.py              One dependency graph for all languages, circular imports
     project/test_runs.py          The project's tests before and after a change
+    project/scoring.py            Scores, and whether a change made them worse
     languages/                    One file or folder per language, found by itself
       base.py                     What the engine asks a language
       python/                     Python: files, imports, fix checks, pytest runs, generated tests
@@ -419,12 +437,6 @@ plugins/refinery/                 The plugin: everything a user installs
       file_manager.py             Reading, writing, encodings, backups, manifests
       pending_reviews.py          Proposals waiting for approval
       run_lock.py                 One run per project
-    scoring.py / reporting.py     Scores and reports
-    report_details.py             File status and the readable report
-    setup_check.py                check_setup
-    progress.py                   Progress notifications
-    validation.py                 Checks of the tools' arguments
-    config.py / config.json       Settings and where data is kept
 tests/                            Unit tests (pytest)
   integration/                    Scripts that use the real SonarQube, Claude CLI and Docker
 examples/shop-project/            Sample project with known issues, used by the integration scripts

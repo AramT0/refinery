@@ -1,6 +1,6 @@
 # Refinery architecture
 
-**Status: approved on 22 December 2026. Steps 1 to 4 of section 8 are built.** This is the design we are moving to; the later steps are still open. How it was built so far is in [DESIGN.md](DESIGN.md).
+**Status: approved on 22 December 2026. All steps of section 8 are built.** How each part works in detail is in [DESIGN.md](DESIGN.md).
 
 ## 1. Goals
 
@@ -143,7 +143,7 @@ Each step is one pull request. All tests pass, and an improve run on both sample
 | **2** (done) | A language is a file or folder in `languages/`. One dependency graph, by path, also in analyze | Reports show the links between the files of every language |
 | **3** (done) | The improve part of a language: `FixChecker`, `TestRunner` and `TestWriter` | Nothing |
 | **4** (done) | `services/`: SonarQube, Claude and Docker are handed in | Nothing |
-| **5** | `workflows/`: `improvement.py` and the longest functions are split | Nothing |
+| **5** (done) | `workflows/`: `improvement.py` and the longest workflow functions are split | Nothing |
 
 After that come generated tests for JavaScript and TypeScript.
 
@@ -151,14 +151,17 @@ After that come generated tests for JavaScript and TypeScript.
 
 **Tests that replace functions by file name** break when code moves. They are changed in the same step to point at the new place. What they check does not change.
 
-## 9. Where today's files go
+## 9. Where the files went
 
-| Today | Later |
+| Before | Now |
 |---|---|
-| `mcp_server`, `launcher`, `bootstrap` | Stay |
-| `analysis`, `improvement`, `approval`, `backups` (undo), `setup_check`, `report_details`, `reporting`, `validation` | `workflows/` |
+| `mcp_server`, `launcher`, `bootstrap` | Stayed |
+| `improvement` | `workflows/`: `improve`, `targets`, `generated_tests`, `candidates`, `feedback`, `fix_checks`, `apply_changes`, `results` |
+| `analysis`, `approval` | `workflows/analyze`, `workflows/approve` and `workflows/saved_tests` |
+| `report_details` | `workflows/report_details` and `workflows/report_page` |
+| `backups` (undo), `setup_check`, `reporting`, `validation` | `workflows/` |
 | `scoring` | `project/` |
-| `sonar`, `sonar_details`, `llm`, `edits`, `sandbox`, `sandbox_image`, `file_manager`, `pending_reviews`, `run_lock` | `services/` (done) |
+| `sonar`, `sonar_details`, `llm`, `edits`, `sandbox`, `sandbox_image`, `file_manager`, `pending_reviews`, `run_lock` | `services/` |
 | `config`, `progress`, `logger_config` | `core/` |
 
 ## 10. Decisions

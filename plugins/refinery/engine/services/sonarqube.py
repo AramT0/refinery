@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 from bootstrap import acquire_lock, SetupFailed
-from config import get_data_dir, SetupError
+from core.config import get_data_dir, SetupError
 from core.paths import get_project_folder_name
 from core.services import CodeAnalyzer
 from services.file_manager import resolve_project_path

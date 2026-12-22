@@ -118,3 +118,48 @@ def calculate_project_score(file_reports):
     project_passed = all(report["passed"] for report in file_reports.values())
 
     return project_score, project_passed
+
+def count_severity(report, severity):
+    return sum(
+        file_report.get("severity_counts", {}).get(severity, 0)
+        for file_report in report["files"].values()
+    )
+
+def find_regression(old_report, new_report):
+    """
+    Why the analysis after a change is worse than before, or None. A
+    lower total penalty alone is not enough (BUG-04): file scores stop
+    at 0, so the total can fall while the project score falls, a file
+    that passed fails, or a BLOCKER replaces several smaller issues.
+    """
+
+    lost_files = sorted(set(old_report["files"]) - set(new_report["files"]))
+
+    # Without a report of its own, a file that SonarQube cannot read any
+    # more would look like one without issues.
+    if lost_files:
+        return f"SonarQube could no longer analyze: {lost_files}."
+
+    if new_report["total_penalty"] > old_report["total_penalty"]:
+        return (
+            f"Project penalty increased from {old_report['total_penalty']} "
+            f"to {new_report['total_penalty']}."
+        )
+
+    scores = (old_report["project_score"], new_report["project_score"])
+
+    if None not in scores and scores[1] < scores[0]:
+        return (
+            f"Project score fell from {old_report['project_score']} "
+            f"to {new_report['project_score']}."
+        )
+
+    newly_failed = sorted(set(new_report["failed_files"]) - set(old_report["failed_files"]))
+
+    if newly_failed:
+        return f"Files that passed now fail: {newly_failed}."
+
+    if count_severity(new_report, "BLOCKER") > count_severity(old_report, "BLOCKER"):
+        return "The change added a BLOCKER issue."
+
+    return None

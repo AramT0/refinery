@@ -3,7 +3,7 @@
 import logging
 from urllib.parse import urlsplit
 import requests
-from config import SetupError
+from core.config import SetupError
 
 logger = logging.getLogger(__name__)
 
