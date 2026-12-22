@@ -1,7 +1,8 @@
 import json
 import pytest
-from project_scanner import ProjectTooLargeError
-from script_graph import build_script_context, read_path_aliases, scan_scripts
+from core.scan import ProjectTooLargeError
+from project_files import scan_scripts
+from script_graph import build_script_context, read_path_aliases
 
 def create(root, files):
     for path, content in files.items():

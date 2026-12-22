@@ -398,8 +398,9 @@ plugins/refinery/                 The plugin: everything a user installs
     approval.py                   Applying reviewed proposals
     pending_reviews.py            Proposals waiting for approval
     backups.py                    Listing and restoring backups
-    project_scanner.py            Finding source and test files
-    languages.py                  Finding JavaScript and TypeScript files
+    core/                         Shared data types and rules (ProjectScan)
+    project/scanner.py            Looking at the project once: what is every file?
+    languages.py                  The languages, and how their source and test files are named
     script_code.py                Reading JavaScript and TypeScript: syntax, comments, imports, exports
     script_graph.py               Their import graph, tests and path aliases
     node_project.py               Their test tool, npm packages and test results

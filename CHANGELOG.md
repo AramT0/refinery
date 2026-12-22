@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- First step of the engine's rework (see `docs/ARCHITECTURE.md`): a run looks at the project's files once, for every language, and all its steps use that result. Reports and improvements stay the same.
+
+### Fixed
+- `analyze_code` refuses a JavaScript or TypeScript test file that the `exclude` setting matches, like a project analysis already did.
+
 ## 4.1.1 (2026-12-22)
 
 ### Fixed

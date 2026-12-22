@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from file_manager import write_source_code, resolve_project_path
 from node_project import create_run_script, find_new_type_errors, parse_node_output
-from project_scanner import is_excluded_directory
+from core.paths import is_excluded_directory
 
 logger = logging.getLogger(__name__)
 

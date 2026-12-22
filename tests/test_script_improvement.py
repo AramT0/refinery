@@ -10,7 +10,8 @@ from improvement import check_candidate, find_regression, find_removed_comments,
 from languages import SCRIPTS
 from sandbox import TestRun as Run
 from sandbox import copy_project, run_from_node_output, run_project_baseline, run_project_tests_with_output
-from script_graph import scan_scripts
+from project.scanner import scan_files
+from project_files import scan_scripts
 
 LIMITS = {"image": "img", "memory": "2g", "cpus": "2", "pids_limit": 256, "tmpfs_size": "512m", "cleanup_timeout": 10}
 CONFIG = {
@@ -156,6 +157,15 @@ def test_single_file(flow):
     server.unanalyzed = ("src/price.ts",)
     with pytest.raises(ValueError, match="src/price.ts cannot be improved"):
         improve_project(str(root), "key", only=["src/price.ts"])
+
+def test_run_scans_once_before_the_first_change(flow):
+    root, _, _, _ = flow
+
+    with patch("improvement.scan_files", wraps=scan_files) as first, patch("analysis.scan_files", wraps=scan_files) as again:
+        improve_project(str(root), "key")
+
+    assert first.call_count == 1
+    again.assert_not_called()
 
 def test_file_of_a_nested_package_is_refused(flow):
     root, _, _, _ = flow

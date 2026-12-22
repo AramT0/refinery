@@ -1,16 +1,12 @@
 """
-JavaScript and TypeScript files: finds them and tells source files from
-tests. Python files are found by project_scanner.py.
+The supported languages: which files are theirs, and which of those are
+source files, tests, or left out.
 """
 
-import logging
-import os
 import re
-from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from project_scanner import is_excluded_directory, is_excluded_file
-
-logger = logging.getLogger(__name__)
+from core.paths import is_excluded_file
+from core.scan import EXCLUDED, SKIPPED, SOURCE, TEST
 
 PYTHON = "python"
 # JavaScript and TypeScript together: they import each other and share
@@ -28,26 +24,18 @@ SCRIPT_EXTENSIONS = {
     ".mts": "typescript",
     ".cts": "typescript"
 }
+SCRIPT_LANGUAGES = tuple(dict.fromkeys(SCRIPT_EXTENSIONS.values()))
+
+TEST_DIRECTORIES = {"tests", "test"}
 
 SCRIPT_TEST_DIRECTORIES = {"tests", "test", "__tests__", "__mocks__"}
 SCRIPT_TEST_NAME = re.compile(r"\.(test|spec|cy)\.[cm]?[jt]sx?$")
 
 # Build output that Python projects do not have. node_modules, dist and
-# build are never entered at all (see is_excluded_directory).
+# build are never entered at all (see core.paths).
 SCRIPT_OUTPUT_DIRECTORIES = {"out", "coverage", "bower_components"}
 # Written by tools: minified code and type declarations.
 GENERATED_NAME = re.compile(r"([.-]min\.[cm]?js|\.d\.[cm]?ts)$")
-
-@dataclass
-class ScriptFiles:
-    # Paths as in project_scanner.ProjectFiles.
-    source_files: list[str] = field(default_factory=list)
-    test_files: list[str] = field(default_factory=list)
-    excluded_files: list[str] = field(default_factory=list)
-    # Generated or not code at all: left out without a warning.
-    skipped_files: list[str] = field(default_factory=list)
-    # Source files that should be in the report but cannot be: path → why.
-    not_analyzed: dict[str, str] = field(default_factory=dict)
 
 def get_language(relative_path):
     """The language of a file by its extension, or None for other files."""
@@ -58,6 +46,22 @@ def get_language(relative_path):
 
 def is_script(relative_path):
     return get_language(relative_path) not in (None, PYTHON)
+
+def is_test_file(relative_path):
+    path = Path(relative_path)
+    file_name = path.name
+
+    if file_name == "conftest.py":
+        return True
+
+    if file_name.startswith("test_") or file_name.endswith("_test.py"):
+        return True
+
+    for directory_name in path.parent.parts:
+        if directory_name in TEST_DIRECTORIES:
+            return True
+
+    return False
 
 def is_script_test_file(relative_path):
     path = PurePosixPath(relative_path)
@@ -102,65 +106,25 @@ def why_script_is_skipped(project_root, relative_path):
 
     return None
 
-def find_script_files(project_root, max_files=200, exclude_patterns=()):
-    """
-    Finds the project's JavaScript and TypeScript files. A language with
-    more than max_files files is not analyzed; its source files are then
-    in not_analyzed, so the rest of the project still gets its report.
-    """
+def classify_file(project_root, relative_path, exclude_patterns=()):
+    """Returns (role, reason) for a file of a supported language (see core.scan)."""
 
-    root_path = Path(project_root).resolve()
-    found = ScriptFiles()
+    excluded = is_excluded_file(relative_path, exclude_patterns)
+    excluded_reason = "it matches the exclude setting"
 
-    for current_dir, dir_names, file_names in os.walk(root_path):
-        current_path = Path(current_dir)
-        dir_names[:] = sorted(name for name in dir_names if not is_excluded_directory(current_path / name))
+    if is_script(relative_path):
+        skipped = why_script_is_skipped(project_root, relative_path)
 
-        for file_name in sorted(file_names):
-            file_path = current_path / file_name
+        if skipped:
+            return SKIPPED, skipped
 
-            if not is_script(file_name) or file_path.is_symlink():
-                continue
+        if excluded:
+            return EXCLUDED, excluded_reason
 
-            relative_path = file_path.relative_to(root_path).as_posix()
+        return (TEST if is_script_test_file(relative_path) else SOURCE), None
 
-            if why_script_is_skipped(root_path, relative_path):
-                found.skipped_files.append(relative_path)
-            elif is_excluded_file(relative_path, exclude_patterns):
-                found.excluded_files.append(relative_path)
-            elif is_script_test_file(relative_path):
-                found.test_files.append(relative_path)
-            else:
-                found.source_files.append(relative_path)
+    # Python's test files are never excluded: they keep checking changes.
+    if is_test_file(relative_path):
+        return TEST, None
 
-    leave_out_unscannable(found, max_files)
-
-    logger.info(
-        "JavaScript and TypeScript files discovered. Source files: %s | Test files: %s | Excluded: %s | "
-        "Skipped: %s | Cannot be analyzed: %s",
-        *(len(files) for files in (
-            found.source_files, found.test_files, found.excluded_files, found.skipped_files, found.not_analyzed
-        ))
-    )
-
-    return found
-
-def leave_out_unscannable(found, max_files):
-    for language in dict.fromkeys(SCRIPT_EXTENSIONS.values()):
-        count = sum(get_language(path) == language for path in found.source_files + found.test_files)
-
-        if count > max_files:
-            reason = (
-                f"The project has {count} {DISPLAY_NAMES[language]} files and the limit is {max_files}. "
-                "Raise max_project_files or leave folders out with the exclude setting."
-            )
-            found.not_analyzed.update({path: reason for path in found.source_files if get_language(path) == language})
-            found.test_files = [path for path in found.test_files if get_language(path) != language]
-
-    # SonarQube separates paths with commas (see sonar.create_scan_settings).
-    found.not_analyzed.update({
-        path: "SonarQube cannot scan a file whose path contains a comma."
-        for path in found.source_files if "," in path and path not in found.not_analyzed
-    })
-    found.source_files = sorted(path for path in found.source_files if path not in found.not_analyzed)
-    found.test_files = sorted(path for path in found.test_files if "," not in path)
+    return (EXCLUDED, excluded_reason) if excluded else (SOURCE, None)

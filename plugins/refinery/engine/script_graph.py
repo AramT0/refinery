@@ -7,12 +7,10 @@ import json
 import logging
 import posixpath
 import re
-import sys
 from pathlib import Path, PurePosixPath
 from dependency_graph import DependencyGraph, find_cycles
 from file_manager import read_source_code, resolve_project_path, SourceEncodingError
-from languages import SCRIPT_EXTENSIONS, find_script_files
-from project_scanner import ProjectFiles, ProjectTooLargeError
+from languages import SCRIPT_EXTENSIONS
 from script_code import ScriptModule, read_script
 
 logger = logging.getLogger(__name__)
@@ -41,43 +39,6 @@ class ScriptGraph(DependencyGraph):
 # ---------------------------------------------------------------------
 # Files
 # ---------------------------------------------------------------------
-
-def scan_scripts(project_root, max_files, exclude_patterns=()):
-    """
-    Returns (project_files, graph) like analysis.scan_project, for the
-    files that belong to the project's own package.json. A folder with a
-    package.json of its own is another package with its own tests; its
-    files are left out like excluded ones.
-    """
-
-    # Counted here: a run that changes files has one limit for all of them.
-    found = find_script_files(project_root, sys.maxsize, exclude_patterns)
-    nested = find_nested_packages(project_root, found.source_files + found.test_files)
-
-    def is_own(path):
-        return not any(path.startswith(f"{folder}/") for folder in nested)
-
-    project_files = ProjectFiles(
-        source_files=[path for path in found.source_files if is_own(path)],
-        test_files=[path for path in found.test_files if is_own(path)],
-        excluded_files=sorted(
-            found.excluded_files
-            # Files SonarQube cannot scan still take part in the tests.
-            + list(found.not_analyzed)
-            + [path for path in found.source_files + found.test_files if not is_own(path)]
-        )
-    )
-    count = len(project_files.source_files) + len(project_files.test_files)
-
-    if count > max_files:
-        raise ProjectTooLargeError(
-            f"Project contains {count} JavaScript and TypeScript files. The limit is {max_files}."
-        )
-
-    if not project_files.source_files:
-        raise ValueError(f"No JavaScript or TypeScript source files found in project: {project_root}")
-
-    return project_files, build_script_graph(project_root, project_files)
 
 def find_nested_packages(project_root, paths):
     folders = {
