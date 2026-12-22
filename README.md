@@ -7,7 +7,7 @@ Code quality for Claude Code: an MCP server and two Claude Code Skills that anal
 - **All or nothing.** In a project, all changes of one attempt are applied together or not at all. Every change is backed up, and changes that make the result worse are rolled back automatically.
 - **You stay in control.** When a change can only be checked with tests that the engine wrote itself, nothing is written until you review and approve the change set. Every applied change can be undone with `restore_backup`.
 
-> Status: 3.5.0. Developed and tested end to end on Windows 10. The unit tests also pass on Linux; CI runs them on Windows, Linux and macOS. See [Limitations](#limitations) before using it on real projects.
+> Status: 3.6.0. Developed on Windows 10, where 3.5.0 was tested end to end. The unit tests also pass on Linux; CI runs them on Windows, Linux and macOS. See [Limitations](#limitations) before using it on real projects.
 
 ## How it works
 
@@ -169,7 +169,7 @@ For each issue the report has the code line, the rule and why it matters, SonarQ
 | `already_passed` | Nothing to do. |
 | `review_required` | A change relies on generated tests, or `review_all_changes` is on. Nothing in that change set was written. |
 | `max_attempts_reached` | The attempt limit was reached. Some files may have been improved. |
-| `no_eligible_files` | The remaining failing files cannot be improved automatically. See `skipped_reason` (`parse_error`, `no_module_name`, `file_too_large`, `left_unfixed`, ...). `left_unfixed`: Claude left the remaining issues unfixed (by answering that nothing can be fixed safely, or after an applied change and one follow-up try) because fixing them would change behavior, so the engine does not ask again; fix them by hand. |
+| `no_eligible_files` | The remaining failing files cannot be improved automatically. See `skipped_reason` (`parse_error`, `no_module_name`, `no_import_name`, `file_too_large`, `left_unfixed`, ...). `left_unfixed`: Claude left the remaining issues unfixed (by answering that nothing can be fixed safely, or after an applied change and one follow-up try) because fixing them would change behavior, so the engine does not ask again; fix them by hand. |
 | `rolled_back` | Changes made the result worse and were restored from backup. |
 | `source_changed` | Files changed during the run or after the review. Nothing from that step was written. |
 | `baseline_failed` | The project's tests cannot run or nothing passes on the current code, so nothing was changed. `failed_tests` and `test_output` show why. |
@@ -323,6 +323,7 @@ Logs go to stderr. In Claude Code they are in the MCP server log (`claude --debu
 - **Tests that need services** (databases, network) cannot pass in the sandbox, because it has no network.
 - **Python source files only.**
 - **Projects up to 200 Python files by default.**
+- **Class members are protected by name.** If another file uses a method called `total` on any object, no fix may remove or change a `total` method in a module that other files import. Some harmless changes are rejected because of this.
 - **Dynamic imports are not followed.** `importlib.import_module` and `__import__` calls are reported but not resolved.
 
 ## Development

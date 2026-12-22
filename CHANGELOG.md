@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.6.0 (2026-12-22)
 
 Reports show SonarQube's own ratings next to the Refinery score, and much more detail. The checks that protect Python code are safer. No settings or tool arguments changed.
 
