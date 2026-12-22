@@ -146,6 +146,7 @@ def as_project_report(path, file_report, details):
         "sonar_ratings_problem": file_report["sonar_ratings_problem"],
         "coverage_problem": file_report.get("coverage_problem"),
         "sonar_quality_gate": details["quality_gate"],
+        "sonar_quality_gate_problems": details["quality_gate_problems"],
         "effort_minutes": file_report["effort_minutes"],
         "files": {path: file_report},
         "rules": details["rules"]

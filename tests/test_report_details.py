@@ -6,7 +6,7 @@ from core.config import SetupError
 from workflows.report_details import get_file_status
 from workflows.report_page import render_report
 from services.sonar_data import parse_effort
-from services.sonar_details import get_sonar_details, html_to_text
+from services.sonar_details import NO_COVERAGE_SENT, describe_condition, get_sonar_details, html_to_text
 from stand_ins import fake_sonar
 from test_analysis import CONFIG, create_issue, create_shop_project
 
@@ -85,10 +85,39 @@ def test_ratings_measures_and_rules_are_read():
     }
     assert details["project"]["measures"]["duplicated_lines_percent"] == 2.5
     assert details["quality_gate"] == "OK"
+    assert details["quality_gate_problems"] == []
     # The text stops before the example code.
     assert details["rules"] == {"python:S1481": {
         "name": "Unused local variables should be removed", "why": "Dead code is confusing."
     }}
+
+def gate_condition(metric, comparator, limit, actual, status="ERROR"):
+    condition = {"status": status, "metricKey": metric, "comparator": comparator, "errorThreshold": limit}
+
+    return condition if actual is None else {**condition, "actualValue": actual}
+
+@pytest.mark.parametrize("condition, problem", [
+    (("new_violations", "GT", "0", "3"), "Issues on new code: 3 (at most 0 allowed)."),
+    (("new_duplicated_lines_density", "GT", "3", "4.5"), "Duplicated lines on new code: 4.5% (at most 3% allowed)."),
+    (("security_hotspots_reviewed", "LT", "100", "0.0"), "Reviewed security hotspots: 0.0% (at least 100% required)."),
+    (("security_rating", "GT", "1", "4"), "Security rating: D (A or better required)."),
+    (("ncloc", "GT", "1000", None), "Ncloc: unknown (at most 1000 allowed).")
+])
+def test_failed_gate_conditions_are_described(condition, problem):
+    assert describe_condition(gate_condition(*condition)) == problem
+
+def test_report_says_why_the_quality_gate_failed(tmp_path):
+    # As SonarQube answered for Refinery itself.
+    gate = {"projectStatus": {"status": "ERROR", "conditions": [
+        gate_condition("new_coverage", "LT", "80", "0.0"),
+        gate_condition("new_violations", "GT", "0", "0", status="OK")
+    ]}}
+    report = analyze_shop(tmp_path, [], {**ANSWERS, "/api/qualitygates/project_status": gate})
+    problem = f"Coverage on new code: 0.0% (at least 80% required). {NO_COVERAGE_SENT}"
+
+    assert report["sonar_quality_gate"] == "ERROR"
+    assert report["sonar_quality_gate_problems"] == [problem]
+    assert f"  - {problem}\n" in Path(report["readable_report_path"]).read_text(encoding="utf-8")
 
 def test_every_page_of_files_is_read():
     def page(params):

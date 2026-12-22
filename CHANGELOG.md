@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **The report says why SonarQube's quality gate failed.** `sonar_quality_gate_problems` has a sentence for each failed condition, and the readable report lists them. A failed coverage condition comes with a note that Refinery does not send test coverage to SonarQube.
+
 ## 4.3.2 (2026-12-22)
 
 Internal: the last step of the rework in `docs/ARCHITECTURE.md`. Refinery works as before; no settings or tool arguments changed.

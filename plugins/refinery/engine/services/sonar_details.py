@@ -47,6 +47,16 @@ TOKEN_PROBLEM = (
     "its user needs the Browse permission on the project."
 )
 
+# Quality gate metrics whose own name does not read well in a report.
+GATE_METRIC_NAMES = {
+    "violations": "issues",
+    "duplicated_lines_density": "duplicated lines",
+    "security_hotspots_reviewed": "reviewed security hotspots"
+}
+NO_COVERAGE_SENT = (
+    "Refinery does not send test coverage to SonarQube, so this does not show how well the code is tested."
+)
+
 PAGE_SIZE = 500
 # One request per rule: SonarQube's rule search cannot be limited to a
 # list of rules. A report rarely has more than a few dozen.
@@ -211,19 +221,55 @@ def fetch_all_measures(base_url, project_key, api_timeout):
 
     return None, {}, NO_RATINGS
 
-def fetch_quality_gate(base_url, project_key, api_timeout):
-    data = get_json(base_url, "/api/qualitygates/project_status", {"projectKey": project_key}, api_timeout)
+def describe_condition(condition):
+    """One failed condition: "Coverage on new code: 0.0% (at least 80% required)."."""
 
-    return (data.get("projectStatus") or {}).get("status")
+    metric = condition["metricKey"]
+    name = metric.removeprefix("new_")
+    label = GATE_METRIC_NAMES.get(name, name.replace("_", " ")).capitalize()
+    scope = " on new code" if metric.startswith("new_") else ""
+    unit = "%" if "coverage" in name or name.endswith(("_density", "_reviewed")) else ""
+
+    def show(value):
+        if value is None:
+            return "unknown"
+
+        return to_rating(value) or value if name.endswith("_rating") else f"{value}{unit}"
+
+    limit = show(condition.get("errorThreshold"))
+    # The comparator says when the condition fails.
+    rule = f"at least {limit} required" if condition.get("comparator") == "LT" else f"at most {limit} allowed"
+
+    if name.endswith("_rating"):
+        rule = f"{limit} or better required"
+
+    text = f"{label}{scope}: {show(condition.get('actualValue'))} ({rule})."
+
+    return f"{text} {NO_COVERAGE_SENT}" if "coverage" in name else text
+
+def fetch_quality_gate(base_url, project_key, api_timeout):
+    """Returns (status, problems); problems has a sentence for each failed condition."""
+
+    data = get_json(base_url, "/api/qualitygates/project_status", {"projectKey": project_key}, api_timeout)
+    gate = data.get("projectStatus") or {}
+
+    return gate.get("status"), [
+        describe_condition(condition)
+        for condition in gate.get("conditions") or []
+        if condition.get("status") == "ERROR" and condition.get("metricKey")
+    ]
 
 def get_sonar_details(base_url, project_key, rule_keys, api_timeout):
     """
     {"project": ..., "files": {path: ...}, "quality_gate": "OK" | "ERROR" | None,
-    "rules": {key: {"name", "why"}}, "ratings_problem": str | None}. Parts
+    "quality_gate_problems": [str], "rules": {key: {"name", "why"}}, "ratings_problem": str | None}. Parts
     SonarQube does not provide are None (project) or empty.
     """
 
     project, files, ratings_problem = fetch_all_measures(base_url, project_key, api_timeout)
+    gate, gate_problems = fetch_optional(
+        "quality gate", fetch_quality_gate, base_url, project_key, api_timeout
+    ) or (None, [])
     rules = {}
 
     for rule_key in sorted(set(rule_keys))[:MAX_RULES]:
@@ -235,7 +281,8 @@ def get_sonar_details(base_url, project_key, rule_keys, api_timeout):
     return {
         "project": project,
         "files": files,
-        "quality_gate": fetch_optional("quality gate", fetch_quality_gate, base_url, project_key, api_timeout),
+        "quality_gate": gate,
+        "quality_gate_problems": gate_problems,
         "rules": rules,
         "ratings_problem": ratings_problem
     }
