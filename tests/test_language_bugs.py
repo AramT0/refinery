@@ -1,4 +1,4 @@
-"""Regression tests for LAN-01 to LAN-07 in MULTILANGUAGE_DESIGN.md."""
+"""Regression tests for LAN-01 to LAN-07 in docs/archive/MULTILANGUAGE_DESIGN.md."""
 
 import sys
 from unittest.mock import patch

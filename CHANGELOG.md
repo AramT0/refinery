@@ -9,6 +9,9 @@ Refinery now says so when the SonarQube token cannot read the ratings. No settin
 - **`check_setup` tests it too.** The new check "SonarQube ratings" fails for such a token. It is optional: the engine stays ready, because only these details are missing.
 - **The setup instructions ask for a User Token.** They only said that the token must be able to run analyses.
 
+### Changed
+- The unit tests on GitHub are started by hand instead of on every push.
+
 ## 3.6.0 (2026-12-22)
 
 Reports show SonarQube's own ratings next to the Refinery score, and much more detail. The checks that protect Python code are safer. No settings or tool arguments changed.
@@ -24,7 +27,7 @@ Reports show SonarQube's own ratings next to the Refinery score, and much more d
 - The analyze skill presents a detailed report instead of a passed or failed verdict. Which files an improvement run works on has not changed.
 
 ### Fixed
-The seven findings LAN-01 to LAN-07 in `MULTILANGUAGE_DESIGN.md`:
+The seven findings LAN-01 to LAN-07 in `docs/archive/MULTILANGUAGE_DESIGN.md`:
 - **A fix can no longer break a method or an `async` function that other files use.** The API check compared only the names and arguments of functions and classes. It now also covers `async`, the methods, properties and attributes of classes, their base classes and the fields of dataclasses. Claude is told which members to keep. (LAN-01)
 - **Two functions can use the same import alias for different modules.** One of the modules lost its protection. (LAN-02)
 - **Code that Python cannot compile is rejected right away,** for example a `return` outside a function. (LAN-03)

@@ -7,7 +7,7 @@ Code quality for Claude Code: an MCP server and two Claude Code Skills that anal
 - **All or nothing.** In a project, all changes of one attempt are applied together or not at all. Every change is backed up, and changes that make the result worse are rolled back automatically.
 - **You stay in control.** When a change can only be checked with tests that the engine wrote itself, nothing is written until you review and approve the change set. Every applied change can be undone with `restore_backup`.
 
-> Status: 3.6.1. Developed on Windows 11, where 3.6.0 was tested end to end. The unit tests also pass on Linux; CI runs them on Windows, Linux and macOS. See [Limitations](#limitations) before using it on real projects.
+> Status: 3.6.1. Developed on Windows 11, where 3.6.0 was tested end to end. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
 
 ## How it works
 
@@ -320,7 +320,7 @@ Logs go to stderr. In Claude Code they are in the MCP server log (`claude --debu
 
 ## Limitations
 
-- **End-to-end tested on Windows 10 and 11 only.** The unit tests pass on Linux and run in CI on Windows, Linux and macOS, but full runs with SonarQube, Docker and Claude on Linux and macOS have not been done yet.
+- **End-to-end tested on Windows 10 and 11 only.** The unit tests last ran on Linux and macOS for 3.6.0 (the workflow in `.github/workflows/tests.yml` is started by hand), and full runs with SonarQube, Docker and Claude on Linux and macOS have not been done yet.
 - **Tests that need services** (databases, network) cannot pass in the sandbox, because it has no network.
 - **Python source files only.**
 - **Projects up to 200 Python files by default.**
