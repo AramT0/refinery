@@ -9,7 +9,7 @@ the open issues and shows small steps the ratings do not.
 
 from collections import defaultdict
 from file_manager import read_source_code, resolve_project_path, SourceEncodingError
-from languages import DISPLAY_NAMES, PYTHON, get_language, is_script
+from languages import find_language, get_display_names, get_language
 from scoring import SEVERITY_ORDER, calculate_project_score, get_scored_severity
 from sonar_details import NO_RATINGS, QUALITIES, get_issue_url, parse_effort
 
@@ -45,9 +45,12 @@ def get_file_status(file_report, ratings, threshold):
     reasons = []
 
     if file_report.get("parse_error"):
+        language = find_language(file_report["path"])
+
         return NEEDS_ATTENTION, [
-            file_report["parse_error_reason"] if is_script(file_report.get("path", ""))
-            else "Python cannot parse the file, so SonarQube could not check it"
+            f"{get_display_names()[get_language(file_report['path'])]} cannot parse the file, "
+            "so SonarQube could not check it" if language.knows_syntax_errors
+            else file_report["parse_error_reason"]
         ]
 
     for quality in QUALITIES:
@@ -172,32 +175,27 @@ def get_group_status(files, complete):
     # What was found stays true, but "clean" would claim too much.
     return status if complete or status == NEEDS_ATTENTION else INCOMPLETE
 
-def add_language_details(report, scripts, coverage_problem):
+def add_language_details(report, selected, coverage_problem):
     """
     Adds each file's language and a summary per language. The project has
     a score only when every source file was analyzed; an average over the
     rest would look better, or worse, than the project is.
-    scripts: core.scan.ScriptFiles. coverage_problem: why it is unknown
-    whether SonarQube analyzed the JavaScript and TypeScript files.
+    selected: core.scan.AnalysisFiles. coverage_problem: why it is unknown
+    whether SonarQube analyzed the files the engine cannot check itself.
     """
 
     files = {path: {**item, "language": get_language(path)} for path, item in report["files"].items()}
-
-    for path, item in files.items():
-        if is_script(path) and item.get("module") is None:
-            # Unknown, not empty: an analysis reads only Python's imports.
-            item.update(imports=None, imported_by=None, tests=None)
-
     languages = {}
 
-    for language, name in DISPLAY_NAMES.items():
+    for language, name in get_display_names().items():
         own = {path: item for path, item in files.items() if item["language"] == language}
-        missing = {path: why for path, why in scripts.not_analyzed.items() if get_language(path) == language}
+        missing = {path: why for path, why in selected.not_analyzed.items() if get_language(path) == language}
 
         if not own and not missing:
             continue
 
-        problem = coverage_problem if language != PYTHON and own else None
+        is_asked = any(not find_language(path).knows_syntax_errors for path in own)
+        problem = coverage_problem if is_asked else None
         complete = not missing and problem is None
         languages[language] = {
             "display_name": name,
@@ -207,13 +205,11 @@ def add_language_details(report, scripts, coverage_problem):
             "file_count": len(own),
             "total_issues": sum(item["total_issues"] for item in own.values()),
             "not_analyzed": group_by_reason(missing),
-            "excluded_files": [path for path in scripts.excluded_files if get_language(path) == language],
-            "skipped_file_count": sum(get_language(path) == language for path in scripts.skipped_files)
+            "excluded_files": [
+                path for path in selected.collect("excluded_files") if get_language(path) == language
+            ],
+            "skipped_file_count": sum(get_language(path) == language for path in selected.skipped_files)
         }
-
-    # Python's excluded files are in dependency_graph, as before.
-    languages.get(PYTHON, {}).pop("excluded_files", None)
-    languages.get(PYTHON, {}).pop("skipped_file_count", None)
 
     complete = all(language["complete"] for language in languages.values())
 
@@ -489,10 +485,8 @@ def render_report(title, report, weights):
         ("Files without tests", graph.get("untested_files")),
         ("Files with syntax errors", graph.get("parse_errors")),
         ("Files that could not be read", graph.get("unreadable_files")),
-        ("Excluded files", [
-            *(graph.get("excluded_files") or []),
-            *(path for item in (report.get("languages") or {}).values() for path in item.get("excluded_files", []))
-        ])
+        ("Files whose imports could not be read", graph.get("unknown_links")),
+        ("Excluded files", graph.get("excluded_files"))
     ]
 
     if any(paths for _, paths in notes):

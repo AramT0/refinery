@@ -8,7 +8,7 @@ import logging
 from pathlib import Path
 from config import SetupError
 from edits import NO_CHANGES
-from languages import is_script
+from languages.javascript.files import is_script
 
 logger = logging.getLogger(__name__)
 

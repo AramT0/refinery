@@ -1,4 +1,4 @@
-from validation import validate_test_code
+from languages.python.syntax import validate_test_code
 
 
 def test_function_based():

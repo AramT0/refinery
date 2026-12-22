@@ -7,9 +7,11 @@ import posixpath
 from collections import Counter
 from progress import report_progress
 from sandbox_image import prepare_sandbox
-from languages import PYTHON, SCRIPTS, is_script
+from languages import find_language
+from languages.javascript.files import is_script
+from languages.python.modules import get_importable_name
+from languages.python.syntax import validate_test_code
 from config import get_config, get_sonar_properties
-from validation import validate_test_code
 from pending_reviews import load_review, delete_review, mark_review_applied
 from file_manager import (
     read_source_code,
@@ -67,12 +69,11 @@ def find_test_coverage_problem(changes, generated_tests, graph, passed_tests=Non
 
     for change in changes:
         path = change["path"]
-        module_name = graph.module_for_path(path)
 
-        if path in graph.parse_errors or module_name is None:
+        if path in graph.parse_errors or path not in graph.files:
             return f"File cannot be checked as a module: {path}"
 
-        test_files = graph.tests_for[module_name]
+        test_files = graph.tests_for[path]
 
         if test_files and (passed_tests is None or has_passing_test(test_files, passed_tests)):
             continue
@@ -80,10 +81,10 @@ def find_test_coverage_problem(changes, generated_tests, graph, passed_tests=Non
         if is_script(path):
             return f"No project test that passes covers this file any more: {path}."
 
-        import_name = graph.importable_name(module_name)
+        import_name = get_importable_name(graph, path)
 
         if import_name is None or not any(validate_test_code(test["code"], import_name) for test in generated_tests):
-            return f"No generated test imports {import_name or module_name} ({path})."
+            return f"No generated test imports {import_name or graph.names[path]} ({path})."
 
     return None
 
@@ -208,7 +209,7 @@ def apply_change_set(changes, generated_tests, project_key, project_root, on_app
     # The change set came from improve_project, which may have run with
     # improve_code on a project above the file limit.
     # A change set holds files of one target only.
-    target = SCRIPTS if any(is_script(change["path"]) for change in changes) else PYTHON
+    target = find_language(changes[0]["path"]).key
     config = without_file_limit(prepare_sandbox(project_root, {**get_config(project_root), "target": target}))
     properties = get_sonar_properties()
 

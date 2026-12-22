@@ -5,25 +5,38 @@ select functions then pick the files that one run works on.
 
 import logging
 import os
-import sys
 from collections import Counter
 from pathlib import Path
-from core.paths import is_excluded_directory
+from core.paths import is_excluded_directory, is_excluded_file
 from core.scan import (
     EXCLUDED,
     SKIPPED,
     SOURCE,
     TEST,
+    AnalysisFiles,
     ProjectFiles,
     ProjectScan,
     ProjectTooLargeError,
-    ScannedFile,
-    ScriptFiles
+    ScannedFile
 )
-from languages import DISPLAY_NAMES, PYTHON, SCRIPT_LANGUAGES, classify_file, get_language
-from script_graph import find_nested_packages
+from languages import LANGUAGES, find_language, join_names
 
 logger = logging.getLogger(__name__)
+
+def classify_file(language, project_root, relative_path, exclude_patterns):
+    """Returns (role, reason) of a file (see core.scan)."""
+
+    skipped = language.why_skipped(project_root, relative_path)
+
+    if skipped:
+        return SKIPPED, skipped
+
+    is_test = language.is_test_file(relative_path)
+
+    if (language.exclude_tests or not is_test) and is_excluded_file(relative_path, exclude_patterns):
+        return EXCLUDED, "it matches the exclude setting"
+
+    return (TEST if is_test else SOURCE), None
 
 def scan_files(project_root, exclude_patterns=()):
     root_path = Path(project_root).resolve()
@@ -37,14 +50,15 @@ def scan_files(project_root, exclude_patterns=()):
 
         for file_name in file_names:
             file_path = current_path / file_name
-            language = get_language(file_name)
+            language = find_language(file_name)
 
             if language is None or file_path.is_symlink():
                 continue
 
             relative_path = file_path.relative_to(root_path).as_posix()
             files.append(ScannedFile(
-                relative_path, language, *classify_file(root_path, relative_path, exclude_patterns)
+                relative_path, language.get_name(file_name),
+                *classify_file(language, root_path, relative_path, exclude_patterns)
             ))
 
     counts = Counter((file.language, file.role) for file in files)
@@ -77,95 +91,95 @@ def why_file_is_out_of_scope(project_root, file_path, exclude_patterns=()):
         if is_excluded_directory(current):
             return f"its folder {current.relative_to(root_path).as_posix()} is never scanned"
 
-    _, reason = classify_file(root_path, relative.as_posix(), exclude_patterns)
+    language = find_language(relative.as_posix())
 
-    return reason
+    return classify_file(language, root_path, relative.as_posix(), exclude_patterns)[1] if language else None
 
 # ---------------------------------------------------------------------
 # The files of one run
 # ---------------------------------------------------------------------
 
-def select_python_files(scan, max_files):
-    found = ProjectFiles(
-        source_files=scan.paths(SOURCE, {PYTHON}),
-        test_files=scan.paths(TEST, {PYTHON}),
-        excluded_files=scan.paths(EXCLUDED, {PYTHON})
-    )
-
-    # Excluded files do not count towards the limit; excluding folders is
-    # the way to analyze a large repository.
-    count = len(found.source_files) + len(found.test_files)
-
-    if count > max_files:
-        raise ProjectTooLargeError(f"Project contains {count} Python files. The limit is {max_files}.")
-
-    return found
-
-def select_scripts(scan, max_files):
-    """
-    The JavaScript and TypeScript files of an analysis. A language with
-    more than max_files files is not analyzed; its source files are then
-    in not_analyzed, so the rest of the project still gets its report.
-    """
-
-    found = ScriptFiles(
-        source_files=scan.paths(SOURCE, SCRIPT_LANGUAGES),
-        test_files=scan.paths(TEST, SCRIPT_LANGUAGES),
-        excluded_files=scan.paths(EXCLUDED, SCRIPT_LANGUAGES),
-        skipped_files=scan.paths(SKIPPED, SCRIPT_LANGUAGES)
-    )
-
-    for language in SCRIPT_LANGUAGES:
-        count = sum(get_language(path) == language for path in found.source_files + found.test_files)
-
-        if count > max_files:
-            reason = (
-                f"The project has {count} {DISPLAY_NAMES[language]} files and the limit is {max_files}. "
-                "Raise max_project_files or leave folders out with the exclude setting."
-            )
-            found.not_analyzed.update({path: reason for path in found.source_files if get_language(path) == language})
-            found.test_files = [path for path in found.test_files if get_language(path) != language]
-
+def has_comma(path):
     # SonarQube separates paths with commas (see sonar.create_scan_settings).
-    found.not_analyzed.update({
-        path: "SonarQube cannot scan a file whose path contains a comma."
-        for path in found.source_files if "," in path and path not in found.not_analyzed
-    })
-    found.source_files = [path for path in found.source_files if path not in found.not_analyzed]
-    found.test_files = [path for path in found.test_files if "," not in path]
+    return "," in path
 
-    return found
-
-def select_package_scripts(project_root, scan, max_files):
+def select_for_analysis(scan, max_files):
     """
-    The JavaScript and TypeScript files that belong to the project's own
-    package.json, for an improvement run. A folder with a package.json of
-    its own is another package with its own tests; its files are left out
-    like excluded ones.
+    The files of an analysis, of every language. A language with more
+    than max_files files is not analyzed; its source files are then in
+    not_analyzed, so the rest of the project still gets its report.
     """
 
-    # Counted here: a run that changes files has one limit for all of them.
-    found = select_scripts(scan, sys.maxsize)
-    nested = find_nested_packages(project_root, found.source_files + found.test_files)
+    selected = AnalysisFiles()
+
+    for language in LANGUAGES:
+        # Counted by name: TypeScript above the limit does not stop JavaScript.
+        too_large = set()
+
+        for name, display_name in language.names.items():
+            # Excluded files do not count towards the limit; excluding
+            # folders is the way to analyze a large repository.
+            count = len(scan.paths(SOURCE, {name})) + len(scan.paths(TEST, {name}))
+
+            if count > max_files:
+                too_large.add(name)
+                reason = (
+                    f"The project has {count} {display_name} files and the limit is {max_files}. "
+                    "Raise max_project_files or leave folders out with the exclude setting."
+                )
+                selected.not_analyzed.update({path: reason for path in scan.paths(SOURCE, {name})})
+
+        names = language.names.keys() - too_large
+        sources = scan.paths(SOURCE, names)
+        selected.not_analyzed.update({
+            path: "SonarQube cannot scan a file whose path contains a comma."
+            for path in sources if has_comma(path)
+        })
+        selected.skipped_files += scan.paths(SKIPPED, language.names)
+        selected.by_language[language.key] = ProjectFiles(
+            source_files=[path for path in sources if not has_comma(path)],
+            test_files=[path for path in scan.paths(TEST, names) if not has_comma(path)],
+            excluded_files=scan.paths(EXCLUDED, language.names)
+        )
+
+    return selected
+
+def select_for_improvement(project_root, scan, language, max_files):
+    """
+    The files of an improvement run, which changes one language. A folder
+    with a project of its own inside this one has its own tests; its
+    files are left out like excluded ones.
+    """
+
+    sources, tests = (
+        [path for path in scan.paths(role, language.names) if not has_comma(path)] for role in (SOURCE, TEST)
+    )
+    nested = language.find_nested_projects(project_root, sources + tests)
 
     def is_own(path):
         return not any(path.startswith(f"{folder}/") for folder in nested)
 
-    project_files = ProjectFiles(
-        source_files=[path for path in found.source_files if is_own(path)],
-        test_files=[path for path in found.test_files if is_own(path)],
+    files = ProjectFiles(
+        source_files=[path for path in sources if is_own(path)],
+        test_files=[path for path in tests if is_own(path)],
         excluded_files=sorted(
-            found.excluded_files
+            scan.paths(EXCLUDED, language.names)
             # Files SonarQube cannot scan still take part in the tests.
-            + list(found.not_analyzed)
-            + [path for path in found.source_files + found.test_files if not is_own(path)]
+            + [path for path in scan.paths(SOURCE, language.names) if has_comma(path)]
+            + [path for path in sources + tests if not is_own(path)]
         )
     )
-    count = len(project_files.source_files) + len(project_files.test_files)
+    # A run that changes files has one limit for all of them.
+    count = len(files.source_files) + len(files.test_files)
 
     if count > max_files:
         raise ProjectTooLargeError(
-            f"Project contains {count} JavaScript and TypeScript files. The limit is {max_files}."
+            f"Project contains {count} {join_names(language.names.values(), 'and')} files. The limit is {max_files}."
         )
 
-    return project_files
+    if not files.source_files:
+        raise ValueError(
+            f"No {join_names(language.names.values(), 'or')} source files found in project: {project_root}"
+        )
+
+    return files

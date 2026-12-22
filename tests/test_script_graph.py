@@ -2,7 +2,7 @@ import json
 import pytest
 from core.scan import ProjectTooLargeError
 from project_files import scan_scripts
-from script_graph import build_script_context, read_path_aliases
+from languages.javascript.imports import build_script_context, read_path_aliases
 
 def create(root, files):
     for path, content in files.items():
@@ -41,15 +41,15 @@ def test_aliases_from_tsconfig(tmp_path):
 
 def test_damaged_and_circular_tsconfig(tmp_path):
     create(tmp_path, {"tsconfig.json": {"extends": "./other.json"}, "other.json": {"extends": "./tsconfig.json"}})
-    assert read_path_aliases(str(tmp_path)) == []
+    assert read_path_aliases(str(tmp_path), "tsconfig.json") == []
 
     create(tmp_path, {"tsconfig.json": "{ not json"})
-    assert read_path_aliases(str(tmp_path)) == []
+    assert read_path_aliases(str(tmp_path), "tsconfig.json") == []
 
 def test_aliases_never_leave_the_project(tmp_path):
     create(tmp_path, {"tsconfig.json": {"compilerOptions": {"paths": {"@/*": ["../../*"]}}}})
 
-    assert read_path_aliases(str(tmp_path)) == [("@/", "", True, [])]
+    assert read_path_aliases(str(tmp_path), "tsconfig.json") == [("@/", "", True, [])]
 
 def test_test_through_an_index_file_covers_the_definition(tmp_path):
     _, graph = scan(tmp_path, {
@@ -114,3 +114,27 @@ def test_context_names_the_exports(tmp_path):
     assert "- b.ts: b: function( x : number ): number" in context
     assert "Files that use this file: a.test.ts" in context
     assert "exactly the same signature): a: arrow( x : number )" in context
+
+def test_every_package_has_its_own_aliases(tmp_path):
+    aliases = {"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}
+    create(tmp_path, {
+        "web/tsconfig.json": aliases, "web/src/a.ts": 'import { b } from "@/b";', "web/src/b.ts": "export const b = 1;",
+        "admin/tsconfig.json": aliases, "admin/src/a.ts": 'import { b } from "@/b";', "admin/src/b.ts": "export const b = 1;"
+    })
+    _, graph = scan_scripts(tmp_path)
+
+    assert graph.imports["web/src/a.ts"] == {"web/src/b.ts"}
+    assert graph.imports["admin/src/a.ts"] == {"admin/src/b.ts"}
+
+def test_file_that_cannot_be_read_has_unknown_links(tmp_path):
+    _, graph = scan(tmp_path, {"broken.ts": "export function (", "a.ts": 'import "./broken";'})
+
+    assert graph.unknown_links == {"broken.ts"}
+    # SonarQube decides whether the file really has a syntax error.
+    assert graph.syntax_errors == []
+    assert graph.untested_files() == ["a.ts"]
+
+def test_tool_settings_need_no_tests(tmp_path):
+    _, graph = scan(tmp_path, {"vite.config.ts": "export default {};", "empty.ts": "", "a.ts": "export const a = 1;"})
+
+    assert graph.untested_files() == ["a.ts"]

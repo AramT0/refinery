@@ -7,7 +7,7 @@ Code quality for Claude Code: an MCP server and two Claude Code Skills that anal
 - **All or nothing.** In a project, all changes of one attempt are applied together or not at all. Every change is backed up, and changes that make the result worse are rolled back automatically.
 - **You stay in control.** When a change can only be checked with tests that the engine wrote itself, and for every change to JavaScript or TypeScript, nothing is written until you review and approve the change set. Every applied change can be undone with `restore_backup`.
 
-> Status: 4.1.1. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
+> Status: 4.2.0. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
 
 ## How it works
 
@@ -20,7 +20,7 @@ Claude Code ──► Skill (analyze / improve) ──► refinery MCP server
                                                                     Jest, Vitest)
 ```
 
-1. **Scan.** The engine finds the project's Python, JavaScript and TypeScript source and test files. It also builds a dependency graph (imports, dependents, tests per module, cycles): for Python with the `ast` module, and for JavaScript and TypeScript, in improvement runs, with tree-sitter.
+1. **Scan.** The engine finds the project's Python, JavaScript and TypeScript source and test files. It also builds a dependency graph (imports, dependents, tests per file, cycles) over all of them: Python is read with the `ast` module, JavaScript and TypeScript with tree-sitter.
 2. **Score.** SonarQube reports issues. Each file starts at 100 and loses points per issue: BLOCKER 20, HIGH 10, MEDIUM 5, LOW 2, INFO 0. The project score is the mean of the file scores, rounded down. The report shows this score next to SonarQube's own A to E ratings (see [The report](#the-report)). Improvement runs work on files below the target score (default 96).
 3. **Improve.** For each failing file, Claude gets the file, its issues, and the files it imports and is imported by. It answers with only the lines it changes, and the engine builds the whole new file from them, so every later check sees the complete file. Proposals that cannot be applied, break syntax or remove names other files use are rejected.
 4. **Verify.** The project's tests run in a Docker container with no network, a read-only file system, and no Linux capabilities. They run first on the current code (baseline), then with each proposal, then with all accepted proposals together.
@@ -353,7 +353,7 @@ Logs go to stderr. In Claude Code they are in the MCP server log (`claude --debu
 
 - **End-to-end tested on Windows 10 and 11 only.** The unit tests last ran on Linux and macOS for 3.6.0 (the workflow in `.github/workflows/tests.yml` is started by hand), and full runs with SonarQube, Docker and Claude on Linux and macOS have not been done yet.
 - **Tests that need services** (databases, network) cannot pass in the sandbox, because it has no network.
-- **JavaScript and TypeScript files without tests are not improved,** and the project must use npm with Jest or Vitest (see [Improving JavaScript and TypeScript](#improving-javascript-and-typescript)). An analysis does not show the import links between these files.
+- **JavaScript and TypeScript files without tests are not improved,** and the project must use npm with Jest or Vitest (see [Improving JavaScript and TypeScript](#improving-javascript-and-typescript)).
 - **Up to 200 files per language by default.**
 - **Class members are protected by name.** If another file uses a method called `total` on any object, no fix may remove or change a `total` method in a module that other files import. Some harmless changes are rejected because of this.
 - **Dynamic imports are not followed.** `importlib.import_module` and `__import__` calls are reported but not resolved.
@@ -400,11 +400,12 @@ plugins/refinery/                 The plugin: everything a user installs
     backups.py                    Listing and restoring backups
     core/                         Shared data types and rules (ProjectScan)
     project/scanner.py            Looking at the project once: what is every file?
-    languages.py                  The languages, and how their source and test files are named
-    script_code.py                Reading JavaScript and TypeScript: syntax, comments, imports, exports
-    script_graph.py               Their import graph, tests and path aliases
-    node_project.py               Their test tool, npm packages and test results
-    dependency_graph.py           Imports, dependents, tests, cycles, public API
+    project/graph.py              One dependency graph for all languages, circular imports
+    languages/                    One file or folder per language, found by itself
+      base.py                     What the engine asks a language
+      python/                     Python: file names, syntax, imports, public API
+      javascript/                 JavaScript and TypeScript: file names, syntax, imports, path aliases
+    node_project.py               Test tool, npm packages and test results of a Node.js project
     sonar.py                      SonarQube scanner and API
     scoring.py / reporting.py     Scores and reports
     sonar_details.py              SonarQube's ratings, measures and rule descriptions
@@ -416,7 +417,7 @@ plugins/refinery/                 The plugin: everything a user installs
     setup_check.py                check_setup
     run_lock.py / progress.py     One run per project, progress notifications
     file_manager.py               Reading, writing, encodings, backups, manifests
-    validation.py                 Input and generated-code checks
+    validation.py                 Checks of the tools' arguments
     config.py / config.json       Settings and where data is kept
 tests/                            Unit tests (pytest)
   integration/                    Scripts that use the real SonarQube, Claude CLI and Docker

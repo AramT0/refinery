@@ -1,11 +1,12 @@
-"""JavaScript and TypeScript: analyzed next to Python, never changed."""
+"""Several languages in one analysis."""
 
 from pathlib import Path
 from unittest.mock import patch
 import pytest
-from analysis import run_analysis, run_project_analysis, scan_project
-from languages import get_language, is_script_test_file, why_script_is_skipped
-from project_files import find_scripts
+from analysis import run_analysis, run_project_analysis
+from languages import get_language
+from languages.javascript.files import is_script_test_file, why_script_is_skipped
+from project_files import find_files, scan_python
 from sonar import PermissionDenied
 from sonar_details import get_sonar_details
 from test_analysis import CONFIG, PROPERTIES, create_issue
@@ -38,7 +39,7 @@ def analyze(root, answers, issues=(), config=CONFIG, file=None):
         if file:
             report = run_analysis(str(root / file), "shop", str(root), PROPERTIES, config)
         else:
-            report = run_project_analysis(str(root), "shop", PROPERTIES, config, include_scripts=True)
+            report = run_project_analysis(str(root), "shop", PROPERTIES, config)
 
     return report, Path(report["readable_report_path"]).read_text(encoding="utf-8"), scan
 
@@ -69,11 +70,12 @@ def test_files_are_found_by_role(tmp_path):
         "out/app.js", "coverage/prettify.js", "web/types.d.ts", "web/jquery.min.js"
     )
 
-    found = find_scripts(tmp_path, exclude=["old"])
+    found = find_files(tmp_path, exclude=["old"])
+    scripts = found.by_language["javascript_typescript"]
 
-    assert found.source_files == ["web/app.ts", "web/index.js"]
-    assert found.test_files == ["web/app.test.ts"]
-    assert found.excluded_files == ["old/legacy.js"]
+    assert scripts.source_files == ["web/app.ts", "web/index.js"]
+    assert scripts.test_files == ["web/app.test.ts"]
+    assert scripts.excluded_files == ["old/legacy.js"]
     assert found.skipped_files == ["coverage/prettify.js", "out/app.js", "web/jquery.min.js", "web/types.d.ts"]
     assert found.not_analyzed == {}
 
@@ -83,12 +85,12 @@ def test_ts_files_that_are_not_typescript(tmp_path):
     create(tmp_path, "view.tsx", content="<div/>;\n")
 
     assert "does not contain source code" in why_script_is_skipped(tmp_path, "video.ts")
-    assert find_scripts(tmp_path).source_files == ["view.tsx"]
+    assert find_files(tmp_path).collect("source_files") == ["view.tsx"]
 
 def test_python_discovery_is_unchanged(tmp_path):
     create(tmp_path, "app.py", "web/app.ts")
 
-    project_files, _ = scan_project(str(tmp_path), CONFIG)
+    project_files, _ = scan_python(tmp_path)
 
     assert project_files.all_files == ["app.py"]
 
@@ -110,7 +112,7 @@ def test_mixed_project_has_a_score_per_language(tmp_path):
     assert report["complete"] is True
     assert report["unscored_issue_count"] == 1
     assert report["files"]["web/a.ts"]["language"] == "typescript"
-    assert report["files"]["web/a.ts"]["imported_by"] is None
+    assert report["files"]["web/a.ts"]["imported_by"] == []
     assert report["files"]["web/a.ts"]["issues"][0]["code"] == "x = 1;"
     assert scan.call_args.args[0] == ["app.py", "web/a.ts", "web/b.ts", "web/c.js"]
     assert scan.call_args.kwargs["tests"] == ["web/a.test.ts"]
@@ -131,7 +133,7 @@ def test_file_sonarqube_did_not_analyze_leaves_no_project_score(tmp_path):
     assert report["languages"]["typescript"]["not_analyzed"][0]["files"] == ["web/broken.ts"]
     assert report["languages"]["python"] == {
         "display_name": "Python", "score": 100, "status": "clean", "complete": True,
-        "file_count": 1, "total_issues": 0, "not_analyzed": []
+        "file_count": 1, "total_issues": 0, "not_analyzed": [], "excluded_files": [], "skipped_file_count": 0
     }
     assert "## Not analyzed" in text and "web/broken.ts" in text
     assert "None" not in text
@@ -190,7 +192,7 @@ def test_project_without_python(tmp_path):
 def test_project_without_source_files(tmp_path):
     create(tmp_path, "a.d.ts")
 
-    with pytest.raises(ValueError, match="No Python, JavaScript or TypeScript source files"):
+    with pytest.raises(ValueError, match="No JavaScript, Python or TypeScript source files"):
         analyze(tmp_path, ANSWERS)
 
 def test_only_scripts_and_too_many_of_them(tmp_path):
@@ -237,7 +239,7 @@ def test_scripts_are_accepted_but_are_no_python_project(tmp_path):
     assert validate_file_path(str(tmp_path / "a.ts"), tmp_path.resolve()).name == "a.ts"
 
     with pytest.raises(ValueError, match="No Python source files"):
-        scan_project(str(tmp_path), CONFIG)
+        scan_python(tmp_path)
 
 def test_analysis_during_an_improvement_leaves_scripts_out(tmp_path):
     create(tmp_path, "app.py", "web/a.ts")
@@ -247,8 +249,10 @@ def test_analysis_during_an_improvement_leaves_scripts_out(tmp_path):
         patch("analysis.wait_for_analysis"),
         patch("analysis.get_sonar_issues", return_value=[])
     ):
-        report = run_project_analysis(str(tmp_path), "shop", PROPERTIES, CONFIG)
+        report = run_project_analysis(
+            str(tmp_path), "shop", PROPERTIES, {**CONFIG, "target": "python"}, *scan_python(tmp_path)
+        )
 
     assert scan.call_args.args[0] == ["app.py"]
     assert report["project_score"] == 100
-    assert "languages" not in report
+    assert list(report["languages"]) == ["python"]

@@ -38,7 +38,7 @@ class ProjectScan:
 
 @dataclass
 class ProjectFiles:
-    """The files one improvement run works on, or an analysis of Python."""
+    """The files of one language that a run works on."""
 
     source_files: list[str] = field(default_factory=list)
     test_files: list[str] = field(default_factory=list)
@@ -47,8 +47,8 @@ class ProjectFiles:
     # changed, but still copied into the sandbox and read for imports.
     excluded_files: list[str] = field(default_factory=list)
 
-    # Folders that the run of the generated tests also needs on sys.path
-    # (see DependencyGraph.generated_test_roots).
+    # Folders that the run of the generated tests also needs on the
+    # import path (see Language.get_test_import_roots).
     generated_test_roots: list[str] = field(default_factory=list)
 
     @property
@@ -56,12 +56,16 @@ class ProjectFiles:
         return sorted(self.source_files + self.test_files + self.excluded_files)
 
 @dataclass
-class ScriptFiles:
-    """The JavaScript and TypeScript files of an analysis."""
+class AnalysisFiles:
+    """The files of one analysis, of every language it covers."""
 
-    source_files: list[str] = field(default_factory=list)
-    test_files: list[str] = field(default_factory=list)
-    excluded_files: list[str] = field(default_factory=list)
+    # Language key → its files
+    by_language: dict[str, ProjectFiles] = field(default_factory=dict)
     skipped_files: list[str] = field(default_factory=list)
     # Source files that should be in the report but cannot be: path → why.
     not_analyzed: dict[str, str] = field(default_factory=dict)
+
+    def collect(self, name):
+        """The source_files, test_files or excluded_files of all languages."""
+
+        return sorted(path for files in self.by_language.values() for path in getattr(files, name))

@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from config import SetupError
 from file_manager import resolve_project_path
-from script_graph import find_type_config, read_json_with_comments
+from languages.javascript.imports import find_type_config, read_json_with_comments
 
 logger = logging.getLogger(__name__)
 

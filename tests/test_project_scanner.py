@@ -1,8 +1,8 @@
 import pytest
 from core.scan import ProjectTooLargeError, ScannedFile
-from languages import is_test_file
+from languages.python.files import is_test_file
 from project.scanner import scan_files, why_file_is_out_of_scope
-from project_files import find_python_files
+from project_files import find_python_files, scan_python
 
 def create_files(root, relative_paths):
     for relative_path in relative_paths:
@@ -63,7 +63,7 @@ def test_project_file_limit(tmp_path):
     create_files(tmp_path, ["a.py", "b.py", "c.py"])
 
     with pytest.raises(ProjectTooLargeError, match="contains 3 Python files"):
-        find_python_files(tmp_path, max_files=2)
+        scan_python(tmp_path, max_files=2)
 
 @pytest.mark.parametrize("relative_path, expected", [
     ("test_cart.py", True),
@@ -123,9 +123,9 @@ def test_excluded_files_do_not_count_towards_limit(tmp_path):
     make_files(tmp_path, ["app.py"] + [f"vendor/m{i}.py" for i in range(5)])
 
     with pytest.raises(ProjectTooLargeError):
-        find_python_files(tmp_path, max_files=3)
+        scan_python(tmp_path, max_files=3)
 
-    files = find_python_files(tmp_path, max_files=3, exclude=["vendor"])
+    files, _ = scan_python(tmp_path, max_files=3, exclude=["vendor"])
 
     assert files.source_files == ["app.py"]
 

@@ -6,6 +6,7 @@ import anyio.from_thread
 import anyio.lowlevel
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from languages import LANGUAGES
 from progress import progress_reporter
 from logger_config import setup_logging
 from analysis import run_analysis, run_project_analysis
@@ -34,7 +35,10 @@ from validation import (
 
 logger = logging.getLogger(__name__)
 
-mcp = MCPServer("Python Code Analyzer")
+mcp = MCPServer("Refinery")
+
+# The keys improve_project accepts, straight from the languages.
+IMPROVABLE = tuple(language.key for language in LANGUAGES if language.can_improve)
 
 # Errors whose message tells the user what to do. The MCP library hides
 # the message of any other exception, so these are passed on as ToolError.
@@ -201,12 +205,12 @@ def analyze_project(
     ctx: Context | None = None
 ) -> dict:
     """
-    Analyze all Python, JavaScript and TypeScript files of a project.
+    Analyze all files of a project in the supported languages.
 
     Discovers source and test files, builds the import dependency graph
-    (Python only) and analyzes every source file with SonarQube in a
-    single run. languages holds a score per language and the files that
-    could not be analyzed; project_score is then null.
+    and analyzes every source file with SonarQube in a single run.
+    languages holds a score per language and the files that could not be
+    analyzed; project_score is then null.
     Returns SonarQube's A to E ratings next to the engine's 0 to 100
     score for the project and per file, each file's status, the details
     of every issue, the files each file imports and is imported by, and
@@ -236,8 +240,7 @@ def analyze_project(
         str(root_path),
         project_key,
         properties,
-        config,
-        include_scripts=True
+        config
     )
 
 
@@ -247,7 +250,7 @@ def analyze_project(
 def improve_project(
     project_root: str,
     project_key: str,
-    language: Literal["python", "javascript_typescript"] | None = None,
+    language: Literal[IMPROVABLE] | None = None,
     ctx: Context | None = None
 ) -> dict:
     """

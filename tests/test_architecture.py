@@ -14,10 +14,10 @@ ENGINE = Path(__file__).resolve().parent.parent / "plugins" / "refinery" / "engi
 LAYERS = {
     "server": {"launcher", "mcp_server"},
     "workflows": {
-        "analysis", "improvement", "approval", "backups", "setup_check", "report_details", "reporting"
+        "analysis", "improvement", "approval", "backups", "setup_check", "report_details", "reporting", "validation"
     },
     "project": {"scoring"},
-    "languages": {"languages", "dependency_graph", "script_code", "script_graph", "node_project", "validation"},
+    "languages": {"node_project"},
     "services": {
         "sonar", "sonar_details", "llm", "edits", "sandbox", "sandbox_image", "file_manager", "pending_reviews",
         "run_lock"
@@ -31,9 +31,9 @@ ORDER = list(LAYERS)
 # Uses of a higher layer from before the rework. Each step removes some;
 # none may be added.
 KNOWN_VIOLATIONS = {
-    ("llm", "languages"),
+    ("llm", "languages.javascript.files"),
     ("sandbox", "node_project"),
-    ("sandbox_image", "languages"),
+    ("sandbox_image", "languages.javascript.files"),
     ("sandbox_image", "node_project"),
     ("sonar", "reporting")
 }
@@ -41,15 +41,17 @@ KNOWN_VIOLATIONS = {
 def get_layer(module):
     folder = module.split(".")[0]
 
-    return next((layer for layer, files in LAYERS.items() if folder == layer and "." in module or module in files), None)
+    return next((layer for layer, files in LAYERS.items() if folder == layer or module in files), None)
 
 def get_modules():
     names = (path.relative_to(ENGINE).with_suffix("").as_posix().replace("/", ".") for path in ENGINE.rglob("*.py"))
 
-    return sorted(name for name in names if not name.endswith("__init__"))
+    return sorted(name.removesuffix(".__init__") for name in names)
 
 def get_imports(module):
-    tree = ast.parse((ENGINE / f"{module.replace('.', '/')}.py").read_text(encoding="utf-8"))
+    path = ENGINE / module.replace(".", "/")
+    path = path / "__init__.py" if path.is_dir() else path.with_name(f"{path.name}.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"))
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module:

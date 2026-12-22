@@ -55,7 +55,7 @@ improve_project(project_root, project_key)
 | `analysis.py` | SonarQube analysis of a single file and of a project (formerly `workflow.run_analysis` and `project_workflow`). Never changes files. |
 | `improvement.py` | The improvement flow: preparing tests, Claude attempts, checking candidates, applying and rolling back (formerly `main.py` and steps from `workflow`). Project improvement lives here too. |
 | `approval.py` | Applying approved proposals. |
-| `validation.py` | All checks: MCP arguments (paths, keys) and Claude's code and tests (including the validators that used to be in `config`). |
+| `validation.py` | All checks: MCP arguments (paths, keys) and Claude's code and tests (including the validators that used to be in `config`). Since 4.2.0 the checks of code and tests are in `languages/python/syntax.py`. |
 | `config.py` | Loading the environment and the settings files only. |
 
 ### 4.1 Project discovery: `project_scanner.py` (new)
@@ -76,6 +76,8 @@ discover_project_files(project_root) -> ProjectFiles
 **Later:** the `exclude` setting (2.7) keeps chosen files out of scanning, scoring and changes.
 
 ### 4.2 Dependency graph: `dependency_graph.py` (new)
+
+Since 4.2.0 this is `languages/python/modules.py` (`build_module_graph`) and the public API is in `languages/python/api.py`.
 
 ```python
 build_dependency_graph(project_root, project_files) -> DependencyGraph
@@ -351,7 +353,7 @@ Each stage is its own commit, and the unit tests run at the end of each stage.
 
 ## 10. JavaScript and TypeScript improvements (4.1)
 
-- **One workflow, two readers.** Improvement, approval, rollback and backups are the same code for every language. The run's `target` in the config decides what `scan_project` returns and which sandbox is prepared; checks on one file go by its extension. The interface in `MULTI_LANGUAGE.md` 4 was not built: Python's code stayed where it was, and a second reader (`script_code.py`, `script_graph.py`) and a second test runner (`node_project.py`) stand next to it.
+- **One workflow, two readers.** Improvement, approval, rollback and backups are the same code for every language. The run's `target` in the config decides what `scan_project` returns and which sandbox is prepared; checks on one file go by its extension. Since 4.2 the readers are files or folders in `languages/` behind one interface (`languages/base.py`), and the dependency graph knows every file by its path; see [ARCHITECTURE.md](ARCHITECTURE.md). The second test runner (`node_project.py`) still stands next to Python's.
 - **One run, one target.** JavaScript and TypeScript count as one, because they import each other and share their tests. Python never does.
 - **A module is its path.** There are no module names to work out. Imports are followed through index files (`export * from`), so a test that imports `../src` covers the file that defines the name. Aliases come from `tsconfig.json` or `jsconfig.json`; those that only a Vite or Jest config knows are not seen, and such an import counts as a package. The file is then at worst skipped for having no tests.
 - **What counts as a test of a file.** It imports the file for more than its types, does not replace it by a mock, and had a test that passed on the original code.

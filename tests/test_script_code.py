@@ -1,5 +1,5 @@
 import pytest
-from script_code import (
+from languages.javascript.code import (
     find_added_suppressions,
     find_script_api_breaks,
     get_script_comment_block,

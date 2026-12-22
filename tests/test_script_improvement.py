@@ -7,7 +7,7 @@ import pytest
 from approval import apply_approved_changes
 from file_manager import create_manifest
 from improvement import check_candidate, find_regression, find_removed_comments, improve_project
-from languages import SCRIPTS
+from languages.javascript.files import KEY as SCRIPTS
 from sandbox import TestRun as Run
 from sandbox import copy_project, run_from_node_output, run_project_baseline, run_project_tests_with_output
 from project.scanner import scan_files

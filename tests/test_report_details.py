@@ -169,7 +169,7 @@ ALL_A = dict.fromkeys(("reliability", "security", "maintainability"), "A")
 
 def file_report(score=100, parse_error=False, **severities):
     counts = dict.fromkeys(("BLOCKER", "HIGH", "MEDIUM", "LOW", "INFO"), 0) | severities
-    return {"score": score, "severity_counts": counts, "parse_error": parse_error}
+    return {"path": "a.py", "score": score, "severity_counts": counts, "parse_error": parse_error}
 
 @pytest.mark.parametrize("report, ratings, expected", [
     (file_report(), ALL_A, "clean"),

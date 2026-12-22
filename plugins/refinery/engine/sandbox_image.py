@@ -31,7 +31,7 @@ from pathlib import Path
 from progress import report_progress
 from config import ENGINE_ROOT, SetupError
 from file_manager import resolve_project_path
-from languages import SCRIPTS
+from languages.javascript.files import KEY as SCRIPTS
 from node_project import create_node_dockerfile, read_node_project
 
 logger = logging.getLogger(__name__)

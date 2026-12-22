@@ -1,11 +1,7 @@
 import pytest
-from project_files import find_python_files
-from dependency_graph import (
-    build_dependency_graph,
-    get_module_name,
-    extract_public_api,
-    find_api_breaks
-)
+from languages.python.api import extract_public_api, find_api_breaks
+from languages.python.modules import build_module_graph, get_module_name
+from project_files import find_python_files, scan_python
 
 def create_project(root, files):
     for relative_path, content in files.items():
@@ -13,7 +9,7 @@ def create_project(root, files):
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(content, encoding="utf-8")
 
-    return build_dependency_graph(root, find_python_files(root))
+    return build_module_graph(root, find_python_files(root))
 
 SHOP_PROJECT = {
     "shop/__init__.py": "",
@@ -101,14 +97,14 @@ def test_external_imports_ignored(tmp_path):
     assert graph.imports["app"] == set()
 
 def test_cycles_detected(tmp_path):
-    graph = create_project(tmp_path, {
+    create_project(tmp_path, {
         "a.py": "import b\n",
         "b.py": "import c\n",
         "c.py": "import a\n",
         "d.py": "import a\n"
     })
 
-    assert graph.cycles == [["a", "b", "c"]]
+    assert scan_python(tmp_path)[1].cycles == [["a.py", "b.py", "c.py"]]
 
 def test_star_import(tmp_path):
     graph = create_project(tmp_path, {
@@ -257,12 +253,12 @@ def test_public_api_in_top_level_blocks():
 
 
 def test_unreadable_file_reported(tmp_path):
-    from dependency_graph import build_dependency_graph
+    from languages.python.modules import build_module_graph
 
     (tmp_path / "good.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "bad.py").write_bytes(b"name = '\xe7'\n")
 
-    graph = build_dependency_graph(tmp_path, find_python_files(tmp_path))
+    graph = build_module_graph(tmp_path, find_python_files(tmp_path))
 
     assert graph.unreadable_files == ["bad.py"]
     assert "bad.py" in graph.parse_errors
@@ -288,7 +284,7 @@ def test_tests_reach_modules_through_packages(tmp_path):
 
 
 def test_excluded_files_keep_names_protected(tmp_path):
-    from dependency_graph import build_dependency_graph
+    from languages.python.modules import build_module_graph
 
     files = {
         "shop/__init__.py": "",
@@ -301,7 +297,7 @@ def test_excluded_files_keep_names_protected(tmp_path):
         (tmp_path / path).write_text(content, encoding="utf-8")
 
     project_files = find_python_files(tmp_path, exclude=["scripts"])
-    graph = build_dependency_graph(tmp_path, project_files)
+    graph = build_module_graph(tmp_path, project_files)
 
     assert graph.excluded_files == ["scripts/report.py"]
     assert graph.module_for_path("scripts/report.py") is None
@@ -390,3 +386,20 @@ def test_broken_config_files_are_skipped(tmp_path):
     })
 
     assert graph.untested_modules() == ["lib.util"]
+
+# ---------------------------------------------------------------------
+# The graph the engine works with knows files by path
+# ---------------------------------------------------------------------
+
+def test_graph_by_path_says_the_same(tmp_path):
+    modules = create_project(tmp_path, SHOP_PROJECT)
+    _, graph = scan_python(tmp_path)
+
+    assert graph.files == set(modules.modules.values())
+    assert graph.names["shop/cart.py"] == "shop.cart"
+    assert graph.imports["shop/checkout.py"] == {"shop/pricing.py", "shop/cart.py"}
+    assert graph.dependents["shop/pricing.py"] == {"shop/cart.py", "shop/checkout.py"}
+    assert graph.tests_for["shop/cart.py"] == {"tests/test_cart.py"}
+    assert graph.used_names["shop/cart.py"] == {"Cart"}
+    assert graph.untested_files() == sorted(modules.modules[name] for name in modules.untested_modules())
+    assert "shop/__init__.py" in graph.need_no_tests

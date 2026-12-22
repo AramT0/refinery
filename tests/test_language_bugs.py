@@ -8,12 +8,15 @@ import pytest
 import improvement
 from analysis import scan_project, without_file_limit
 from approval import find_test_coverage_problem
-from dependency_graph import find_api_breaks, find_cycles
+from languages.python.api import find_api_breaks
+from languages.python.modules import get_importable_name
+from languages.python.syntax import validate_code, validate_test_code
+from project.graph import find_cycles
 from improvement import build_file_context, check_candidate, select_target_files, generate_project_tests
 from sandbox import get_python_path
-from validation import validate_code, validate_file_path, validate_test_code
+from validation import validate_file_path
 
-CONFIG = {"max_project_files": 200}
+CONFIG = {"max_project_files": 200, "target": "python"}
 
 def scan(root, files):
     for relative_path, content in files.items():
@@ -140,8 +143,8 @@ TWO = "def two():\n    import b as svc\n    svc.ship()\n"
 def test_same_alias_in_two_functions(tmp_path, main):
     _, graph = scan(tmp_path, {**MODULES, "main.py": main})
 
-    assert graph.used_names["a"] == {"pay"}
-    assert graph.used_names["b"] == {"ship"}
+    assert graph.used_names["a.py"] == {"pay"}
+    assert graph.used_names["b.py"] == {"ship"}
     assert "removed: pay" in check_candidate(MODULES["a.py"], "def receive():\n    pass\n", "a.py", graph)[1]
 
 @pytest.mark.parametrize("main", [
@@ -160,7 +163,7 @@ def test_same_alias_in_two_functions(tmp_path, main):
 def test_alias_scopes(tmp_path, main):
     _, graph = scan(tmp_path, {**MODULES, "main.py": main})
 
-    assert "pay" in graph.used_names["a"]
+    assert "pay" in graph.used_names["a.py"]
 
 def test_relative_import_alias_in_a_function(tmp_path):
     _, graph = scan(tmp_path, {
@@ -168,8 +171,8 @@ def test_relative_import_alias_in_a_function(tmp_path):
         "shop/main.py": "def one():\n    from . import a as svc\n    svc.pay()\n\ndef two():\n    from . import b as svc\n    svc.ship()\n"
     })
 
-    assert graph.used_names["shop.a"] == {"pay"}
-    assert graph.used_names["shop.b"] == {"ship"}
+    assert graph.used_names["shop/a.py"] == {"pay"}
+    assert graph.used_names["shop/b.py"] == {"ship"}
 
 # --- LAN-03: code that parses but does not compile ---
 
@@ -188,7 +191,7 @@ def test_uncompilable_project_file_still_protects_names(tmp_path):
     _, graph = scan(tmp_path, {**MODULES, "main.py": "from a import pay\nreturn pay()\n"})
 
     assert graph.parse_errors == ["main.py"]
-    assert graph.used_names["a"] == {"pay"}
+    assert graph.used_names["a.py"] == {"pay"}
 
 # --- LAN-04: import names in nested projects ---
 
@@ -227,9 +230,7 @@ def test_nested_project_uses_its_short_name(tmp_path):
 ])
 def test_unclear_import_name_is_skipped_before_any_claude_call(tmp_path, extra):
     _, graph = scan(tmp_path, {**NESTED, **extra})
-    module = graph.module_for_path(PRICE)
-
-    assert graph.importable_name(module) not in ("shop.price", module)
+    assert get_importable_name(graph, PRICE) not in ("shop.price", graph.names[PRICE])
 
 def test_file_without_import_name_is_skipped(tmp_path):
     _, graph = scan(tmp_path, {"my-script.py": "X = 1\n"})
@@ -245,7 +246,7 @@ def test_ordinary_projects_need_no_extra_folders(tmp_path):
         "shop/cart.py": "X = 1\n", "tests/test_cart.py": "from cart import X\n", "pytest.ini": "[pytest]\npythonpath = shop\n"
     })
 
-    assert graph.importable_name("shop.cart") == "shop.cart"
+    assert get_importable_name(graph, "shop/cart.py") == "shop.cart"
     assert project_files.generated_test_roots == []
     assert get_python_path(tmp_path) == "/app"
     assert get_python_path(tmp_path, ["a/src"]) == "/app:/app/a/src"

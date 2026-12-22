@@ -25,11 +25,10 @@ from llm import (
     generate_tests,
     find_claude
 )
-from validation import validate_code, validate_test_code
 from core.scan import SOURCE
-from languages import PYTHON, SCRIPT_LANGUAGES, SCRIPTS, is_script
+from languages import LANGUAGES, find_language, get_language_by_key, join_names
 from project.scanner import scan_files
-from script_code import (
+from languages.javascript.code import (
     find_added_suppressions,
     find_script_api_breaks,
     get_script_comment_block,
@@ -37,7 +36,11 @@ from script_code import (
     get_script_header_end,
     is_valid_script
 )
-from script_graph import build_script_context
+from languages.javascript.files import KEY as SCRIPTS, is_script
+from languages.javascript.imports import build_script_context
+from languages.python.api import extract_public_api, find_api_breaks, get_protected_members
+from languages.python.modules import KEY as PYTHON, get_importable_name, get_used_members
+from languages.python.syntax import validate_code, validate_test_code
 from pending_reviews import save_review
 from sandbox import (
     run_project_tests_with_output,
@@ -47,7 +50,6 @@ from sandbox import (
     GENERATED_TESTS_DIR
 )
 from analysis import NOT_ANALYZED, run_project_analysis, scan_project, without_file_limit
-from dependency_graph import extract_public_api, find_api_breaks, get_protected_members
 from file_manager import (
     read_source_code,
     resolve_project_path,
@@ -86,16 +88,12 @@ def build_file_context(project_root, relative_path, graph, max_chars):
     if is_script(relative_path):
         return shorten_context(build_script_context(project_root, relative_path, graph), max_chars)
 
-    module_name = graph.module_for_path(relative_path)
-
-    if module_name is None:
+    if relative_path not in graph.files:
         return "No project context is available for this file."
 
     lines = ["Project modules used by this file:"]
 
-    for imported_module in sorted(graph.imports[module_name]):
-        imported_path = graph.modules[imported_module]
-
+    for imported_path in sorted(graph.imports[relative_path]):
         try:
             public_api = extract_public_api(
                 read_project_file(project_root, imported_path)
@@ -113,11 +111,9 @@ def build_file_context(project_root, relative_path, graph, max_chars):
     if len(lines) == 1:
         lines.append("- none")
 
-    used_names = sorted(graph.used_names[module_name])
-    dependents = sorted(
-        graph.modules[dependent] for dependent in graph.dependents[module_name]
-    )
-    tests = sorted(graph.tests_for[module_name])
+    used_names = sorted(graph.used_names[relative_path])
+    dependents = sorted(graph.dependents[relative_path])
+    tests = sorted(graph.tests_for[relative_path])
 
     lines.append(
         "Files that use this file: "
@@ -131,7 +127,7 @@ def build_file_context(project_root, relative_path, graph, max_chars):
     try:
         members = get_protected_members(
             read_project_file(project_root, relative_path),
-            graph.used_members(module_name)
+            get_used_members(graph, relative_path)
         )
     except SyntaxError:
         members = []
@@ -228,7 +224,7 @@ def select_target_files(
     for path in failing_files:
         if path in graph.parse_errors:
             skipped[path] = "parse_error"
-        elif graph.module_for_path(path) is None:
+        elif path not in graph.files:
             skipped[path] = "no_module_name"
         elif needs_import_name(path, graph):
             # Known before any Claude call: a generated test could not import it.
@@ -254,9 +250,7 @@ def select_target_files(
 def needs_import_name(path, graph):
     """True for a file without tests that no generated test could import."""
 
-    module_name = graph.module_for_path(path)
-
-    return not graph.tests_for[module_name] and graph.importable_name(module_name) is None
+    return not is_script(path) and not graph.tests_for[path] and get_importable_name(graph, path) is None
 
 def get_test_origin(path, graph, passed_tests=None):
     """
@@ -269,8 +263,7 @@ def get_test_origin(path, graph, passed_tests=None):
     which never counts as evidence.
     """
 
-    module_name = graph.module_for_path(path)
-    test_files = graph.tests_for[module_name]
+    test_files = graph.tests_for[path]
 
     if test_files and passed_tests and has_passing_test(test_files, passed_tests):
         return "existing"
@@ -301,7 +294,7 @@ def generate_project_tests(project_root, project_files, path, graph, config, tes
     """
 
     # Also the name the approval step looks for in the tests.
-    module_name = graph.importable_name(graph.module_for_path(path))
+    module_name = get_importable_name(graph, path)
 
     if module_name is None:
         logger.warning("No test can import %s: its path is no valid import name.", path)
@@ -658,12 +651,11 @@ def check_candidate(source_code, candidate_code, path, graph):
 
         api_breaks = find_script_api_breaks(source_code, candidate_code, path)
     else:
-        module_name = graph.module_for_path(path)
         api_breaks = find_api_breaks(
             source_code,
             candidate_code,
-            graph.used_names[module_name],
-            graph.used_members(module_name)
+            graph.used_names[path],
+            get_used_members(graph, path)
         )
 
     if api_breaks:
@@ -887,7 +879,8 @@ def apply_project_changes(
             project_root,
             project_key,
             properties,
-            config
+            config,
+            *scan_project(project_root, config)
         )
 
         return "rolled_back", restored_report, backup_path
@@ -1023,7 +1016,7 @@ def prepare_attempt_targets(project_root, project_files, graph, targets, config,
         test_paths = {}
 
         for path in new_paths:
-            test_paths[path] = get_generated_test_path(graph.module_for_path(path), project_files, taken)
+            test_paths[path] = get_generated_test_path(graph.names[path], project_files, taken)
             taken.add(test_paths[path])
 
         results = run_parallel(
@@ -1077,23 +1070,30 @@ def choose_attempt_targets(
 
 def choose_target(scan, only, language):
     """
-    Returns (target, other_files): the language of the run, and how many
-    source files of the other one it leaves alone. A run changes either
-    Python, or JavaScript and TypeScript.
+    Returns (target, other_files): the key of the language the run
+    changes, and how many source files of other languages it leaves alone.
     """
 
     if only is not None:
-        targets = {SCRIPTS if is_script(path) else PYTHON for path in only}
+        targets = {find_language(path).key for path in only}
 
         if len(targets) > 1:
-            raise ValueError("Improve Python files and JavaScript or TypeScript files in separate runs.")
+            raise ValueError("Improve files of different languages in separate runs.")
 
-        return targets.pop(), 0
+        [target] = targets
+        other_files = 0
+    else:
+        counts = {item.key: len(scan.paths(SOURCE, item.names)) for item in LANGUAGES}
+        # Python first, as before there were others; then what there is.
+        candidates = [PYTHON, *(item.key for item in LANGUAGES if item.can_improve)]
+        target = language or next((key for key in candidates if counts[key]), PYTHON)
+        other_files = sum(count for key, count in counts.items() if key != target)
 
-    counts = {PYTHON: len(scan.paths(SOURCE, {PYTHON})), SCRIPTS: len(scan.paths(SOURCE, SCRIPT_LANGUAGES))}
-    target = language or (PYTHON if counts[PYTHON] or not counts[SCRIPTS] else SCRIPTS)
+    if not get_language_by_key(target).can_improve:
+        names = join_names(get_language_by_key(target).names.values(), "and")
+        raise ValueError(f"{names} files can be analyzed, but not improved yet.")
 
-    return target, counts[SCRIPTS if target == PYTHON else PYTHON]
+    return target, other_files
 
 def check_scripts_analyzed(report, only):
     """
@@ -1131,7 +1131,7 @@ def improve_project(project_root, project_key, only=None, language=None):
     accepted change relies on generated tests, nothing is applied and
     the whole change set is returned for user review.
     JavaScript and TypeScript changes are always returned for review.
-    language: languages.PYTHON or SCRIPTS; None chooses by the files.
+    language: the key of a language; None chooses by the files.
     """
 
     logger.info("Starting project improvement workflow.")
