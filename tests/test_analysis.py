@@ -1,8 +1,8 @@
 import json
-from unittest.mock import patch
 import pytest
 from analysis import run_project_analysis, group_issues_by_file
 from scoring import calculate_project_score
+from stand_ins import fake_sonar
 
 CONFIG = {
     "threshold": 99,
@@ -13,8 +13,6 @@ CONFIG = {
     "report_dir": "reports",
     "max_project_files": 200
 }
-
-PROPERTIES = {"sonar.host.url": "http://localhost:9000"}
 
 def create_issue(path, severity="LOW", line=3, project_key="shop"):
     return {
@@ -44,14 +42,10 @@ def run_with_issues(tmp_path, issues):
     project_root = tmp_path / "project"
     create_shop_project(project_root)
 
-    with (
-        patch("analysis.run_sonar_scan", return_value="task-url") as mock_scan,
-        patch("analysis.wait_for_analysis"),
-        patch("analysis.get_sonar_issues", return_value=issues)
-    ):
-        report = run_project_analysis(str(project_root), "shop", PROPERTIES, CONFIG)
+    sonar = fake_sonar(issues)
+    report = run_project_analysis(str(project_root), "shop", sonar, CONFIG)
 
-    return report, mock_scan
+    return report, sonar.find_issues
 
 def test_group_issues_by_file():
     issues = [
@@ -93,7 +87,7 @@ def test_project_analysis_report(tmp_path):
 
     # One scan with all source files and test files passed separately
     scan_args = mock_scan.call_args
-    assert scan_args.args[0] == [
+    assert scan_args.args[2] == [
         "broken.py",
         "shop/__init__.py",
         "shop/cart.py",
@@ -147,7 +141,7 @@ def test_project_without_sources(tmp_path):
     (tmp_path / "test_only.py").write_text("def test_x():\n    pass\n", encoding="utf-8")
 
     with pytest.raises(ValueError, match="No JavaScript, Python or TypeScript source files found"):
-        run_project_analysis(str(tmp_path), "shop", PROPERTIES, CONFIG)
+        run_project_analysis(str(tmp_path), "shop", fake_sonar(), CONFIG)
 
 
 # ---------------------------------------------------------------------
@@ -157,16 +151,10 @@ def test_project_without_sources(tmp_path):
 def analyze_single(project_root, relative_path, config=CONFIG, issues=()):
     from analysis import run_analysis
 
-    with (
-        patch("analysis.run_sonar_scan", return_value="task-url") as mock_scan,
-        patch("analysis.wait_for_analysis"),
-        patch("analysis.get_sonar_issues", return_value=list(issues))
-    ):
-        report = run_analysis(
-            str(project_root / relative_path), "shop", str(project_root), PROPERTIES, config
-        )
+    sonar = fake_sonar(issues)
+    report = run_analysis(str(project_root / relative_path), "shop", str(project_root), sonar, config)
 
-    return report, mock_scan
+    return report, sonar.find_issues
 
 @pytest.mark.parametrize("exclude, relative_path", [
     (["shop/pricing.py"], "shop/pricing.py"),

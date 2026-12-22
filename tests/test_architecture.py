@@ -18,21 +18,17 @@ LAYERS = {
     },
     "project": {"scoring"},
     "languages": set(),
-    "services": {
-        "sonar", "sonar_details", "llm", "edits", "sandbox", "sandbox_image", "file_manager", "pending_reviews",
-        "run_lock"
-    },
+    "services": set(),
     # bootstrap stays next to the launcher that starts it, but uses only the
     # standard library and is shared by every layer.
     "core": {"bootstrap", "config", "progress", "logger_config"}
 }
 ORDER = list(LAYERS)
 
-# Uses of a higher layer from before the rework. Each step removes some;
-# none may be added.
-KNOWN_VIOLATIONS = {
-    ("sonar", "reporting")
-}
+# The files that contact SonarQube, Claude and Docker. The workflows get
+# them handed in (core/services.py); check_setup checks the real ones.
+REAL_SERVICES = {"services.sonarqube", "services.sonar_api", "services.sonar_details", "services.claude", "services.docker"}
+MAY_USE_REAL_SERVICES = {"mcp_server", "setup_check"} | REAL_SERVICES
 
 def get_layer(module):
     folder = module.split(".")[0]
@@ -70,7 +66,11 @@ def test_every_file_has_a_layer(module):
     assert get_layer(module) is not None
 
 def test_no_file_uses_a_higher_layer():
-    assert find_violations() - KNOWN_VIOLATIONS == set()
+    assert find_violations() == set()
 
-def test_solved_violations_are_removed_from_the_list():
-    assert KNOWN_VIOLATIONS - find_violations() == set()
+def test_real_services_are_handed_in():
+    assert REAL_SERVICES <= set(get_modules())
+
+    users = {module for module in get_modules() if REAL_SERVICES & set(get_imports(module))}
+
+    assert users - MAY_USE_REAL_SERVICES == set()

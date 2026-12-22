@@ -20,8 +20,12 @@ from config import (
     SetupError
 )
 from setup_check import check_setup as run_setup_check
-from run_lock import project_lock, ProjectBusyError
-from file_manager import recover_interrupted_change
+from core.services import Services
+from services.claude import Claude
+from services.docker import Docker
+from services.sonarqube import SonarQube
+from services.run_lock import project_lock, ProjectBusyError
+from services.file_manager import recover_interrupted_change
 from backups import (
     BackupError,
     list_backups as find_backups,
@@ -53,6 +57,22 @@ LANGUAGE_FACTS = {
     "{automatic}": list_languages(lambda language: language.can_improve and not language.always_review),
     "{generated}": list_languages(lambda language: language.can_improve and language.test_writer is not None)
 }
+
+def create_services(project_root):
+    """The real SonarQube, Claude and Docker, with the project's settings. Nothing is contacted yet."""
+
+    config = get_config(str(project_root))
+
+    return Services(
+        analyzer=SonarQube(
+            get_sonar_properties()["sonar.host.url"],
+            config["max_wait_time"],
+            config["api_timeout"],
+            config["polling_interval"]
+        ),
+        assistant=Claude(config["llm_timeout"], config.get("llm_model")),
+        containers=Docker()
+    )
 
 def describe_languages(function):
     for placeholder, text in LANGUAGE_FACTS.items():
@@ -155,14 +175,13 @@ def analyze_code(
         root_path
     )
 
-    properties = get_sonar_properties()
     config = get_config(str(root_path))
 
     report = run_analysis(
         str(source_path),
         project_key,
         str(root_path),
-        properties,
+        create_services(root_path).analyzer,
         config
     )
 
@@ -215,6 +234,7 @@ def improve_code(
     return run_project_improvement(
         str(root_path),
         project_key,
+        create_services(root_path),
         only=[source_path.relative_to(root_path).as_posix()]
     )
 
@@ -257,13 +277,12 @@ def analyze_project(
 
     root_path = validate_project_root(project_root)
 
-    properties = get_sonar_properties()
     config = get_config(str(root_path))
 
     return run_project_analysis(
         str(root_path),
         project_key,
-        properties,
+        create_services(root_path).analyzer,
         config
     )
 
@@ -317,6 +336,7 @@ def improve_project(
     return run_project_improvement(
         str(root_path),
         project_key,
+        create_services(root_path),
         language=language
     )
 
@@ -354,7 +374,7 @@ def apply_approved_changes(
 
     root_path = validate_project_root(project_root)
 
-    return apply_changes(project_root=str(root_path), review_id=review_id)
+    return apply_changes(str(root_path), review_id, create_services(root_path))
 
 
 @mcp.tool()

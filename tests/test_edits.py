@@ -1,5 +1,5 @@
 import pytest
-from edits import apply_edits
+from services.edits import apply_edits
 
 SOURCE = (
     "def total(prices):\n"

@@ -10,7 +10,7 @@ import sys
 import uuid
 import requests
 from bootstrap import MINIMUM_PYTHON
-from sonar import get_scanner_path
+from services.sonarqube import get_scanner_path
 from config import (
     SetupError,
     get_config,
@@ -18,10 +18,10 @@ from config import (
     get_sonar_properties,
     initialize_environment
 )
-from llm import call_llm, find_claude
-from sandbox_image import ensure_docker, image_exists
-from sonar import PermissionDenied, sonar_get
-from sonar_details import TOKEN_PROBLEM
+from services.claude import call_llm, find_claude
+from services.docker import ensure_docker, image_exists
+from services.sonar_api import PermissionDenied, sonar_get
+from services.sonar_details import TOKEN_PROBLEM
 
 logger = logging.getLogger(__name__)
 

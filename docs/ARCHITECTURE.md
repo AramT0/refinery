@@ -1,6 +1,6 @@
 # Refinery architecture
 
-**Status: approved on 22 December 2026. Steps 1 to 3 of section 8 are built.** This is the design we are moving to; the later steps are still open. How it was built so far is in [DESIGN.md](DESIGN.md).
+**Status: approved on 22 December 2026. Steps 1 to 4 of section 8 are built.** This is the design we are moving to; the later steps are still open. How it was built so far is in [DESIGN.md](DESIGN.md).
 
 ## 1. Goals
 
@@ -52,7 +52,7 @@ engine/
     core/          shared data types, interfaces, settings
 ```
 
-**A layer may use only the layers below it.** SonarQube's code never knows that "improve" exists. `mcp_server.py` is the one place that picks the real services and hands them to the workflows.
+**A layer may use only the layers below it.** SonarQube's code never knows that "improve" exists. `mcp_server.py` is the one place that picks the real SonarQube, Claude and Docker and hands them to the workflows; `check_setup` also uses the real ones, because it checks them. Files and backups are plain functions: there is no second version of them.
 
 `launcher.py` and `bootstrap.py` stay where they are: the plugin starts them by path, and they run before the packages are installed, so they may use only Python's standard library. Every layer may use `bootstrap.py`.
 
@@ -96,6 +96,8 @@ How the languages fill them:
 | `TestRunner` | pytest | Jest or Vitest, and `tsc` |
 | `TestWriter` | pytest tests | Not yet |
 
+The services have interfaces too, in `core/services.py`: `CodeAnalyzer` (SonarQube), `Assistant` (Claude) and `Containers` (Docker).
+
 **Adding a language** means adding its file or folder to `languages/`. It is found by itself; there is no list to extend. For an analysis it needs:
 
 1. A `Language` with a key, a name and its file extensions, and a rule for which files are tests. This is enough for scores.
@@ -106,7 +108,7 @@ How the languages fill them:
 To improve files, it also needs:
 
 5. A `FixChecker`: the syntax check, the names other files use, and the comments.
-6. A `TestRunner`: the Docker image with the project's packages, and how to run the tests and read the result. `sandbox.py` provides the container and its limits.
+6. A `TestRunner`: the Docker image with the project's packages, and how to run the tests and read the result. `services/sandbox.py` provides the limits, the project copy and the verdict; the container is handed in.
 7. If wanted, a `TestWriter`. Without it, files that no test covers are skipped.
 
 Its changes always need approval, unless the language sets `always_review` to false.
@@ -125,7 +127,7 @@ Its changes always need approval, unless the language sets `always_review` to fa
 
 Tests check what a tool can check:
 
-- No layer uses a layer above it. The few places that still do are listed in `tests/test_architecture.py`; the list may only get shorter.
+- No layer uses a layer above it, and only the server and `check_setup` use the real SonarQube, Claude and Docker (`tests/test_architecture.py`).
 - No file outside `languages/` names a language (`tests/test_new_language.py`), except the few that deal with the Python the engine itself runs on.
 - A made-up language that exists only in the tests is scanned, linked, reported and improved.
 - Every language in the folder passes the shared tests.
@@ -140,7 +142,7 @@ Each step is one pull request. All tests pass, and an improve run on both sample
 | **1** (done) | `core/` and `ProjectScan`: one scan for every step. The layer test starts here. | Nothing |
 | **2** (done) | A language is a file or folder in `languages/`. One dependency graph, by path, also in analyze | Reports show the links between the files of every language |
 | **3** (done) | The improve part of a language: `FixChecker`, `TestRunner` and `TestWriter` | Nothing |
-| **4** | `services/`: SonarQube, Claude and Docker are handed in | Nothing |
+| **4** (done) | `services/`: SonarQube, Claude and Docker are handed in | Nothing |
 | **5** | `workflows/`: `improvement.py` and the longest functions are split | Nothing |
 
 After that come generated tests for JavaScript and TypeScript.
@@ -156,7 +158,7 @@ After that come generated tests for JavaScript and TypeScript.
 | `mcp_server`, `launcher`, `bootstrap` | Stay |
 | `analysis`, `improvement`, `approval`, `backups` (undo), `setup_check`, `report_details`, `reporting`, `validation` | `workflows/` |
 | `scoring` | `project/` |
-| `sonar`, `sonar_details`, `llm`, `edits`, `sandbox`, `sandbox_image`, `file_manager`, `pending_reviews`, `run_lock` | `services/` |
+| `sonar`, `sonar_details`, `llm`, `edits`, `sandbox`, `sandbox_image`, `file_manager`, `pending_reviews`, `run_lock` | `services/` (done) |
 | `config`, `progress`, `logger_config` | `core/` |
 
 ## 10. Decisions

@@ -16,18 +16,9 @@ def data_dir(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_sandbox_build(monkeypatch):
-    # Workflow tests never build Docker images; sandbox_image has its own tests.
+    # Workflow tests never build Docker images; test_sandbox_image.py does.
     for module in ("improvement", "approval"):
-        monkeypatch.setattr(f"{module}.prepare_sandbox", lambda project_root, config: config, raising=False)
+        monkeypatch.setattr(f"{module}.prepare_sandbox", lambda project_root, config, containers: config)
 
     # The Claude CLI does not have to be installed to run the unit tests.
-    monkeypatch.setattr("improvement.find_claude", lambda: "claude")
-    monkeypatch.setattr("llm.find_claude", lambda: "claude")
-
-@pytest.fixture(autouse=True)
-def no_sonar_details(monkeypatch):
-    # Analyses in unit tests never ask a real SonarQube for its ratings;
-    # test_report_details.py sets its own answers.
-    monkeypatch.setattr("analysis.get_sonar_details", lambda *args: {
-        "project": None, "files": {}, "quality_gate": None, "rules": {}, "ratings_problem": None
-    })
+    monkeypatch.setattr("services.claude.find_claude", lambda: "claude")

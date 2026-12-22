@@ -6,7 +6,7 @@ import posixpath
 import re
 from pathlib import Path
 from core.graph import DependencyGraph
-from file_manager import read_source_code, resolve_project_path, SourceEncodingError
+from services.file_manager import read_source_code, resolve_project_path, SourceEncodingError
 from languages.javascript.code import ScriptModule, read_script
 from languages.javascript.files import SCRIPT_EXTENSIONS
 

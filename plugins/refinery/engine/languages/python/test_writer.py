@@ -5,7 +5,7 @@ from languages.base import TestWriter
 from languages.python.modules import get_importable_name, get_test_import_roots
 from languages.python.pytest_runner import collect_test_files
 from languages.python.syntax import validate_test_code
-from llm import describe_previous_attempt
+from services.prompts import describe_previous_attempt
 
 class PytestWriter(TestWriter):
     def get_import_name(self, graph, path):
@@ -25,8 +25,8 @@ class PytestWriter(TestWriter):
     def is_valid_test(self, test_code, import_name=None):
         return validate_test_code(test_code, import_name)
 
-    def find_collected_tests(self, project_root, project_files, test_timeout, sandbox_config):
-        return collect_test_files(project_root, project_files, test_timeout, sandbox_config)
+    def find_collected_tests(self, project_root, project_files, test_timeout, sandbox_config, containers):
+        return collect_test_files(project_root, project_files, test_timeout, sandbox_config, containers)
 
     def get_import_roots(self, graph):
         return get_test_import_roots(graph)

@@ -49,18 +49,21 @@ class FixChecker(ABC):
         """The lines of the run of comment-only lines around line, as a set."""
 
 class TestRunner(ABC):
-    """Runs a project's own tests in the sandbox (see sandbox.py)."""
+    """Runs a project's own tests in the sandbox (see services/sandbox.py)."""
 
     @abstractmethod
-    def prepare(self, project_root, config):
+    def prepare(self, project_root, config, containers):
         """
         Makes sure the sandbox image with the project's packages exists.
         Returns config, whose "sandbox" part now says how to run it.
-        Raises SetupError with what is missing.
+        Raises SetupError with what is missing. containers: see
+        core.services.Containers.
         """
 
     @abstractmethod
-    def run(self, project_root, project_files, overrides, test_timeout, sandbox_config, known_failures):
+    def run(
+        self, project_root, project_files, overrides, test_timeout, sandbox_config, known_failures, containers
+    ):
         """
         Runs the project's suite, then the generated tests among the
         overrides ({path: code} that replaces or adds files).
@@ -81,7 +84,7 @@ class TestWriter(ABC):
 
     @abstractmethod
     def create_prompt(self, source_code, import_name, feedback):
-        """feedback: what was wrong with the previous answer (see llm.describe_previous_attempt)."""
+        """feedback: what was wrong with the previous answer (see prompts.describe_previous_attempt)."""
 
     @abstractmethod
     def describe_valid_test(self, import_name):
@@ -92,7 +95,7 @@ class TestWriter(ABC):
         """Whether the code holds tests and, with import_name, imports that file."""
 
     @abstractmethod
-    def find_collected_tests(self, project_root, project_files, test_timeout, sandbox_config):
+    def find_collected_tests(self, project_root, project_files, test_timeout, sandbox_config, containers):
         """The test files that the project's own settings make the test tool run."""
 
     def get_import_roots(self, graph):

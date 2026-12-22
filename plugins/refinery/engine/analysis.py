@@ -30,13 +30,7 @@ from reporting import (
     save_project_report,
     get_readable_path
 )
-from sonar import (
-    run_sonar_scan,
-    wait_for_analysis,
-    get_sonar_issues,
-    get_issue_file_path
-)
-from sonar_details import get_sonar_details
+from services.sonar_data import get_issue_file_path
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +77,7 @@ def run_analysis(
     source_file_path,
     project_key,
     project_root,
-    properties,
+    analyzer,
     config
 ):
 
@@ -96,31 +90,9 @@ def run_analysis(
 
     relative_path = Path(source_file_path).resolve().relative_to(Path(project_root).resolve()).as_posix()
     language = find_language(relative_path)
-    base_url = properties["sonar.host.url"]
 
-    task_url = run_sonar_scan(
-        source_file_path,
-        project_key,
-        project_root,
-        base_url
-    )
-
-    wait_for_analysis(
-        task_url,
-        config["max_wait_time"],
-        config["api_timeout"],
-        config["polling_interval"]
-    )
-
-    issues = get_sonar_issues(
-        base_url,
-        project_key,
-        config["api_timeout"]
-    )
-
-    details = get_sonar_details(
-        base_url, project_key, [issue["rule"] for issue in issues], config["api_timeout"]
-    )
+    issues = analyzer.find_issues(project_root, project_key, source_file_path)
+    details = analyzer.get_details(project_key, [issue["rule"] for issue in issues])
     final_report = {
         **score_file(issues, config["severity_weights"], config["threshold"]),
         "threshold": config["threshold"],
@@ -144,7 +116,7 @@ def run_analysis(
     final_report = {
         **add_file_details(
             final_report, issues, details, relative_path,
-            project_root, base_url, project_key, config["threshold"]
+            project_root, analyzer.url, project_key, config["threshold"]
         ),
         "sonar_ratings_problem": (
             "The file could not be analyzed, so there is nothing to rate."
@@ -272,7 +244,7 @@ def score_project_files(issues_by_file, graph, config):
 def run_project_analysis(
     project_root,
     project_key,
-    properties,
+    analyzer,
     config,
     project_files=None,
     graph=None
@@ -301,35 +273,14 @@ def run_project_analysis(
             iter(selected.not_analyzed.values()), f"No {names} source files found in project: {project_root}"
         ))
 
-    base_url = properties["sonar.host.url"]
-
     report_progress(f"Running the SonarQube scanner on {len(source_files)} source file(s).")
-    task_url = run_sonar_scan(
-        source_files,
-        project_key,
-        project_root,
-        base_url,
-        tests=selected.collect("test_files")
+    issues = analyzer.find_issues(
+        project_root, project_key, source_files, tests=selected.collect("test_files")
     )
 
-    wait_for_analysis(
-        task_url,
-        config["max_wait_time"],
-        config["api_timeout"],
-        config["polling_interval"]
-    )
-
-    issues = get_sonar_issues(
-        base_url,
+    details = analyzer.get_details(
         project_key,
-        config["api_timeout"]
-    )
-
-    details = get_sonar_details(
-        base_url,
-        project_key,
-        [issue["rule"] for issue in issues if get_issue_file_path(issue, project_key) in set(source_files)],
-        config["api_timeout"]
+        [issue["rule"] for issue in issues if get_issue_file_path(issue, project_key) in set(source_files)]
     )
     unanalyzed, coverage_problem = find_unanalyzed_files(project_root, source_files, details)
     selected.not_analyzed.update(unanalyzed)
@@ -350,7 +301,7 @@ def run_project_analysis(
     )
 
     project_report = add_project_details(
-        project_report, issues_by_file, details, project_root, base_url, project_key
+        project_report, issues_by_file, details, project_root, analyzer.url, project_key
     )
 
     project_report = add_language_details(project_report, selected, coverage_problem)

@@ -1,7 +1,11 @@
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp_server import analyze_code, improve_code
+from core.services import Services
+from mcp_server import analyze_code, create_services, improve_code
+from stand_ins import fake_services
+
+SERVICES = fake_services()
 
 
 def test_analyze_code_success(tmp_path):
@@ -15,7 +19,6 @@ def test_analyze_code_success(tmp_path):
     project_key = "mcp-analysis-test"
     project_root = str(tmp_path.resolve())
 
-    properties = {}
     config = {}
 
     report = {
@@ -28,10 +31,7 @@ def test_analyze_code_success(tmp_path):
             "mcp_server.get_config",
             return_value=config
         ),
-        patch(
-            "mcp_server.get_sonar_properties",
-            return_value=properties
-        ),
+        patch("mcp_server.create_services", return_value=SERVICES),
         patch(
             "mcp_server.run_analysis",
             return_value=report
@@ -49,7 +49,7 @@ def test_analyze_code_success(tmp_path):
             str(source_file.resolve()),
             project_key,
             project_root,
-            properties,
+            SERVICES.analyzer,
             config
         )
 
@@ -119,7 +119,8 @@ def test_improve_code_runs_the_project_workflow_on_one_file(tmp_path):
         )
 
     assert result == expected_result
-    mock_improvement.assert_called_once_with(project_root, "mcp-improvement-test", only=["shop/cart.py"])
+    mock_improvement.assert_called_once_with(project_root, "mcp-improvement-test", ANY, only=["shop/cart.py"])
+    assert isinstance(mock_improvement.call_args.args[2], Services)
 
 def test_improve_code_outside_project(tmp_path):
     outside = tmp_path / "outside.py"
@@ -147,7 +148,7 @@ def test_analyze_project_success(tmp_path):
 
     with (
         patch("mcp_server.get_config", return_value={}),
-        patch("mcp_server.get_sonar_properties", return_value={}),
+        patch("mcp_server.create_services", return_value=SERVICES),
         patch(
             "mcp_server.run_project_analysis",
             return_value=expected_report
@@ -163,7 +164,7 @@ def test_analyze_project_success(tmp_path):
     mock_analysis.assert_called_once_with(
         project_root,
         "mcp-project-test",
-        {},
+        SERVICES.analyzer,
         {}
     )
 
@@ -201,6 +202,7 @@ def test_improve_project_tool(tmp_path):
     mock_improvement.assert_called_once_with(
         str(tmp_path.resolve()),
         "mcp-project-improvement",
+        ANY,
         language=None
     )
 
@@ -214,7 +216,7 @@ def test_apply_approved_changes_tool(tmp_path):
         result = apply_approved_changes(project_root=str(tmp_path.resolve()), review_id="rid")
 
     assert result == {"status": "completed"}
-    mock_apply.assert_called_once_with(project_root=str(tmp_path.resolve()), review_id="rid")
+    mock_apply.assert_called_once_with(str(tmp_path.resolve()), "rid", ANY)
 
 def test_apply_approved_changes_relative_root():
     from mcp_server import apply_approved_changes
@@ -291,3 +293,13 @@ def test_runtime_errors_reach_the_user(tmp_path):
         pytest.raises(ToolError, match="sandbox return code")
     ):
         analyze_project(project_root=str(tmp_path.resolve()), project_key="shop")
+
+def test_server_hands_in_the_real_services_with_the_projects_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("SONAR_HOST_URL", "http://sonar.test:9000")
+    services = create_services(tmp_path)
+
+    assert services.analyzer.url == "http://sonar.test:9000"
+    assert services.analyzer.max_wait_time > 0 and services.assistant.timeout > 0
+    assert [type(service).__name__ for service in (services.analyzer, services.assistant, services.containers)] == [
+        "SonarQube", "Claude", "Docker"
+    ]

@@ -11,13 +11,11 @@ import logging
 import os
 import re
 from html.parser import HTMLParser
-from urllib.parse import quote
 from config import SetupError
-from sonar import PermissionDenied, sonar_get
+from services.sonar_api import PermissionDenied, sonar_get
+from services.sonar_data import NO_RATINGS
 
 logger = logging.getLogger(__name__)
-
-QUALITIES = ("reliability", "security", "maintainability")
 
 # The ratings of the current rating mode, and the older metrics for
 # servers that do not know them.
@@ -48,7 +46,6 @@ TOKEN_PROBLEM = (
     "(/plugin > refinery > Configure) and restart Claude Code or the Claude app. If it already is a User Token, "
     "its user needs the Browse permission on the project."
 )
-NO_RATINGS = "SonarQube did not return its ratings for this analysis."
 
 PAGE_SIZE = 500
 # One request per rule: SonarQube's rule search cannot be limited to a
@@ -242,23 +239,3 @@ def get_sonar_details(base_url, project_key, rule_keys, api_timeout):
         "rules": rules,
         "ratings_problem": ratings_problem
     }
-
-def get_issue_url(base_url, project_key, issue_key):
-    if not issue_key:
-        return None
-
-    key = quote(issue_key, safe="")
-
-    return f"{base_url.rstrip('/')}/project/issues?id={quote(project_key, safe='')}&issues={key}&open={key}"
-
-def parse_effort(effort):
-    """SonarQube's estimated fix time in minutes: "1h30min" → 90. A day is 8 hours."""
-
-    parts = re.fullmatch(r"(?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)min)?", (effort or "").strip())
-
-    if parts is None or not any(parts.groups()):
-        return None
-
-    days, hours, minutes = (int(part or 0) for part in parts.groups())
-
-    return (days * 8 + hours) * 60 + minutes

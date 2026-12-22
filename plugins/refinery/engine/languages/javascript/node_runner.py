@@ -16,21 +16,20 @@ from languages.javascript.node_project import (
     read_node_project
 )
 from progress import report_progress
-from sandbox import (
+from services.sandbox import (
     COLLECTION_ERROR,
     PASSED,
     SOME_FAILED,
     TestRun,
     copy_project,
-    execute_container,
     get_container_options,
+    get_dependency_image_tag,
     judge_run,
     make_readable,
     new_report_tag,
     reject_lost_tests,
     sandbox_directory
 )
-from sandbox_image import build_image, ensure_docker, get_dependency_image_tag, image_exists
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +42,7 @@ HIDDEN_CONFIG_FILES = {".babelrc", ".babelrc.js", ".babelrc.json", ".babelrc.cjs
 NODE_SCRIPT_DIR = "/refinery"
 NODE_SCRIPT_NAME = "run-tests.sh"
 
-def prepare_node_sandbox(project_root, config):
+def prepare_node_sandbox(project_root, config, containers):
     if not config.get("install_project_dependencies", True):
         raise SetupError(
             "Improving JavaScript and TypeScript needs the project's packages in the test sandbox, but the "
@@ -54,15 +53,15 @@ def prepare_node_sandbox(project_root, config):
     node_config = {**config["sandbox"], **config["sandbox"]["node"]}
     dockerfile = create_node_dockerfile(node_config["image"], project.install_options)
 
-    ensure_docker()
+    containers.check_available()
 
     tag = get_dependency_image_tag(NODE_IMAGE, [dockerfile, *project.package_files.values()])
 
-    if not image_exists(tag):
+    if not containers.image_exists(tag):
         logger.info("Installing the project's npm packages into the sandbox.")
         report_progress("Installing the project's npm packages into the test sandbox (first run only).")
 
-        build_image(tag, dockerfile, project.package_files, node_config.get("build_timeout", 900))
+        containers.build_image(tag, dockerfile, project.package_files, node_config.get("build_timeout", 900))
 
     return {
         **config,
@@ -113,7 +112,9 @@ def run_from_node_output(_, output, tag):
         type_errors=result.type_errors
     )
 
-def run_node_tests(project_root, project_files, overrides, test_timeout, sandbox_config, known_failures):
+def run_node_tests(
+    project_root, project_files, overrides, test_timeout, sandbox_config, known_failures, containers
+):
     """
     Runs the project's Jest or Vitest suite and, for TypeScript, the
     compiler's type check. A change may add no failing test, lose no
@@ -139,7 +140,7 @@ def run_node_tests(project_root, project_files, overrides, test_timeout, sandbox
         )
         make_readable(script_dir)
 
-        run = execute_container(
+        run = containers.run(
             build_node_command(container_name, temp_dir, script_dir, sandbox_config),
             container_name,
             test_timeout,
@@ -162,12 +163,14 @@ def run_node_tests(project_root, project_files, overrides, test_timeout, sandbox
     return run.ok, run
 
 class NodeRunner(TestRunner):
-    def prepare(self, project_root, config):
-        return prepare_node_sandbox(project_root, config)
+    def prepare(self, project_root, config, containers):
+        return prepare_node_sandbox(project_root, config, containers)
 
-    def run(self, project_root, project_files, overrides, test_timeout, sandbox_config, known_failures):
+    def run(
+        self, project_root, project_files, overrides, test_timeout, sandbox_config, known_failures, containers
+    ):
         ok, run = run_node_tests(
-            project_root, project_files, overrides, test_timeout, sandbox_config, known_failures
+            project_root, project_files, overrides, test_timeout, sandbox_config, known_failures, containers
         )
 
         return ok, run, None

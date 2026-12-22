@@ -1,0 +1,177 @@
+"""
+Docker: the images of the test sandbox, and running its containers.
+
+A language puts the packages of a project into an image of its own,
+cached under a name derived from what is in it (see TestRunner.prepare
+in languages/base.py). Only the build has network access; tests still
+run with --network none.
+"""
+
+import logging
+import subprocess
+import tempfile
+from pathlib import Path
+from config import SetupError
+from core.services import Containers
+from services.sandbox import EXIT_CODES, TestRun
+
+logger = logging.getLogger(__name__)
+
+IMAGE_LABEL = "refinery.sandbox=1"
+
+def image_exists(image):
+    result = subprocess.run(
+        ["docker", "image", "inspect", image],
+        capture_output=True,
+        text=True,
+        timeout=30
+    )
+
+    return result.returncode == 0
+
+def build_image(tag, dockerfile_content, context_files, build_timeout):
+    """Builds an image from a temporary context that holds only the given files."""
+
+    with tempfile.TemporaryDirectory() as context_dir:
+        context_path = Path(context_dir)
+        (context_path / "Dockerfile").write_text(dockerfile_content, encoding="utf-8")
+
+        for name, content in context_files.items():
+            (context_path / name).write_text(content, encoding="utf-8")
+
+        logger.info("Building sandbox image: %s", tag)
+
+        try:
+            result = subprocess.run(
+                ["docker", "build", "--label", IMAGE_LABEL, "-t", tag, str(context_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=build_timeout
+            )
+        except subprocess.TimeoutExpired as error:
+            raise SetupError(
+                f"Building the sandbox image {tag} took longer than {build_timeout} seconds."
+            ) from error
+
+    if result.returncode != 0:
+        output = (result.stdout + result.stderr)[-3000:]
+        raise SetupError(f"Building the sandbox image {tag} failed:\n{output}")
+
+    logger.info("Sandbox image built: %s", tag)
+
+def ensure_docker():
+    try:
+        result = subprocess.run(
+            ["docker", "version", "--format", "{{.Server.Version}}"],
+            capture_output=True,
+            text=True,
+            timeout=30
+        )
+    except FileNotFoundError as error:
+        raise SetupError(
+            "Docker was not found. Install Docker (Docker Desktop on Windows and macOS); "
+            "the engine runs tests inside Docker containers."
+        ) from error
+    except subprocess.TimeoutExpired as error:
+        raise SetupError("Docker did not answer within 30 seconds. Restart Docker and try again.") from error
+
+    if result.returncode != 0:
+        raise SetupError(
+            "Docker is installed but not running. Start Docker and try again. "
+            f"Docker said: {result.stderr.strip()[:300]}"
+        )
+
+def execute_container(command, container_name, test_timeout, sandbox_config, tag, read_output):
+    """
+    Runs the test container and returns a TestRun (exit_code None on a
+    timeout). read_output(exit_code, output, tag) makes it from the output. Infrastructure errors (e.g. Docker is not running, or the
+    container could not be removed) raise RuntimeError.
+    """
+
+    logger.debug("Sandbox container name: %s", container_name)
+
+    try:
+        run = run_container(command, test_timeout, tag, read_output)
+    except BaseException:
+        # The run's own error is the one to report; a cleanup problem on
+        # top of it is only logged.
+        try:
+            remove_container(container_name, sandbox_config)
+        except RuntimeError as cleanup_error:
+            logger.warning("%s", cleanup_error)
+        raise
+
+    # A container that may still run is an infrastructure problem: no
+    # verdict is given while that is unclear.
+    remove_container(container_name, sandbox_config)
+
+    return run
+
+def run_container(command, test_timeout, tag, read_output):
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=test_timeout
+        )
+    except subprocess.TimeoutExpired:
+        return TestRun(None, f"Timed out after {test_timeout} seconds.")
+
+    logger.debug("Sandbox return code: %s", result.returncode)
+    logger.debug("Sandbox output:\n%s", result.stdout)
+
+    if result.returncode not in EXIT_CODES:
+        raise RuntimeError(
+            f"Unexpected sandbox return code: {result.returncode}. "
+            "Check that Docker is running and the sandbox image exists (run check_setup).\n"
+            f"{(result.stderr or '')[-500:]}"
+        )
+
+    # Test tools write errors that stop them before any test runs to
+    # stderr, so both are kept.
+    output = (result.stdout or "") + (result.stderr or "")
+
+    return read_output(result.returncode, output, tag)
+
+def remove_container(container_name, sandbox_config):
+    """Makes sure the container is gone; raises RuntimeError when that is unclear."""
+
+    logger.debug("Cleaning up sandbox container: %s", container_name)
+
+    try:
+        cleanup_result = subprocess.run(
+            ["docker", "rm", "-f", container_name],
+            capture_output=True,
+            text=True,
+            timeout=sandbox_config["cleanup_timeout"]
+        )
+    except (subprocess.TimeoutExpired, OSError) as error:
+        raise RuntimeError(
+            f"The test container {container_name} could not be removed ({error}). "
+            "Check Docker, remove the container with 'docker rm -f', then try again."
+        ) from error
+
+    # --rm may have removed it already.
+    if cleanup_result.returncode != 0 and "no such container" not in (cleanup_result.stderr or "").lower():
+        raise RuntimeError(
+            f"The test container {container_name} could not be removed "
+            f"(return code {cleanup_result.returncode}). Check Docker, then try again."
+        )
+
+class Docker(Containers):
+    def check_available(self):
+        ensure_docker()
+
+    def image_exists(self, image):
+        return image_exists(image)
+
+    def build_image(self, tag, dockerfile, context_files, build_timeout):
+        build_image(tag, dockerfile, context_files, build_timeout)
+
+    def run(self, command, container_name, test_timeout, sandbox_config, tag, read_output):
+        return execute_container(command, container_name, test_timeout, sandbox_config, tag, read_output)

@@ -7,7 +7,7 @@ Code quality for Claude Code: an MCP server and two Claude Code Skills that anal
 - **All or nothing.** In a project, all changes of one attempt are applied together or not at all. Every change is backed up, and changes that make the result worse are rolled back automatically.
 - **You stay in control.** When a change can only be checked with tests that the engine wrote itself, and for every change to JavaScript or TypeScript, nothing is written until you review and approve the change set. Every applied change can be undone with `restore_backup`.
 
-> Status: 4.3.0. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
+> Status: 4.3.1. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
 
 ## How it works
 
@@ -396,9 +396,9 @@ plugins/refinery/                 The plugin: everything a user installs
     analysis.py                   Single-file and project analysis
     improvement.py                Improvement workflows
     approval.py                   Applying reviewed proposals
-    pending_reviews.py            Proposals waiting for approval
     backups.py                    Listing and restoring backups
     core/                         Shared data types and rules (ProjectScan)
+      services.py                 What the workflows need from SonarQube, Claude and Docker
     project/scanner.py            Looking at the project once: what is every file?
     project/graph.py              One dependency graph for all languages, circular imports
     project/test_runs.py          The project's tests before and after a change
@@ -406,17 +406,23 @@ plugins/refinery/                 The plugin: everything a user installs
       base.py                     What the engine asks a language
       python/                     Python: files, imports, fix checks, pytest runs, generated tests
       javascript/                 JavaScript and TypeScript: files, imports, fix checks, Jest and Vitest runs
-    sonar.py                      SonarQube scanner and API
+    services/                     Everything outside of the engine's own code
+      sonarqube.py                SonarQube: scanner, tasks and issues
+      sonar_api.py                Requests to SonarQube
+      sonar_details.py            SonarQube's ratings, measures and rule descriptions
+      sonar_data.py               Reading what SonarQube returned
+      claude.py                   The inner Claude call
+      prompts.py                  What Claude is asked
+      edits.py                    Applying the edits in Claude's fix answers
+      docker.py                   Building images, running and removing containers
+      sandbox.py                  Limits, project copy and verdict of a test run
+      file_manager.py             Reading, writing, encodings, backups, manifests
+      pending_reviews.py          Proposals waiting for approval
+      run_lock.py                 One run per project
     scoring.py / reporting.py     Scores and reports
-    sonar_details.py              SonarQube's ratings, measures and rule descriptions
     report_details.py             File status and the readable report
-    llm.py                        Prompts and the inner Claude call
-    edits.py                      Applying the edits in Claude's fix answers
-    sandbox.py                    The Docker container a test run works in
-    sandbox_image.py              Building and naming sandbox images
     setup_check.py                check_setup
-    run_lock.py / progress.py     One run per project, progress notifications
-    file_manager.py               Reading, writing, encodings, backups, manifests
+    progress.py                   Progress notifications
     validation.py                 Checks of the tools' arguments
     config.py / config.json       Settings and where data is kept
 tests/                            Unit tests (pytest)

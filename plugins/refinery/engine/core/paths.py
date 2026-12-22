@@ -49,3 +49,31 @@ def is_excluded_file(relative_path, exclude_patterns):
             return True
 
     return False
+
+def get_project_folder_name(project_key: str) -> str:
+
+    safe_characters = "abcdefghijklmnopqrstuvwxyz0123456789_-"
+
+    folder_name = ""
+
+    for character in project_key:
+
+        if character in safe_characters:
+            folder_name += character
+
+        else:
+            folder_name += f"%{ord(character):02X}"
+
+    reserved_names = {
+        "con", "prn", "aux", "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10))
+    }
+
+    if folder_name.lower() in reserved_names:
+        folder_name = f"%{ord(folder_name[0]):02X}" + folder_name[1:]
+
+    if not folder_name or len(folder_name) > 255:
+        raise ValueError("Invalid project folder name length.")
+
+    return folder_name

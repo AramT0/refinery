@@ -5,7 +5,8 @@ import pytest
 from pathlib import Path
 from languages.python.pytest_runner import get_python_path
 from project.test_runs import run_project_tests
-from sandbox import copy_project
+from services.docker import Docker
+from services.sandbox import copy_project
 from project_files import find_python_files
 
 # The report plugin's tag for every run in these tests (see report()).
@@ -43,7 +44,7 @@ def run_with_result(tmp_path, pytest_result, cleanup_result=None):
     cleanup_result = cleanup_result or MagicMock(returncode=0, stderr="")
 
     with patch(
-        "sandbox.subprocess.run",
+        "services.docker.subprocess.run",
         side_effect=[pytest_result, cleanup_result]
     ):
         return run_project_tests(
@@ -51,7 +52,8 @@ def run_with_result(tmp_path, pytest_result, cleanup_result=None):
             find_python_files(tmp_path),
             {},
             30,
-            SANDBOX_CONFIG
+            SANDBOX_CONFIG,
+            Docker()
         )
 
 # A project's own suite may collect no tests (5): nothing to break.
@@ -165,10 +167,10 @@ def test_project_tests_command(tmp_path):
     cleanup_result = MagicMock(returncode=0, stderr="")
 
     with patch(
-        "sandbox.subprocess.run",
+        "services.docker.subprocess.run",
         side_effect=[pytest_result, cleanup_result]
     ) as mock_run:
-        passed = run_project_tests(project_root, project_files, {}, 120, SANDBOX_CONFIG)
+        passed = run_project_tests(project_root, project_files, {}, 120, SANDBOX_CONFIG, Docker())
 
     command = mock_run.call_args_list[0].args[0]
 
@@ -206,8 +208,8 @@ def run_project_with_results(project_root, project_files, overrides, results):
         code, stdout = result if isinstance(result, tuple) else (result, "")
         side_effect += [MagicMock(returncode=code, stdout=stdout, stderr=""), cleanup_result]
 
-    with patch("sandbox.subprocess.run", side_effect=side_effect) as mock_run:
-        passed = run_project_tests(project_root, project_files, overrides, 120, SANDBOX_CONFIG)
+    with patch("services.docker.subprocess.run", side_effect=side_effect) as mock_run:
+        passed = run_project_tests(project_root, project_files, overrides, 120, SANDBOX_CONFIG, Docker())
 
     commands = [call.args[0] for call in mock_run.call_args_list if "run" in call.args[0]]
 
@@ -250,13 +252,13 @@ def test_project_without_tests_skips_suite(tmp_path):
     (project_root / "app.py").write_text("x = 1\n", encoding="utf-8")
     project_files = find_python_files(project_root)
 
-    with patch("sandbox.subprocess.run") as mock_run:
-        assert run_project_tests(project_root, project_files, {}, 120, SANDBOX_CONFIG) is True
+    with patch("services.docker.subprocess.run") as mock_run:
+        assert run_project_tests(project_root, project_files, {}, 120, SANDBOX_CONFIG, Docker()) is True
 
     mock_run.assert_not_called()
 
 def test_large_data_files_not_copied(tmp_path):
-    import sandbox
+    from services import sandbox
     from languages.python import pytest_runner
 
     project_root = tmp_path / "project"
@@ -298,7 +300,7 @@ def run_with(project_root, project_files, overrides, results, call):
     for result in results:
         side_effect += [result, cleanup]
 
-    with patch("sandbox.subprocess.run", side_effect=side_effect):
+    with patch("services.docker.subprocess.run", side_effect=side_effect):
         return call(project_root, project_files, overrides)
 
 def test_parse_pytest_output():
@@ -326,7 +328,7 @@ def test_collected_test_files(tmp_path, output):
 
     collected = run_with(
         project_root, project_files, {}, [pytest_result(0, output)],
-        lambda root, files, overrides: collect_test_files(root, files, 120, SANDBOX_CONFIG)
+        lambda root, files, overrides: collect_test_files(root, files, 120, SANDBOX_CONFIG, Docker())
     )
 
     assert collected == {"toolz/tests/test_a.py", "toolz/tests/test_b.py"}
@@ -346,7 +348,7 @@ def test_baseline_shows_why_pytest_could_not_start(tmp_path, return_code):
 
     baseline = run_with(
         project_root, project_files, {}, [conftest_error],
-        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, True)
+        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, True, Docker())
     )
 
     assert baseline["ok"] is False
@@ -362,7 +364,7 @@ def test_baseline_accepts_known_failures(tmp_path):
     baseline = run_with(
         project_root, project_files, {},
         [pytest_result(1, SUITE_REPORT), pytest_result(1, SUITE_REPORT)],
-        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, True)
+        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, True, Docker())
     )
 
     assert baseline["ok"] is True
@@ -380,7 +382,7 @@ def test_baseline_strict_when_disabled(tmp_path):
     baseline = run_with(
         project_root, project_files, {},
         [pytest_result(1, SUITE_OUTPUT)],
-        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, False)
+        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, False, Docker())
     )
 
     assert baseline["ok"] is False
@@ -400,7 +402,7 @@ def test_baseline_never_accepts_errors_or_nothing_passing(tmp_path, code, output
     baseline = run_with(
         project_root, project_files, {},
         [pytest_result(code, output)],
-        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, True)
+        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, True, Docker())
     )
 
     assert baseline["ok"] is False
@@ -416,7 +418,7 @@ def test_known_failures_allowed_but_new_ones_not(tmp_path):
     )
 
     def check(root, files, overrides):
-        return run_project_tests(root, files, overrides, 120, config["sandbox"])
+        return run_project_tests(root, files, overrides, 120, config["sandbox"], Docker())
 
     assert run_with(project_root, project_files, {}, [pytest_result(1, SUITE_REPORT)], check) is True
 
@@ -441,7 +443,7 @@ def test_generated_tests_get_no_known_failures(tmp_path):
     passed = run_with(
         project_root, project_files, overrides,
         [pytest_result(0, "1 passed\n"), pytest_result(1, generated_output)],
-        lambda root, files, o: run_project_tests(root, files, o, 120, config["sandbox"])
+        lambda root, files, o: run_project_tests(root, files, o, 120, config["sandbox"], Docker())
     )
 
     assert passed is False
@@ -465,7 +467,7 @@ def test_passed_count_with_long_digit_runs():
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
 def test_sandbox_directory_is_private(tmp_path):
-    from sandbox import sandbox_directory, make_readable
+    from services.sandbox import sandbox_directory, make_readable
 
     with sandbox_directory() as mount_dir:
         (Path(mount_dir) / "a.py").write_text("x = 1\n", encoding="utf-8")
@@ -490,7 +492,7 @@ def check_known(tmp_path, known, stdout, code=1):
 
     return run_with(
         project_root, project_files, {}, [pytest_result(code, stdout)],
-        lambda root, files, overrides: run_project_tests(root, files, overrides, 120, config["sandbox"])
+        lambda root, files, overrides: run_project_tests(root, files, overrides, 120, config["sandbox"], Docker())
     )
 
 def test_new_parametrized_failure_is_not_a_known_one(tmp_path):
@@ -566,7 +568,7 @@ def test_parse_report_reads_only_tagged_lines():
 
 def test_report_plugin_reports_exact_ids(tmp_path):
     # Runs the real plugin source in a local pytest (no Docker).
-    import sandbox
+    from services import sandbox
     from languages.python import pytest_runner
 
     project = tmp_path / "project"
@@ -632,7 +634,7 @@ def test_tests_that_passed_before_must_pass_again(tmp_path):
     def check(stdout):
         return run_with(
             project_root, project_files, {}, [pytest_result(0, stdout)],
-            lambda root, files, overrides: run_project_tests(root, files, overrides, 120, config["sandbox"])
+            lambda root, files, overrides: run_project_tests(root, files, overrides, 120, config["sandbox"], Docker())
         )
 
     both = report(passed=["tests/test_cart.py::test_total", "tests/test_cart.py::test_other"])
@@ -651,14 +653,14 @@ def test_baseline_reports_passed_tests(tmp_path):
 
     baseline = run_with(
         project_root, project_files, {}, [pytest_result(0, stdout)],
-        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, True)
+        lambda root, files, overrides: run_project_baseline(root, files, overrides, 120, SANDBOX_CONFIG, True, Docker())
     )
 
     assert baseline["ok"] is True
     assert baseline["passed_tests"] == ["tests/test_cart.py::test_total"]
 
 def test_test_ids_relative_to_a_subfolder_rootdir():
-    from sandbox import has_passing_test
+    from services.sandbox import has_passing_test
 
     assert has_passing_test(["pkg/tests/test_a.py"], ["tests/test_a.py::test_x"])
     assert has_passing_test(["tests/test_a.py"], ["tests/test_a.py::test_x[a::b]"])

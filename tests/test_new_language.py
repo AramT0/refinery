@@ -15,7 +15,8 @@ from core.graph import DependencyGraph
 from improvement import improve_project
 from languages.base import FixChecker, Language, TestRunner, TestWriter
 from project_files import find_files
-from sandbox import TestRun
+from services.sandbox import TestRun
+from stand_ins import fake_claude, fake_services, fake_sonar
 from test_script_improvement import CONFIG
 from test_languages import analyze, analyzed, create
 from validation import validate_file_path
@@ -67,7 +68,7 @@ def test_new_language_is_scanned_linked_and_reported(tmp_path, add_language):
 
     report, text, scan = analyze(tmp_path, analyzed("app.py", "lib/a.toy", "lib/b.toy", "lib/c.toy"))
 
-    assert scan.call_args.args[0] == ["app.py", "lib/a.toy", "lib/b.toy", "lib/c.toy"]
+    assert scan.call_args.args[2] == ["app.py", "lib/a.toy", "lib/b.toy", "lib/c.toy"]
     assert scan.call_args.kwargs["tests"] == ["lib/check_a.toy"]
     assert report["languages"]["toy"]["display_name"] == "Toy"
     assert report["languages"]["toy"]["file_count"] == 3
@@ -106,7 +107,7 @@ def test_analyze_only_language_is_not_improved(tmp_path, add_language, monkeypat
     assert validate_file_path(str(tmp_path / "lib/a.toy"), tmp_path.resolve()).name == "a.toy"
 
     with pytest.raises(ValueError, match="Toy files can be analyzed, but not improved yet"):
-        improve_project(str(tmp_path), "key", only=["lib/a.toy"])
+        improve_project(str(tmp_path), "key", fake_services(), only=["lib/a.toy"])
 
 def test_file_limit_counts_each_language(tmp_path, add_language):
     add_language(Toy())
@@ -167,10 +168,10 @@ class ToyChecker(FixChecker):
 class ToyRunner(TestRunner):
     """Its suite passes unless a file says "broken"."""
 
-    def prepare(self, project_root, config):
+    def prepare(self, project_root, config, containers):
         return config
 
-    def run(self, project_root, project_files, overrides, test_timeout, sandbox_config, known_failures):
+    def run(self, project_root, project_files, overrides, test_timeout, sandbox_config, known_failures, containers):
         broken = any("broken" in code for code in overrides.values())
         passed = frozenset(f"{path}::works" for path in project_files.test_files)
         run = TestRun(int(broken), "It is broken." if broken else "", ok=not broken, passed_count=1,
@@ -194,7 +195,7 @@ class ToyWriter(TestWriter):
     def is_valid_test(self, test_code, import_name=None):
         return f"use {import_name or ''}" in test_code
 
-    def find_collected_tests(self, project_root, project_files, test_timeout, sandbox_config):
+    def find_collected_tests(self, project_root, project_files, test_timeout, sandbox_config, containers):
         return set(project_files.test_files)
 
 class ImprovableToy(ToyWithImports):
@@ -216,11 +217,9 @@ def improve(tmp_path, add_language, monkeypatch):
     write("lib/check_a.toy", "use a\n")
     sources = []
 
-    def scan(paths, *args, **kwargs):
+    def find_issues(project_root, project_key, paths, tests=None):
         sources[:] = paths
-        return "task"
 
-    def get_issues(*args):
         return [
             {"rule": "toy:S1", "message": "Bad.", "line": n, "status": "OPEN", "key": f"{path}:{n}",
              "component": f"key:{path}", "impacts": [{"softwareQuality": "MAINTAINABILITY", "severity": "HIGH"}]}
@@ -232,18 +231,16 @@ def improve(tmp_path, add_language, monkeypatch):
         files = {path: {"sonar_ratings": None, "measures": {"lines_of_code": 1}} for path in sources}
         return {"project": None, "files": files, "quality_gate": None, "rules": {}, "ratings_problem": None}
 
-    prompts = []
+    sonar = fake_sonar()
+    sonar.find_issues.side_effect = find_issues
+    sonar.get_details.side_effect = get_details
 
     def run(language, answer=TOY_FIX):
         add_language(language)
 
-        def call_llm(*args):
-            prompts.append(args)
-            return answer(args[0]) if callable(answer) else answer
+        run.services = fake_services(sonar, fake_claude(answer))
 
-        monkeypatch.setattr("improvement.call_llm", call_llm)
-
-        return improve_project(str(tmp_path), "key", language="toy")
+        return improve_project(str(tmp_path), "key", run.services, language="toy")
 
     # The sandbox config is prepared as in a real run.
     from project.test_runs import prepare_sandbox
@@ -252,12 +249,7 @@ def improve(tmp_path, add_language, monkeypatch):
         monkeypatch.setattr(f"{module}.prepare_sandbox", prepare_sandbox)
         monkeypatch.setattr(f"{module}.get_config", lambda *args: TOY_CONFIG)
 
-    monkeypatch.setattr("analysis.run_sonar_scan", scan)
-    monkeypatch.setattr("analysis.wait_for_analysis", lambda *args: None)
-    monkeypatch.setattr("analysis.get_sonar_issues", get_issues)
-    monkeypatch.setattr("analysis.get_sonar_details", get_details)
-
-    run.root, run.prompts = tmp_path, prompts
+    run.root = tmp_path
 
     return run
 
@@ -270,12 +262,12 @@ def test_new_language_is_improved_after_approval(improve):
     assert [change["path"] for change in result["changes"]] == ["lib/a.toy"]
     assert {file["path"]: file["skipped_reason"] for file in result["files"]}["lib/b.toy"] == "no_tests"
 
-    prompt, _, _, system_prompt = improve.prompts[0]
+    prompt, system_prompt = improve.services.assistant.ask.call_args_list[0].args
     assert "Speak Toy." in prompt and "empty or nothing values" in prompt
     assert "Toy files that use it: ['lib/b.toy']" in prompt
     assert "a Toy code editor" in system_prompt
 
-    applied = apply_approved_changes(str(improve.root), result["review_id"])
+    applied = apply_approved_changes(str(improve.root), result["review_id"], improve.services)
 
     assert applied["status"] == "completed", applied
     assert (improve.root / "lib/a.toy").read_text(encoding="utf-8") == "-- why\nexport a\ngood\n"
@@ -306,12 +298,12 @@ def test_new_language_can_get_generated_tests(improve):
         always_review = False
         test_writer = ToyWriter()
 
-    result = improve(Writing(), lambda prompt: "use b\n" if prompt.startswith("Write a check") else TOY_FIX)
+    result = improve(Writing(), lambda prompt, _: "use b\n" if prompt.startswith("Write a check") else TOY_FIX)
 
     assert result["review_reason"] == "generated_tests"
     assert [test["path"] for test in result["generated_tests"]] == ["tests_generated/check_b.toy"]
 
-    applied = apply_approved_changes(str(improve.root), result["review_id"])
+    applied = apply_approved_changes(str(improve.root), result["review_id"], improve.services)
 
     assert applied["status"] == "completed", applied
 
@@ -335,10 +327,10 @@ def test_language_contract(tmp_path, language):
 
 # Everything outside the languages' own files must work for any language,
 # except what is about the Python that runs the engine itself.
-OWN_PYTHON = {"bootstrap", "launcher", "setup_check", "sonar"}
+OWN_PYTHON = {"bootstrap", "launcher", "setup_check", "sonarqube"}
 SHARED = [
-    *(path for path in ENGINE.glob("*.py") if path.stem not in OWN_PYTHON), *ENGINE.glob("core/*.py"),
-    *ENGINE.glob("project/*.py"), ENGINE / "languages/__init__.py", ENGINE / "languages/base.py"
+    *(path for folder in ("", "core", "project", "services") for path in (ENGINE / folder).glob("*.py")
+      if path.stem not in OWN_PYTHON), ENGINE / "languages/__init__.py", ENGINE / "languages/base.py"
 ]
 LANGUAGE_NAME = re.compile("|".join([
     *(name for language in languages.LANGUAGES for name in language.names), "script_", r"\.pyw?$", r"\.[jt]sx?$"

@@ -12,7 +12,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from core.graph import DependencyGraph
-from file_manager import read_source_code, SourceEncodingError
+from services.file_manager import read_source_code, SourceEncodingError
 from languages.python.syntax import FUNCTION_TYPES, is_special_name, parse_python
 
 logger = logging.getLogger(__name__)
@@ -306,7 +306,7 @@ def get_extra_import_roots(project_root, project_files):
 def add_import_names(graph, import_roots):
     """
     Records the other names a module is imported by, for example "sandbox"
-    for plugins/refinery/engine/sandbox.py when pytest's pythonpath lists
+    for plugins/refinery/engine/scoring.py when pytest's pythonpath lists
     plugins/refinery/engine. A name two files could have is left out.
     """
 

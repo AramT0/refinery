@@ -4,7 +4,8 @@ from unittest.mock import patch, MagicMock
 import pytest
 import requests
 from config import SetupError
-from sonar import run_sonar_scan, get_sonar_issues, get_issue_file_path, redact
+from services.sonar_data import get_issue_file_path
+from services.sonarqube import run_sonar_scan, get_sonar_issues, redact
 
 def create_response(issues, total):
     response = MagicMock()
@@ -19,7 +20,7 @@ def test_issues_collected_from_all_pages():
     second_page = [{"key": "500"}, {"key": "501"}]
 
     with patch(
-        "sonar.requests.get",
+        "services.sonar_api.requests.get",
         side_effect=[
             create_response(first_page, 502),
             create_response(second_page, 502)
@@ -33,7 +34,7 @@ def test_issues_collected_from_all_pages():
 
 def test_single_page_request():
     with patch(
-        "sonar.requests.get",
+        "services.sonar_api.requests.get",
         return_value=create_response([{"key": "1"}], 1)
     ) as mock_get:
         issues = get_sonar_issues("http://localhost:9000", "shop", 10)
@@ -105,9 +106,9 @@ def run_scan(project_root, sources, tests=None, task_url="http://localhost:9000/
     seen = {}
 
     with (
-        patch("sonar.sonar_get"),
-        patch("sonar.Path.is_file", return_value=True),
-        patch("sonar.subprocess.run", side_effect=fake_scanner(task_url, seen)) as mock_run
+        patch("services.sonarqube.sonar_get"),
+        patch("services.sonarqube.Path.is_file", return_value=True),
+        patch("services.sonarqube.subprocess.run", side_effect=fake_scanner(task_url, seen)) as mock_run
     ):
         result = run_sonar_scan(sources, "shop", str(project_root), "http://localhost:9000", tests=tests)
 
@@ -183,9 +184,9 @@ def test_stale_task_file_not_reused(project, data_dir):
         return MagicMock(returncode=0, stderr="")
 
     with (
-        patch("sonar.sonar_get"),
-        patch("sonar.Path.is_file", return_value=True),
-        patch("sonar.subprocess.run", side_effect=scanner_writes_nothing),
+        patch("services.sonarqube.sonar_get"),
+        patch("services.sonarqube.Path.is_file", return_value=True),
+        patch("services.sonarqube.subprocess.run", side_effect=scanner_writes_nothing),
         pytest.raises(FileNotFoundError)
     ):
         run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
@@ -205,7 +206,7 @@ def test_sonarqube_errors_explained(outcome, message):
     kwargs = {"side_effect": outcome} if isinstance(outcome, Exception) else {"return_value": outcome}
 
     with (
-        patch("sonar.requests.get", **kwargs),
+        patch("services.sonar_api.requests.get", **kwargs),
         pytest.raises(SetupError, match=message)
     ):
         get_sonar_issues("http://localhost:9000", "shop", 10)
@@ -221,9 +222,9 @@ def test_scanner_failure_explained(project, monkeypatch):
     error = subprocess.CalledProcessError(1, ["pysonar"], output="", stderr="ERROR: token squ_secret123 invalid")
 
     with (
-        patch("sonar.sonar_get"),
-        patch("sonar.Path.is_file", return_value=True),
-        patch("sonar.subprocess.run", side_effect=error),
+        patch("services.sonarqube.sonar_get"),
+        patch("services.sonarqube.Path.is_file", return_value=True),
+        patch("services.sonarqube.subprocess.run", side_effect=error),
         pytest.raises(SetupError) as raised
     ):
         run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
@@ -236,9 +237,9 @@ def test_hung_scanner_stopped(project):
     timeout = subprocess.TimeoutExpired(cmd="pysonar", timeout=1800)
 
     with (
-        patch("sonar.sonar_get"),
-        patch("sonar.Path.is_file", return_value=True),
-        patch("sonar.subprocess.run", side_effect=timeout) as mock_run,
+        patch("services.sonarqube.sonar_get"),
+        patch("services.sonarqube.Path.is_file", return_value=True),
+        patch("services.sonarqube.subprocess.run", side_effect=timeout) as mock_run,
         pytest.raises(SetupError, match="did not finish")
     ):
         run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
@@ -247,8 +248,8 @@ def test_hung_scanner_stopped(project):
 
 def test_scan_stops_when_sonarqube_unreachable(project):
     with (
-        patch("sonar.requests.get", side_effect=requests.exceptions.ConnectionError("refused")),
-        patch("sonar.subprocess.run") as mock_run,
+        patch("services.sonar_api.requests.get", side_effect=requests.exceptions.ConnectionError("refused")),
+        patch("services.sonarqube.subprocess.run") as mock_run,
         pytest.raises(SetupError, match="not reachable")
     ):
         run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
@@ -266,11 +267,11 @@ def test_scan_waits_for_a_running_scan(project, data_dir, monkeypatch):
     lock_path.parent.mkdir(parents=True)
     lock_path.write_text("12345", encoding="utf-8")
     monkeypatch.setattr("bootstrap.is_process_running", lambda pid: True)
-    monkeypatch.setattr("sonar.SCAN_TIMEOUT", 0)
+    monkeypatch.setattr("services.sonarqube.SCAN_TIMEOUT", 0)
 
     with (
-        patch("sonar.sonar_get"),
-        patch("sonar.subprocess.run") as mock_run,
+        patch("services.sonarqube.sonar_get"),
+        patch("services.sonarqube.subprocess.run") as mock_run,
         pytest.raises(SetupError, match="another SonarQube scan"),
     ):
         run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
@@ -298,7 +299,7 @@ def page_of(start, count):
 ])
 def test_incomplete_issue_list_raises(pages, message):
     with (
-        patch("sonar.requests.get", side_effect=pages),
+        patch("services.sonar_api.requests.get", side_effect=pages),
         pytest.raises(RuntimeError, match=message)
     ):
         get_sonar_issues("http://localhost:9000", "shop", 10)
@@ -310,7 +311,7 @@ def test_complete_issue_lists(total):
         for start in range(0, max(total, 1), 500)
     ]
 
-    with patch("sonar.requests.get", side_effect=pages):
+    with patch("services.sonar_api.requests.get", side_effect=pages):
         issues = get_sonar_issues("http://localhost:9000", "shop", 10)
 
     assert len(issues) == total
@@ -322,7 +323,7 @@ def test_issue_repeated_across_pages_counted_once():
         create_response(page_of(499, 2), 501)
     ]
 
-    with patch("sonar.requests.get", side_effect=pages):
+    with patch("services.sonar_api.requests.get", side_effect=pages):
         issues = get_sonar_issues("http://localhost:9000", "shop", 10)
 
     assert [issue["key"] for issue in issues] == [str(number) for number in range(501)]
@@ -345,9 +346,9 @@ def test_path_with_a_comma_refused_before_scanning(project):
     (project / "part,b.py").write_text("x = 1\n", encoding="utf-8")
 
     with (
-        patch("sonar.sonar_get"),
-        patch("sonar.Path.is_file", return_value=True),
-        patch("sonar.subprocess.run") as mock_run,
+        patch("services.sonarqube.sonar_get"),
+        patch("services.sonarqube.Path.is_file", return_value=True),
+        patch("services.sonarqube.subprocess.run") as mock_run,
         pytest.raises(ValueError, match="contains a comma")
     ):
         run_sonar_scan(["part,b.py"], "shop", str(project), "http://localhost:9000")
@@ -377,10 +378,29 @@ def test_scan_reads_only_its_own_task_file(project, data_dir):
         return MagicMock(returncode=0, stderr="")
 
     with (
-        patch("sonar.sonar_get"),
-        patch("sonar.Path.is_file", return_value=True),
-        patch("sonar.subprocess.run", side_effect=scanner)
+        patch("services.sonarqube.sonar_get"),
+        patch("services.sonarqube.Path.is_file", return_value=True),
+        patch("services.sonarqube.subprocess.run", side_effect=scanner)
     ):
         task_url = run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
 
     assert task_url.endswith("id=mine")
+
+def test_sonarqube_scans_waits_and_reads_the_issues():
+    from services.sonarqube import SonarQube
+
+    sonar = SonarQube("http://sonar", max_wait_time=60, api_timeout=10, polling_interval=2)
+
+    with (
+        patch("services.sonarqube.run_sonar_scan", return_value="task") as scan,
+        patch("services.sonarqube.wait_for_analysis") as wait,
+        patch("services.sonarqube.get_sonar_issues", return_value=["issue"]) as issues,
+        patch("services.sonarqube.get_sonar_details", return_value={}) as details
+    ):
+        assert sonar.find_issues("root", "shop", ["a.py"], tests=["test_a.py"]) == ["issue"]
+        sonar.get_details("shop", ["python:S1"])
+
+    scan.assert_called_once_with(["a.py"], "shop", "root", "http://sonar", ["test_a.py"])
+    wait.assert_called_once_with("task", 60, 10, 2)
+    issues.assert_called_once_with("http://sonar", "shop", 10)
+    details.assert_called_once_with("http://sonar", "shop", ["python:S1"], 10)
