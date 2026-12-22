@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+The fixes of an audit of 4.6.0.
+
+### Changed
+- **Requests to SonarQube are much faster on Windows.** They share one connection now. Each new one to `localhost` took 2 seconds, for every rule in a report.
+- A project that lists its packages only in `setup.cfg`, `setup.py`, a `requirements/` folder, `[tool.uv]`, `[tool.pdm]` or a "dynamic" `pyproject.toml` gets a message that says so, like one for Poetry.
+
+### Fixed
+- Every way to include another file in a `requirements.txt` works, such as `-r base.txt  # shared`, `-rbase.txt` and `--requirement=base.txt`. Its packages were left out silently.
+- The name of an open file (`with open(...) as file`) no longer counts as a public name, so a fix may remove it.
+- `from .module import *` in an `__init__.py` is protected, because it passes names on.
+- The analyze Skill writes the approved coverage commands in one way, so it does not ask again when only the slashes differ.
+
 ## 4.6.0 (2026-12-22)
 
 The analyze Skill can measure the test coverage itself, and the fixes of two more quality audits.
