@@ -9,7 +9,7 @@ the open issues and shows small steps the ratings do not.
 
 from file_manager import read_source_code, resolve_project_path, SourceEncodingError
 from scoring import SEVERITY_ORDER, get_scored_severity
-from sonar_details import QUALITIES, get_issue_url, parse_effort
+from sonar_details import NO_RATINGS, QUALITIES, get_issue_url, parse_effort
 
 # A file's status, most urgent first.
 NEEDS_ATTENTION = "needs_attention"
@@ -135,6 +135,7 @@ def add_project_details(report, raw_issues_by_file, details, project_root, base_
             for severity in SEVERITY_ORDER
         },
         "sonar_ratings": project.get("ratings"),
+        "sonar_ratings_problem": details["ratings_problem"],
         "sonar_quality_gate": details["quality_gate"],
         "measures": project.get("measures"),
         "effort_minutes": sum(file_report["effort_minutes"] for file_report in files.values()),
@@ -315,7 +316,7 @@ def render_report(title, report, weights):
     ]
 
     if report["sonar_ratings"] is None:
-        lines += ["SonarQube did not return its ratings for this analysis.", ""]
+        lines += [f"**No SonarQube ratings:** {report['sonar_ratings_problem'] or NO_RATINGS}", ""]
 
     ordered = sort_files(report["files"])
     # A single file's report has no project to sum up.

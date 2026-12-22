@@ -19,7 +19,7 @@ def test_check_never_raises():
     assert "KeyError" in result["detail"]
 
 def test_all_checks_pass(monkeypatch):
-    for name in ("check_python", "check_data_dir", "check_token", "check_sonarqube",
+    for name in ("check_python", "check_data_dir", "check_token", "check_sonarqube", "check_ratings",
                  "check_scanner", "check_docker", "check_claude", "check_claude_sign_in"):
         monkeypatch.setattr(f"setup_check.{name}", lambda: "fine")
 
@@ -28,7 +28,7 @@ def test_all_checks_pass(monkeypatch):
     assert result["ready"] is True
     assert [item["name"] for item in result["checks"]] == [
         "Python", "Data folder", "Settings", "SonarQube token", "SonarQube server",
-        "SonarScanner", "Docker", "Claude Code CLI", "Claude Code sign-in"
+        "SonarQube ratings", "SonarScanner", "Docker", "Claude Code CLI", "Claude Code sign-in"
     ]
 
 def test_missing_token_skips_server_and_sign_in_optional(monkeypatch):
@@ -120,3 +120,45 @@ def test_invalid_settings_are_reported_not_raised(monkeypatch, data_dir):
 
     assert result["ok"] is False
     assert "threshold must be a whole number from 1 to 100" in result["detail"]
+
+def ratings_answers(projects, measures_status):
+    # The real sonar_get runs, so its handling of the status is tested too.
+    def get(url, params=None, headers=None, timeout=None):
+        if url.endswith("/api/components/search"):
+            return MagicMock(status_code=200, ok=True, json=lambda: {"components": projects})
+
+        assert params["component"] == projects[0]["key"]
+        return MagicMock(status_code=measures_status, ok=measures_status == 200)
+
+    return patch("sonar.requests.get", side_effect=get)
+
+def test_token_that_can_read_ratings():
+    with ratings_answers([{"key": "shop"}], 200):
+        assert check("SonarQube ratings", setup_check.check_ratings)["ok"] is True
+
+def test_analysis_token_cannot_read_ratings():
+    with ratings_answers([{"key": "shop"}], 403):
+        result = check("SonarQube ratings", setup_check.check_ratings)
+
+    assert result["ok"] is False
+    assert "User Token" in result["detail"]
+
+def test_ratings_are_not_known_before_the_first_analysis():
+    with ratings_answers([], 200):
+        result = check("SonarQube ratings", setup_check.check_ratings)
+
+    assert result["ok"] is True
+    assert "Not known yet" in result["detail"]
+
+def test_missing_ratings_do_not_make_the_engine_unready(monkeypatch):
+    for name in ("check_python", "check_data_dir", "check_token", "check_sonarqube",
+                 "check_scanner", "check_docker", "check_claude"):
+        monkeypatch.setattr(f"setup_check.{name}", lambda: "fine")
+
+    with ratings_answers([{"key": "shop"}], 403):
+        result = check_setup(include_claude_sign_in=False)
+
+    failed = [item for item in result["checks"] if not item["ok"]]
+
+    assert result["ready"] is True
+    assert [(item["name"], item["optional"]) for item in failed] == [("SonarQube ratings", True)]

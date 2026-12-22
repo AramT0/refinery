@@ -109,6 +109,10 @@ def run_analysis(
             final_report, issues, details, relative_path,
             project_root, base_url, project_key, config["threshold"]
         ),
+        "sonar_ratings_problem": (
+            "The file could not be read as Python, so there is nothing to rate."
+            if final_report.get("parse_error") else details["ratings_problem"]
+        ),
         "rules": details["rules"]
     }
 
@@ -145,6 +149,7 @@ def as_project_report(path, file_report, details):
         "severity_counts": file_report["severity_counts"],
         "status_counts": {status: int(status == file_report["status"]) for status in STATUS_ORDER},
         "sonar_ratings": file_report["sonar_ratings"],
+        "sonar_ratings_problem": file_report["sonar_ratings_problem"],
         "sonar_quality_gate": details["quality_gate"],
         "effort_minutes": file_report["effort_minutes"],
         "files": {path: file_report},

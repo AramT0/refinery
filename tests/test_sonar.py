@@ -198,6 +198,7 @@ def failing_response(status_code):
     (requests.exceptions.ConnectionError("refused"), "not reachable at http://localhost:9000"),
     (requests.exceptions.Timeout("slow"), "did not answer"),
     (failing_response(401), "rejected the token"),
+    (failing_response(403), "must be a User Token"),
     (failing_response(500), "HTTP 500"),
 ])
 def test_sonarqube_errors_explained(outcome, message):

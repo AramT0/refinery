@@ -20,7 +20,8 @@ from config import (
 )
 from llm import call_llm, find_claude
 from sandbox_image import ensure_docker, image_exists
-from sonar import sonar_get
+from sonar import PermissionDenied, sonar_get
+from sonar_details import TOKEN_PROBLEM
 
 logger = logging.getLogger(__name__)
 
@@ -132,9 +133,39 @@ def check_sonarqube():
     valid = sonar_get(f"{base_url}/api/authentication/validate", headers, config["api_timeout"]).json()
 
     if not valid.get("valid"):
-        raise SetupError(f"SonarQube at {base_url} does not accept SONAR_TOKEN. Create a new token under My Account > Security.")
+        raise SetupError(f"SonarQube at {base_url} does not accept SONAR_TOKEN. Create a new token of the type User Token under My Account > Security.")
 
     return f"SonarQube {status.get('version', '')} at {base_url}, token accepted"
+
+def check_ratings():
+    """
+    Tries to read a measure, like the report does. An analysis token can
+    list projects and analyze them, but never read their measures.
+    """
+
+    config = get_config()
+    base_url = get_sonar_properties()["sonar.host.url"]
+    headers = {"Authorization": f"Bearer {os.getenv('SONAR_TOKEN', '')}"}
+
+    found = sonar_get(
+        f"{base_url}/api/components/search", headers, config["api_timeout"], {"qualifiers": "TRK", "ps": 1}
+    ).json()
+    projects = found.get("components") or []
+
+    if not projects:
+        return "Not known yet: this can only be checked after the first analysis"
+
+    try:
+        sonar_get(
+            f"{base_url}/api/measures/component",
+            headers,
+            config["api_timeout"],
+            {"component": projects[0]["key"], "metricKeys": "ncloc"}
+        )
+    except PermissionDenied as error:
+        raise SetupError(f"{TOKEN_PROBLEM} Everything else works; reports only miss these details.") from error
+
+    return "The token can read SonarQube's ratings and measures"
 
 def check_settings():
     get_config()
@@ -197,10 +228,15 @@ def check_setup(include_claude_sign_in=True):
         "detail": "Skipped until SONAR_TOKEN is set."
     })
 
+    if checks[4]["ok"]:
+        # Only the report's details depend on it, so it never makes the
+        # engine "not ready".
+        checks.insert(5, {**check("SonarQube ratings", check_ratings), "optional": True})
+
     if include_claude_sign_in and checks[-1]["ok"]:
         checks.append(check("Claude Code sign-in", check_claude_sign_in))
 
-    ready = all(item["ok"] for item in checks)
+    ready = all(item["ok"] or item.get("optional") for item in checks)
 
     logger.info("Setup check finished. Ready: %s", ready)
 

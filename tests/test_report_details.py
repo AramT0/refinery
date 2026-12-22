@@ -123,6 +123,32 @@ def test_missing_details_never_fail_the_analysis(tmp_path, answer):
     assert report["files"]["shop/cart.py"]["issues"][0]["rule"] == "python:S1481"
     assert Path(report["readable_report_path"]).is_file()
 
+def test_report_says_when_the_token_cannot_read_ratings(tmp_path):
+    from sonar import PermissionDenied
+
+    requests = []
+
+    def denied(params):
+        requests.append(params)
+        return PermissionDenied("HTTP 403")
+
+    report = analyze_shop(tmp_path, [create_issue("shop/cart.py")], {**ANSWERS, "/api/measures/component_tree": denied})
+    text = Path(report["readable_report_path"]).read_text(encoding="utf-8")
+
+    assert report["sonar_ratings"] is None
+    assert "User Token" in report["sonar_ratings_problem"]
+    assert "**No SonarQube ratings:** The SonarQube token is not allowed" in text
+    # Asking for the older ratings would be refused as well.
+    assert len(requests) == 1
+    # The other details are still there.
+    assert report["sonar_quality_gate"] == "OK"
+
+def test_report_with_ratings_has_no_warning(tmp_path):
+    report = analyze_shop(tmp_path, [])
+
+    assert report["sonar_ratings_problem"] is None
+    assert "No SonarQube ratings" not in Path(report["readable_report_path"]).read_text(encoding="utf-8")
+
 @pytest.mark.parametrize("effort, minutes", [
     ("2min", 2), ("1h30min", 90), ("1h", 60), ("1d2h", 600), ("", None), (None, None), ("soon", None)
 ])

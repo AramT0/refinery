@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.6.1 (2026-12-22)
+
+Refinery now says so when the SonarQube token cannot read the ratings. No settings or tool arguments changed.
+
+### Fixed
+- **Missing ratings are explained.** With an analysis token, SonarQube runs the analysis but refuses to hand out ratings and measures (HTTP 403). The report left them out without a reason. It now says why and how to fix it (`sonar_ratings_problem`).
+- **`check_setup` tests it too.** The new check "SonarQube ratings" fails for such a token. It is optional: the engine stays ready, because only these details are missing.
+- **The setup instructions ask for a User Token.** They only said that the token must be able to run analyses.
+
 ## 3.6.0 (2026-12-22)
 
 Reports show SonarQube's own ratings next to the Refinery score, and much more detail. The checks that protect Python code are safer. No settings or tool arguments changed.

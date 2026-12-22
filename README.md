@@ -7,7 +7,7 @@ Code quality for Claude Code: an MCP server and two Claude Code Skills that anal
 - **All or nothing.** In a project, all changes of one attempt are applied together or not at all. Every change is backed up, and changes that make the result worse are rolled back automatically.
 - **You stay in control.** When a change can only be checked with tests that the engine wrote itself, nothing is written until you review and approve the change set. Every applied change can be undone with `restore_backup`.
 
-> Status: 3.6.0. Developed on Windows 10, where 3.5.0 was tested end to end. The unit tests also pass on Linux; CI runs them on Windows, Linux and macOS. See [Limitations](#limitations) before using it on real projects.
+> Status: 3.6.1. Developed on Windows 11, where 3.6.0 was tested end to end. The unit tests also pass on Linux; CI runs them on Windows, Linux and macOS. See [Limitations](#limitations) before using it on real projects.
 
 ## How it works
 
@@ -76,7 +76,7 @@ If port 9000 is already used on your machine, add another port, for example `SON
 docker compose up -d
 ```
 
-Either way, SonarQube runs on <http://localhost:9000> (or the port you chose) and is only reachable from your machine. The first start takes a minute or two. Sign in (the first login is `admin` / `admin`, and you will be asked to change the password), then create a token under **My Account → Security** with permission to run analyses.
+Either way, SonarQube runs on <http://localhost:9000> (or the port you chose) and is only reachable from your machine. The first start takes a minute or two. Sign in (the first login is `admin` / `admin`, and you will be asked to change the password), then create a token under **My Account → Security** with the type **User Token**. (An analysis token can run analyses, but SonarQube does not let it read the ratings, so they would be missing from the report.)
 
 ### 2. Install the plugin
 
@@ -299,7 +299,8 @@ Start with `check_setup`. It names the failing part and the fix.
 
 | Problem | Fix |
 |---|---|
-| `SONAR_TOKEN is not configured` | Create a token in SonarQube (My Account → Security) and enter it in the plugin settings (`/plugin` → refinery → Configure). |
+| `SONAR_TOKEN is not configured` | Create a token of the type User Token in SonarQube (My Account → Security) and enter it in the plugin settings (`/plugin` → refinery → Configure). |
+| The report has no SonarQube ratings | The token is probably an analysis token. Create one with the type **User Token**, save it in the plugin settings and restart Claude Code or the Claude app. |
 | `SonarQube is not reachable` | Start it with `docker compose up -d` and wait until <http://localhost:9000> shows the login page. For another server, change the SonarQube URL in the plugin settings. |
 | `SonarQube container ... is stopped` | Start it with the `docker start` command the message shows. |
 | `SonarQube is still starting` | Wait a minute and run `check_setup` again. |
@@ -319,7 +320,7 @@ Logs go to stderr. In Claude Code they are in the MCP server log (`claude --debu
 
 ## Limitations
 
-- **End-to-end tested on Windows 10 only.** The unit tests pass on Linux and run in CI on Windows, Linux and macOS, but full runs with SonarQube, Docker and Claude on Linux and macOS have not been done yet.
+- **End-to-end tested on Windows 10 and 11 only.** The unit tests pass on Linux and run in CI on Windows, Linux and macOS, but full runs with SonarQube, Docker and Claude on Linux and macOS have not been done yet.
 - **Tests that need services** (databases, network) cannot pass in the sandbox, because it has no network.
 - **Python source files only.**
 - **Projects up to 200 Python files by default.**

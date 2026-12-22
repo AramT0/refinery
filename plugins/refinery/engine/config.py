@@ -169,7 +169,7 @@ def initialize_environment():
     if not os.getenv("SONAR_TOKEN"):
         message = (
             "SONAR_TOKEN is not configured. Create a token in SonarQube "
-            "(My Account > Security) and enter it in the plugin settings "
+            "(My Account > Security, type User Token) and enter it in the plugin settings "
             "(run /plugin, open refinery and choose Configure)."
         )
 
