@@ -1,5 +1,16 @@
 {
     "name": "shop-project-js",
     "private": true,
-    "type": "module"
+    "type": "module",
+    "scripts": {
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "react": "^19.0.0"
+    },
+    "devDependencies": {
+        "@types/react": "^19.0.0",
+        "typescript": "^5.9.0",
+        "vitest": "^4.0.0"
+    }
 }

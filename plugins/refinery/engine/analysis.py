@@ -11,7 +11,8 @@ from file_manager import read_source_code, SourceEncodingError
 from progress import report_progress
 from project_scanner import discover_project_files, why_file_is_out_of_scope
 from dependency_graph import build_dependency_graph
-from languages import find_script_files, is_script, why_script_is_skipped, ScriptFiles
+from languages import SCRIPTS, find_script_files, is_script, why_script_is_skipped, ScriptFiles
+from script_graph import scan_scripts
 from scoring import score_file
 from report_details import (
     add_file_details,
@@ -225,8 +226,12 @@ def without_file_limit(config):
 def scan_project(project_root, config, python_required=True):
     """
     Discovers the project's Python files and builds the dependency graph.
-    Returns (project_files, graph).
+    Returns (project_files, graph). In an improvement run on JavaScript
+    and TypeScript (the target in config), those files take their place.
     """
+
+    if config.get("target") == SCRIPTS:
+        return scan_scripts(project_root, config["max_project_files"], config.get("exclude", []))
 
     project_files = discover_project_files(
         project_root,
@@ -236,8 +241,7 @@ def scan_project(project_root, config, python_required=True):
 
     if python_required and not project_files.source_files:
         raise ValueError(
-            f"No Python source files found in project: {project_root}. "
-            "JavaScript and TypeScript files can be analyzed, but not improved yet."
+            f"No Python source files found in project: {project_root}"
         )
 
     graph = build_dependency_graph(project_root, project_files)
@@ -299,7 +303,7 @@ def run_project_analysis(
     project_files and graph can be passed in to avoid scanning the project
     again, e.g. after applying changes.
     include_scripts: also analyze JavaScript and TypeScript. Improvements
-    leave them out, because they judge only the Python files they change.
+    judge only the language they change (see scan_project).
     """
 
     scripts = ScriptFiles()
@@ -349,7 +353,8 @@ def run_project_analysis(
         [issue["rule"] for issue in issues if get_issue_file_path(issue, project_key) in set(source_files)],
         config["api_timeout"]
     )
-    unanalyzed, coverage_problem = find_unanalyzed_scripts(project_root, scripts.source_files, details)
+    script_files = [path for path in source_files if is_script(path)]
+    unanalyzed, coverage_problem = find_unanalyzed_scripts(project_root, script_files, details)
 
     issues_by_file, unscored_issue_count = group_issues_by_file(
         issues,
@@ -370,7 +375,7 @@ def run_project_analysis(
         project_report, issues_by_file, details, project_root, base_url, project_key
     )
 
-    if include_scripts:
+    if include_scripts or script_files:
         scripts.not_analyzed.update(unanalyzed)
         project_report = add_language_details(project_report, scripts, coverage_problem)
 

@@ -134,8 +134,8 @@ Present a detailed report, not a verdict. Do not say that the project or a file 
 - When languages has more than one entry, show a table with each language's files, issues, score and status after the overview.
 - When complete is false, project_score is null because files are missing. Say so in the summary, name the missing files and the reason (languages.<name>.not_analyzed: file_count is the total, files can be cut), and do not calculate or estimate a project score yourself.
 - When coverage_problem is set, say that the JavaScript and TypeScript scores are not confirmed, and give the reason.
-- imports, imported_by and tests are null for JavaScript and TypeScript files: only Python's links are known. Do not say that these files have no tests.
-- Only Python files can be improved. Do not offer to improve the others with the improve skill.
+- imports, imported_by and tests are null for JavaScript and TypeScript files: an analysis reads only Python's links. Do not say that these files have no tests.
+- The improve skill can also fix JavaScript and TypeScript files, but only those that a Jest or Vitest test covers.
 
 ### Status
 

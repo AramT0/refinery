@@ -22,7 +22,14 @@
         "pids_limit": 64,
         "tmpfs_size": "64m",
         "cleanup_timeout": 10,
-        "build_timeout": 900
+        "build_timeout": 900,
+        "node": {
+            "image": "node:22-slim",
+            "memory": "2g",
+            "cpus": "2",
+            "pids_limit": 256,
+            "tmpfs_size": "512m"
+        }
     },
     "max_project_files": 200,
     "max_files_per_run": 10,

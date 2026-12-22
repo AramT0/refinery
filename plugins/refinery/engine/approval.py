@@ -7,6 +7,7 @@ import posixpath
 from collections import Counter
 from progress import report_progress
 from sandbox_image import prepare_sandbox
+from languages import PYTHON, SCRIPTS, is_script
 from config import get_config, get_sonar_properties
 from validation import validate_test_code
 from pending_reviews import load_review, delete_review, mark_review_applied
@@ -75,6 +76,9 @@ def find_test_coverage_problem(changes, generated_tests, graph, passed_tests=Non
 
         if test_files and (passed_tests is None or has_passing_test(test_files, passed_tests)):
             continue
+
+        if is_script(path):
+            return f"No project test that passes covers this file any more: {path}."
 
         import_name = graph.importable_name(module_name)
 
@@ -203,7 +207,9 @@ def apply_change_set(changes, generated_tests, project_key, project_root, on_app
 
     # The change set came from improve_project, which may have run with
     # improve_code on a project above the file limit.
-    config = without_file_limit(prepare_sandbox(project_root, get_config(project_root)))
+    # A change set holds files of one target only.
+    target = SCRIPTS if any(is_script(change["path"]) for change in changes) else PYTHON
+    config = without_file_limit(prepare_sandbox(project_root, {**get_config(project_root), "target": target}))
     properties = get_sonar_properties()
 
     report_progress("Checking the approved change set again.")
@@ -247,7 +253,9 @@ def apply_change_set(changes, generated_tests, project_key, project_root, on_app
             f"Tests fail on the current code: {failed}\n{baseline['output']}"
         )
 
-    config = with_known_failures(config, baseline["known_failures"], baseline["passed_tests"])
+    config = with_known_failures(
+        config, baseline["known_failures"], baseline["passed_tests"], baseline.get("type_errors")
+    )
 
     problem = find_test_coverage_problem(changes, generated_tests, graph, baseline["passed_tests"])
 
@@ -273,7 +281,7 @@ def apply_change_set(changes, generated_tests, project_key, project_root, on_app
 
         # The same header and license protection as when the change was
         # made (BUG-06): a saved proposal is never trusted on its own.
-        removed = find_removed_protected_comments(source_code, candidate_code)
+        removed = find_removed_protected_comments(source_code, candidate_code, path)
 
         if removed:
             return rejected_result(

@@ -1,15 +1,15 @@
 ---
 name: improve
-description: Improve Python code quality using the refinery MCP server, for a single file or a whole project whose files are changed together, and undo applied changes from backups. Use when the user requests code quality improvement, project or directory improvement, automatic issue fixing, SonarQube issue resolution, quality score improvement, or undoing or restoring changes the engine made.
+description: Improve Python, JavaScript and TypeScript code quality using the refinery MCP server, for a single file or a whole project whose files are changed together, and undo applied changes from backups. Use when the user requests code quality improvement, project or directory improvement, automatic issue fixing, SonarQube issue resolution, quality score improvement, or undoing or restoring changes the engine made.
 ---
 
 # Code Quality Improvement
 
 ## Objective
 
-Improve the quality of Python code using the refinery MCP server while preserving its existing functionality. The server supports two modes, which run the same workflow:
+Improve the quality of Python, JavaScript and TypeScript code using the refinery MCP server while preserving its existing functionality. The server supports two modes, which run the same workflow:
 
-- **File mode** improves a single Python source file of a project with the improve_code tool.
+- **File mode** improves a single source file of a project with the improve_code tool.
 - **Project mode** improves every failing file of a project with the improve_project tool.
 
 In both modes each fix is made with the files it imports and the files that import it in view, the project's full test suite must pass, and all changes of one attempt are applied together or not at all. Both return the same kind of result and use the same approval tool, apply_approved_changes.
@@ -17,7 +17,8 @@ In both modes each fix is made with the files it imports and the files that impo
 ## Rules
 
 - Use the refinery MCP server for code improvement.
-- Only improve Python source files. JavaScript and TypeScript can be analyzed with the analyze skill, but not improved yet. When the project has such files, say that they were not checked or changed.
+- Only improve Python, JavaScript and TypeScript source files.
+- One run changes either Python files, or JavaScript and TypeScript files. When other_language_files is above zero, say how many files of the other languages were not checked or changed, and that another run can improve them.
 - In file mode, improve only one source file per request.
 - Do not modify source code directly.
 - Do not generate replacement source code manually.
@@ -31,21 +32,22 @@ In both modes each fix is made with the files it imports and the files that impo
 ## Mode Selection
 
 - Use project mode when the user asks to improve a project, a repository, a package, a directory or folder, or "all files".
-- Use file mode when the user names or clearly refers to one Python file.
+- Use file mode when the user names or clearly refers to one source file.
 - If the user names several specific files, explain that project mode improves all failing files of the project, and ask whether to continue in project mode.
 - If the request could mean either one file or the whole project, ask the user.
 - Do not run both modes for one request.
-- In both modes the engine finds the project's tests itself and generates tests for files that no project test imports. Do not look for or pass test files.
+- In project mode, when the project has both Python and JavaScript or TypeScript source files and the request does not say which, ask the user. Do not start two runs for one request.
+- In both modes the engine finds the project's tests itself and generates tests for Python files that no project test imports. JavaScript and TypeScript files without a test are skipped. Do not look for or pass test files.
 
 ## Source File Resolution (file mode)
 
 - Accept absolute paths, relative paths, file names, and natural language references.
 - Search within the current project when the file path is incomplete.
 - Verify that the source file exists.
-- Verify that the source file has a .py extension.
+- Verify that the source file has one of these extensions: .py, .js, .jsx, .mjs, .cjs, .ts, .tsx, .mts, .cts.
 - If multiple files match the request, ask the user to select one.
 - If no matching file is found, ask the user to provide a valid file path.
-- If the requested file is not a Python file, explain that it is unsupported.
+- If the requested file has another extension, explain that it is unsupported.
 - Do not guess when the source file is ambiguous.
 - Improve only one source file per request.
 - Resolve the selected source file to an absolute path.
@@ -54,6 +56,7 @@ In both modes each fix is made with the files it imports and the files that impo
 
 - Prefer the project root explicitly provided by the user.
 - Otherwise, use the nearest directory, starting from the requested code and moving up, that contains a project marker: pyproject.toml, setup.py, setup.cfg, or sonar-project.properties.
+- For JavaScript and TypeScript, the project root is the nearest directory with a package.json, starting from the requested code and moving up. If the engine says that its package-lock.json is missing, show the message; do not create the file.
 - Use the Git repository root only when no such marker is found. A repository can hold several projects, so its root is not always the project root.
 - If no project markers are found, use the current working directory only if it contains the source file (file mode) or the requested code (project mode) and represents the project.
 - If multiple project roots are plausible, ask the user to select one.
@@ -84,7 +87,7 @@ In both modes each fix is made with the files it imports and the files that impo
 
 - Use the improve_code tool from the refinery MCP server.
 - Pass the following arguments:
-  - source_file_path: Absolute path of the selected Python source file.
+  - source_file_path: Absolute path of the selected source file.
   - project_root: Absolute path of the project root directory.
   - project_key: Validated SonarQube project key.
 - Do not call the tool until all arguments are resolved and validated.
@@ -108,6 +111,7 @@ In both modes each fix is made with the files it imports and the files that impo
 - Pass the following arguments:
   - project_root: Absolute path of the project root directory.
   - project_key: Validated SonarQube project key.
+  - language: "javascript_typescript" to improve JavaScript and TypeScript, "python" for Python. Leave it out when the project has only one of them.
 - The engine selects the failing files, finds or generates their tests, and retries on its own. Do not list or pass files.
 - Do not call analyze_project before improve_project.
 - Call improve_project once per improvement request.
@@ -139,7 +143,7 @@ In both modes each fix is made with the files it imports and the files that impo
 
 #### review_required
 
-- Inform the user that explicit approval is required: at least one proposed change relies on tests that the engine generated, or the review_all_changes setting asks to review every change. When no file has test_origin "generated", it is the setting.
+- Inform the user that explicit approval is required: review_reason says why. generated_tests: at least one proposed change relies on tests that the engine generated. javascript_typescript: changes to these languages always need approval, also when the project's tests pass. review_all_changes: the setting asks to review every change.
 - Explain that the proposed changes in this change set have not been applied.
 - If any file has changed set to true, explain that those files were already improved automatically in an earlier attempt, using the project's existing tests, and are not part of this review.
 - Keep the review_id returned by the engine; it is all apply_approved_changes needs.
@@ -158,6 +162,7 @@ In both modes each fix is made with the files it imports and the files that impo
   - parse_error: the file has a syntax error and must be fixed by hand first.
   - no_module_name: the file cannot be imported by name, so its tests cannot be checked.
   - no_import_name: the file has no tests, and its path (for example a folder with a hyphen) gives no name a generated test could import it by. Its own tests, or running the improvement from the nested project's folder, solve this.
+  - no_tests: a JavaScript or TypeScript file that no passing Jest or Vitest test imports. The engine does not generate tests for these languages yet; a test for the file solves this.
   - max_files_per_run: the per-run file limit was reached; another run can continue.
   - file_too_large: the file is larger than the max_file_size_kb setting.
   - left_unfixed: Claude left the file's remaining issues unfixed (by returning the file unchanged, or after an applied change and one follow-up try), because fixing them would change the behavior. Asking again would only push toward such a change, so they need a decision by hand. Name the remaining issues from the file's row.
@@ -180,11 +185,12 @@ In both modes each fix is made with the files it imports and the files that impo
 
 - Summarize rejected_candidates by file and reason in plain language:
   - llm_failed: no proposal could be produced.
-  - invalid_syntax: the proposal was not valid Python.
+  - invalid_syntax: the proposal had a syntax error.
   - invalid_edits / edit_not_found / edit_ambiguous: Claude's answer could not be applied: it was not in the edit format, or a part it meant to change did not match the file exactly once. The file is asked again.
   - unchanged: Claude made no changes, because its issues cannot be fixed without changing the behavior. The file is not asked again and is reported as left_unfixed.
-  - api_break: the proposal removed or changed a name that other files use.
-  - tests_failed / tests_failed_in_combination: tests failed with the proposal, alone or together with other proposals.
+  - api_break: the proposal removed or changed a name that other files use (in JavaScript and TypeScript, any exported name).
+  - suppression_added: the proposal hid an issue with a comment such as NOSONAR or eslint-disable instead of fixing it.
+  - tests_failed / tests_failed_in_combination: tests failed with the proposal, or it added TypeScript errors, alone or together with other proposals.
   - score_worse: the change was applied but made the quality report worse, so it was rolled back.
   - comments_removed: the proposal deleted comments that no reported issue is about, such as a license header.
 - When rollbacks is greater than zero, explain that applied changes made the result worse and were restored from backup.

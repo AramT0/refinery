@@ -227,19 +227,15 @@ def test_single_generated_script_is_refused(tmp_path):
         analyze(tmp_path, ANSWERS, file="types.d.ts")
 
 # ---------------------------------------------------------------------
-# Improvements stay with Python
+# A run on Python leaves the others alone
 # ---------------------------------------------------------------------
 
-def test_scripts_can_be_analyzed_but_not_improved(tmp_path):
+def test_scripts_are_accepted_but_are_no_python_project(tmp_path):
     create(tmp_path, "a.ts")
-    path, root = str(tmp_path / "a.ts"), tmp_path.resolve()
 
-    assert validate_file_path(path, root, analyze_only=True).name == "a.ts"
+    assert validate_file_path(str(tmp_path / "a.ts"), tmp_path.resolve()).name == "a.ts"
 
-    with pytest.raises(ValueError, match="not improved yet"):
-        validate_file_path(path, root)
-
-    with pytest.raises(ValueError, match="not improved yet"):
+    with pytest.raises(ValueError, match="No Python source files"):
         scan_project(str(tmp_path), CONFIG)
 
 def test_analysis_during_an_improvement_leaves_scripts_out(tmp_path):

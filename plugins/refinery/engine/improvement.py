@@ -14,17 +14,30 @@ from concurrent.futures import ThreadPoolExecutor
 from progress import report_progress
 import os
 import subprocess
+import sys
 from sandbox_image import prepare_sandbox
 from config import get_sonar_properties, get_config
 from edits import apply_edits
 from llm import (
     FIX_SYSTEM_PROMPT,
+    SCRIPT_FIX_SYSTEM_PROMPT,
     create_project_fix_prompt,
     call_llm,
     generate_tests,
     find_claude
 )
 from validation import validate_code, validate_test_code
+from languages import PYTHON, SCRIPTS, find_script_files, is_script
+from project_scanner import discover_project_files
+from script_code import (
+    find_added_suppressions,
+    find_script_api_breaks,
+    get_script_comment_block,
+    get_script_comments,
+    get_script_header_end,
+    is_valid_script
+)
+from script_graph import build_script_context
 from pending_reviews import save_review
 from sandbox import (
     run_project_tests_with_output,
@@ -33,7 +46,7 @@ from sandbox import (
     has_passing_test,
     GENERATED_TESTS_DIR
 )
-from analysis import run_project_analysis, scan_project, without_file_limit
+from analysis import NOT_ANALYZED, run_project_analysis, scan_project, without_file_limit
 from dependency_graph import extract_public_api, find_api_breaks, get_protected_members
 from file_manager import (
     read_source_code,
@@ -69,6 +82,9 @@ def build_file_context(project_root, relative_path, graph, max_chars):
     - the names other files (including tests) use from it
     Full source code of other files is not included, to save tokens.
     """
+
+    if is_script(relative_path):
+        return shorten_context(build_script_context(project_root, relative_path, graph), max_chars)
 
     module_name = graph.module_for_path(relative_path)
 
@@ -126,8 +142,9 @@ def build_file_context(project_root, relative_path, graph, max_chars):
             + "; ".join(members)
         )
 
-    context = "\n".join(lines)
+    return shorten_context("\n".join(lines), max_chars)
 
+def shorten_context(context, max_chars):
     if len(context) > max_chars:
         context = context[:max_chars] + "\n[context truncated]"
 
@@ -220,6 +237,11 @@ def select_target_files(
             skipped[path] = "file_too_large"
         elif was_left_unfixed(path, report, attempted_issues) and path in followed_up:
             skipped[path] = "left_unfixed"
+        elif is_script(path) and get_test_origin(
+            path, graph, config["sandbox"].get("baseline_passed")
+        ) == "generated":
+            # Tests are generated for Python only so far.
+            skipped[path] = "no_tests"
         elif path in unavailable:
             skipped[path] = "test_generation_failed"
         elif len(targets) >= config["max_files_per_run"]:
@@ -343,7 +365,7 @@ REJECTED_ANSWER_LOG_CHARS = 500
 
 REJECTION_FEEDBACK = {
     "llm_failed": None,
-    "invalid_syntax": "The answer was not valid Python: the changed file does not compile.",
+    "invalid_syntax": "The answer was not valid code: the changed file has a syntax error.",
     "invalid_edits": (
         "The answer was not in the edit format. Answer only with <edit> blocks, "
         "or only NO_CHANGES."
@@ -375,6 +397,13 @@ def describe_rejection(reason):
             "The answer removed comments that no reported issue is about: "
             + reason[len("comments_removed: "):]
             + ". Keep every comment, including license and copyright headers."
+        )
+
+    if reason.startswith("suppression_added: "):
+        return (
+            "The answer hides an issue with a comment instead of fixing it: "
+            + reason[len("suppression_added: "):]
+            + ". Fix the issue in the code, or leave it."
         )
 
     if reason.startswith("edit_not_found: "):
@@ -412,7 +441,7 @@ def get_retry_feedback(path, rejected, test_outputs=None):
             output = (test_outputs or {}).get(path)
 
             if item["reason"] == "tests_failed" and output:
-                feedback += "\nThe end of the pytest output:\n" + output
+                feedback += "\nThe end of the test output:\n" + output
 
             return feedback
 
@@ -443,7 +472,12 @@ def create_candidate(project_root, path, report, graph, config, feedback=None):
     )
 
     try:
-        answer = call_llm(prompt, config["llm_timeout"], config.get("llm_model"), FIX_SYSTEM_PROMPT)
+        answer = call_llm(
+            prompt,
+            config["llm_timeout"],
+            config.get("llm_model"),
+            SCRIPT_FIX_SYSTEM_PROMPT if is_script(path) else FIX_SYSTEM_PROMPT
+        )
     except LLM_ERRORS:
         return None, "llm_failed"
 
@@ -464,7 +498,7 @@ def create_candidate(project_root, path, report, graph, config, feedback=None):
     candidate_code, reason = check_candidate(source_code, candidate_code, path, graph)
 
     if reason is None:
-        removed = find_removed_comments(source_code, candidate_code, report["files"][path]["issues"])
+        removed = find_removed_comments(source_code, candidate_code, report["files"][path]["issues"], path)
 
         if removed:
             logger.warning("Candidate for %s removes comments: %s", path, removed)
@@ -472,8 +506,13 @@ def create_candidate(project_root, path, report, graph, config, feedback=None):
 
     return candidate_code, reason
 
-def get_comments(source_code):
+# The comment functions below read Python unless path names a JavaScript
+# or TypeScript file.
+def get_comments(source_code, path=""):
     """(line, text) of every comment in the code."""
+
+    if is_script(path):
+        return get_script_comments(source_code, path)
 
     try:
         return [
@@ -488,8 +527,11 @@ def get_comments(source_code):
 # header (shebang, encoding, license) and any license or copyright note.
 LICENSE_WORDS = re.compile(r"copyright|licen[cs]e|spdx-license|\(c\)", re.IGNORECASE)
 
-def get_header_end(source_code):
+def get_header_end(source_code, path=""):
     """The line of the first code token: comments above it are the file's header."""
+
+    if is_script(path):
+        return get_script_header_end(source_code, path)
 
     try:
         for token in tokenize.generate_tokens(io.StringIO(source_code).readline):
@@ -500,11 +542,14 @@ def get_header_end(source_code):
 
     return len(source_code.splitlines()) + 1
 
-def get_comment_block(source_code, line):
+def get_comment_block(source_code, line, path=""):
     """
     The lines of the run of comment-only lines around line, e.g. one
     block of commented-out code (S125), whose issue names its first line.
     """
+
+    if is_script(path):
+        return get_script_comment_block(source_code, line, path)
 
     lines = source_code.splitlines()
 
@@ -527,7 +572,9 @@ def get_comment_block(source_code, line):
 def is_protected_comment(line, text, header_end):
     return line < header_end or bool(LICENSE_WORDS.search(text))
 
-def find_removed_comments(source_code, candidate_code, issues):
+COMMENTED_CODE_RULES = {"python:S125", "javascript:S125", "typescript:S125"}
+
+def find_removed_comments(source_code, candidate_code, issues, path=""):
     """
     Comments of the original that the candidate drops. Tests and SonarQube
     never see comments, so a dropped license header would otherwise be
@@ -537,13 +584,13 @@ def find_removed_comments(source_code, candidate_code, issues):
     or copyright note (BUG-06).
     """
 
-    header_end = get_header_end(source_code)
+    header_end = get_header_end(source_code, path)
     issue_lines = [issue["line"] for issue in issues if issue.get("line")]
     commented_code = set()
 
     for issue in issues:
-        if issue.get("rule") == "python:S125" and issue.get("line"):
-            commented_code |= get_comment_block(source_code, issue["line"])
+        if issue.get("rule") in COMMENTED_CODE_RULES and issue.get("line"):
+            commented_code |= get_comment_block(source_code, issue["line"], path)
 
     def may_go(line, text):
         if LICENSE_WORDS.search(text):
@@ -557,28 +604,29 @@ def find_removed_comments(source_code, candidate_code, issues):
 
         return line in commented_code or any(abs(line - issue_line) <= 1 for issue_line in issue_lines)
 
-    return removed_comments(source_code, candidate_code, may_go)
+    return removed_comments(source_code, candidate_code, may_go, path)
 
-def find_removed_protected_comments(source_code, candidate_code):
+def find_removed_protected_comments(source_code, candidate_code, path=""):
     """
     The header and license comments the candidate drops. Checked again
     when an approved change set is applied, where the issues that
     allowed other comments to go are no longer known.
     """
 
-    header_end = get_header_end(source_code)
+    header_end = get_header_end(source_code, path)
 
     return removed_comments(
         source_code,
         candidate_code,
-        lambda line, text: not is_protected_comment(line, text, header_end)
+        lambda line, text: not is_protected_comment(line, text, header_end),
+        path
     )
 
-def removed_comments(source_code, candidate_code, may_go):
-    remaining = Counter(text for _, text in get_comments(candidate_code))
+def removed_comments(source_code, candidate_code, may_go, path=""):
+    remaining = Counter(text for _, text in get_comments(candidate_code, path))
     removed = []
 
-    for line, text in get_comments(source_code):
+    for line, text in get_comments(source_code, path):
         if remaining[text] > 0:
             remaining[text] -= 1
         elif not may_go(line, text):
@@ -592,20 +640,30 @@ def check_candidate(source_code, candidate_code, path, graph):
     Returns (candidate_code, rejection_reason); exactly one is None.
     """
 
-    if not validate_code(candidate_code):
+    script = is_script(path)
+
+    if not (is_valid_script(candidate_code, path) if script else validate_code(candidate_code)):
         return None, "invalid_syntax"
 
     if candidate_code.replace("\r\n", "\n") == source_code.replace("\r\n", "\n"):
         return None, "unchanged"
 
-    module_name = graph.module_for_path(path)
+    if script:
+        suppressions = find_added_suppressions(source_code, candidate_code, path)
 
-    api_breaks = find_api_breaks(
-        source_code,
-        candidate_code,
-        graph.used_names[module_name],
-        graph.used_members(module_name)
-    )
+        if suppressions:
+            logger.warning("Candidate for %s switches checks off: %s", path, suppressions)
+            return None, "suppression_added: " + "; ".join(suppressions[:3])
+
+        api_breaks = find_script_api_breaks(source_code, candidate_code, path)
+    else:
+        module_name = graph.module_for_path(path)
+        api_breaks = find_api_breaks(
+            source_code,
+            candidate_code,
+            graph.used_names[module_name],
+            graph.used_members(module_name)
+        )
 
     if api_breaks:
         logger.warning("Candidate for %s breaks the API: %s", path, api_breaks)
@@ -690,13 +748,22 @@ def find_regression(old_report, new_report):
     that passed fails, or a BLOCKER replaces several smaller issues.
     """
 
+    lost_files = sorted(set(old_report["files"]) - set(new_report["files"]))
+
+    # Without a report of its own, a file that SonarQube cannot read any
+    # more would look like one without issues.
+    if lost_files:
+        return f"SonarQube could no longer analyze: {lost_files}."
+
     if new_report["total_penalty"] > old_report["total_penalty"]:
         return (
             f"Project penalty increased from {old_report['total_penalty']} "
             f"to {new_report['total_penalty']}."
         )
 
-    if new_report["project_score"] < old_report["project_score"]:
+    scores = (old_report["project_score"], new_report["project_score"])
+
+    if None not in scores and scores[1] < scores[0]:
         return (
             f"Project score fell from {old_report['project_score']} "
             f"to {new_report['project_score']}."
@@ -1007,7 +1074,58 @@ def choose_attempt_targets(
         if failed_now == 0 or generation_failures > config["max_files_per_run"]:
             return ready
 
-def improve_project(project_root, project_key, only=None):
+def choose_target(project_root, config, only, language):
+    """
+    Returns (target, other_files): the language of the run, and how many
+    source files of the other one it leaves alone. A run changes either
+    Python, or JavaScript and TypeScript.
+    """
+
+    if only is not None:
+        targets = {SCRIPTS if is_script(path) else PYTHON for path in only}
+
+        if len(targets) > 1:
+            raise ValueError("Improve Python files and JavaScript or TypeScript files in separate runs.")
+
+        return targets.pop(), 0
+
+    exclude = config.get("exclude", [])
+    counts = {
+        PYTHON: len(discover_project_files(project_root, sys.maxsize, exclude).source_files),
+        SCRIPTS: len(find_script_files(project_root, sys.maxsize, exclude).source_files)
+    }
+    target = language or (PYTHON if counts[PYTHON] or not counts[SCRIPTS] else SCRIPTS)
+
+    return target, counts[SCRIPTS if target == PYTHON else PYTHON]
+
+def check_scripts_analyzed(report, only):
+    """
+    Stops the run when SonarQube did not analyze the files it is about:
+    without their issues there is nothing to fix or to compare with.
+    """
+
+    if report["coverage_problem"]:
+        raise ValueError(report["coverage_problem"])
+
+    missing = [path for path in only or () if path not in report["files"]]
+
+    if missing:
+        raise ValueError(f"{', '.join(missing)} cannot be improved. {NOT_ANALYZED}")
+
+def get_review_reason(config, details, candidates):
+    """Why the candidates need the user's approval, or None when they do not."""
+
+    if any(is_script(path) for path in candidates):
+        return "javascript_typescript"
+
+    if any(details["test_origins"][path] == "generated" for path in candidates):
+        return "generated_tests"
+
+    # The project's tests only check what they cover, so a user can
+    # choose to review every change, not just those on generated tests.
+    return "review_all_changes" if config.get("review_all_changes") else None
+
+def improve_project(project_root, project_key, only=None, language=None):
     """
     Improves every failing source file of a project, or with only (a
     list of relative paths, as improve_code passes one) just those files.
@@ -1015,6 +1133,8 @@ def improve_project(project_root, project_key, only=None):
     Files covered by existing tests are applied automatically; when an
     accepted change relies on generated tests, nothing is applied and
     the whole change set is returned for user review.
+    JavaScript and TypeScript changes are always returned for review.
+    language: languages.PYTHON or SCRIPTS; None chooses by the files.
     """
 
     logger.info("Starting project improvement workflow.")
@@ -1023,7 +1143,9 @@ def improve_project(project_root, project_key, only=None):
     # Setup problems are reported before any test or scan runs.
     find_claude()
     report_progress("Preparing the test sandbox.")
-    config = prepare_sandbox(project_root, get_config(project_root))
+    config = get_config(project_root)
+    target, other_files = choose_target(project_root, config, only, language)
+    config = prepare_sandbox(project_root, {**config, "target": target})
 
     if only is not None:
         # The file limit keeps whole-project runs affordable; a run on
@@ -1037,8 +1159,8 @@ def improve_project(project_root, project_key, only=None):
 
         if not_source:
             raise ValueError(
-                "Not a source file of the project (a test file, or excluded by the "
-                f"exclude setting): {', '.join(not_source)}"
+                "Not a source file of the project (a test file, excluded by the exclude setting, "
+                f"or part of a folder with its own package.json): {', '.join(not_source)}"
             )
 
     def is_done(report):
@@ -1062,9 +1184,12 @@ def improve_project(project_root, project_key, only=None):
         result = create_project_result("baseline_failed", config)
         result["failed_tests"] = baseline["failed_tests"]
         result["test_output"] = baseline["output"]
+        result["other_language_files"] = other_files
         return result
 
-    config = with_known_failures(config, baseline["known_failures"], baseline["passed_tests"])
+    config = with_known_failures(
+        config, baseline["known_failures"], baseline["passed_tests"], baseline.get("type_errors")
+    )
 
     # Files Python cannot read are never targets (see select_target_files)
     # and are left out, so one of them does not stop the run (BUG-09).
@@ -1084,6 +1209,9 @@ def improve_project(project_root, project_key, only=None):
     )
 
     report = initial_report
+
+    if target == SCRIPTS:
+        check_scripts_analyzed(initial_report, only)
 
     # source path → (test path, test code), or None when generation failed
     generated_tests = {}
@@ -1111,6 +1239,12 @@ def improve_project(project_root, project_key, only=None):
 
         result = create_project_result(status, config, initial_report, report, details)
         result["passed"] = is_done(report)
+        result["other_language_files"] = other_files
+
+        if target == SCRIPTS:
+            # None: the project has no TypeScript, or its compiler failed.
+            known_errors = config["sandbox"].get("known_type_errors")
+            result["known_type_errors"] = None if known_errors is None else len(known_errors)
 
         return result
 
@@ -1205,14 +1339,13 @@ def improve_project(project_root, project_key, only=None):
             logger.warning("No candidate passed validation in this attempt.")
             continue
 
-        # The project's tests only check what they cover, so a user can
-        # choose to review every change, not just those on generated tests.
-        if config.get("review_all_changes") or any(
-            details["test_origins"][path] == "generated" for path in candidates
-        ):
-            logger.info("User review required.")
+        review_reason = get_review_reason(config, details, candidates)
+
+        if review_reason is not None:
+            logger.info("User review required: %s", review_reason)
 
             result = finish("review_required")
+            result["review_reason"] = review_reason
             result.update(
                 create_review_payload(
                     project_root,

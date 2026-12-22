@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 from config import SetupError
 from edits import NO_CHANGES
+from languages import is_script
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,8 @@ FIX_SYSTEM_PROMPT = (
     "Answer only in the edit format the request describes, without explanations "
     "or Markdown code fences."
 )
+
+SCRIPT_FIX_SYSTEM_PROMPT = FIX_SYSTEM_PROMPT.replace("a Python code editor", "a JavaScript and TypeScript code editor")
 
 # The inner Claude CLI call is isolated from the user's environment:
 # no built-in tools, no MCP servers, no skills or slash commands,
@@ -51,6 +54,12 @@ def describe_previous_attempt(feedback):
         "</previous_attempt>\n\n"
     )
 
+SCRIPT_RULES = (
+    "Keep every exported name, whether it is listed as used or not. Do not import packages the file does "
+    "not import yet. Never hide an issue with a comment such as NOSONAR, eslint-disable or @ts-ignore, "
+    "or with a cast to any.\n"
+)
+
 def create_project_fix_prompt(file_path, source_code, issues, context, feedback=None):
     """
     Prompt for one file of a project. context (see
@@ -60,6 +69,8 @@ def create_project_fix_prompt(file_path, source_code, issues, context, feedback=
     """
 
     issues_json = json.dumps(issues, indent=4)
+    script = is_script(file_path)
+    empty_values = "null, undefined or NaN" if script else "None"
 
     prompt = (
         f"File to fix: {file_path}\n"
@@ -78,14 +89,15 @@ def create_project_fix_prompt(file_path, source_code, issues, context, feedback=
         "Fix this file's issues without changing its behavior.\n"
         "The behavior must stay exactly the same for every possible input, "
         "including inputs that no test covers (for example negative, zero, "
-        "empty or None values).\n"
+        f"empty or {empty_values} values).\n"
         "If an issue cannot be fixed without changing the behavior, leave that "
         "issue unfixed: an unfixed issue is better than a change in behavior.\n"
         "Other project files depend on this file: keep every name listed as "
         "used by other files, with exactly the same signature.\n"
         "Do not apply any unnecessary changes to the source code.\n"
         "Keep every comment, including license and copyright headers, unless a "
-        "reported issue is about it.\n\n"
+        "reported issue is about it.\n"
+        f"{SCRIPT_RULES if script else ''}\n"
         "Answer only with edit blocks, one for each place you change, in this form:\n"
         "<edit>\n"
         "<search>\n"

@@ -1,5 +1,21 @@
 # Changelog
 
+## 4.1.0 (2026-12-22)
+
+Refinery improves JavaScript and TypeScript files that have tests. Python improvements work as before.
+
+### Added
+- **JavaScript and TypeScript improvements.** `improve_code` and `improve_project` fix these files with the same steps as Python: the project's Jest or Vitest suite must pass in the Docker sandbox, all changes are applied together with a backup, and a worse result is undone. The project needs a `package.json` and a `package-lock.json`.
+- **Every such change waits for your approval.** The result's new `review_reason` says why a review is needed.
+- **Type check.** In TypeScript projects a change may not add a compiler error. `known_type_errors` counts those that were there before.
+- **Every export is protected,** and a fix may not hide an issue with a comment such as `NOSONAR` or `eslint-disable`.
+- `improve_project` takes `language` (`python` or `javascript_typescript`) for projects with both. Without it, the Python files are improved as before, and `other_language_files` counts the rest.
+- The skipped reason `no_tests`: tests are not generated for JavaScript and TypeScript yet.
+- `sandbox.node` settings: the Node.js image and its limits.
+
+### Changed
+- The engine needs three more packages (tree-sitter and its JavaScript and TypeScript grammars). The plugin installs them on its first start after the update.
+
 ## 4.0.0 (2026-12-22)
 
 Refinery analyzes JavaScript and TypeScript. Improvements still work on Python only. No settings or tool arguments changed.

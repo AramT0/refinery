@@ -1,5 +1,5 @@
 """
-Runs a project's tests inside an isolated Docker container: no network,
+Runs a project's tests (pytest, Jest or Vitest) inside an isolated Docker container: no network,
 read-only file system, limited memory/CPU/processes, no Linux capabilities.
 """
 
@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from file_manager import write_source_code, resolve_project_path
+from node_project import create_run_script, find_new_type_errors, parse_node_output
 from project_scanner import is_excluded_directory
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ logger = logging.getLogger(__name__)
 # killed container) is an infrastructure problem.
 PYTEST_PASSED = 0
 PYTEST_SOME_FAILED = 1
+PYTEST_COLLECTION_ERROR = 2
 PYTEST_NO_TESTS = 5
 PYTEST_EXIT_CODES = {0, 1, 2, 3, 4, 5}
 
@@ -103,6 +105,13 @@ MAX_DATA_TOTAL_BYTES = 100 * 1024 * 1024
 # Project-level files that configure pytest, e.g. "pythonpath" or markers.
 PYTEST_CONFIG_FILES = ["pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini"]
 
+# Hidden files that decide how Jest and Vitest read the code. Others, such
+# as .env, are never copied.
+SCRIPT_CONFIG_FILES = {".babelrc", ".babelrc.js", ".babelrc.json", ".babelrc.cjs", ".swcrc", ".browserslistrc"}
+
+NODE_SCRIPT_DIR = "/refinery"
+NODE_SCRIPT_NAME = "run-tests.sh"
+
 def new_report_tag():
     return f"@@refinery-{secrets.token_hex(8)}@@"
 
@@ -116,8 +125,10 @@ def write_report_plugin(mount_dir):
 
     return plugin_dir
 
-def build_docker_command(container_name, mount_dir, sandbox_config, pytest_args, environment=None, plugin_dir=None):
-    command = [
+def get_container_options(container_name, sandbox_config):
+    """The limits every test container runs with, in any language."""
+
+    return [
         "docker", "run",
         "--name", container_name,
         "--rm",
@@ -128,7 +139,12 @@ def build_docker_command(container_name, mount_dir, sandbox_config, pytest_args,
         "--read-only",
         "--tmpfs", f"/tmp:rw,noexec,nosuid,size={sandbox_config['tmpfs_size']}",
         "--cap-drop", "ALL",
-        "--security-opt", "no-new-privileges",
+        "--security-opt", "no-new-privileges"
+    ]
+
+def build_docker_command(container_name, mount_dir, sandbox_config, pytest_args, environment=None, plugin_dir=None):
+    command = [
+        *get_container_options(container_name, sandbox_config),
         "--mount",
         f"type=bind,source={mount_dir},target=/app,readonly"
     ]
@@ -169,6 +185,8 @@ class TestRun:
     collect_errors: frozenset = frozenset()
     # Exact ids of the tests that ran and passed (report plugin only).
     passed_tests: frozenset = frozenset()
+    # TypeScript only: the compiler's errors; None when it did not run.
+    type_errors: list | None = None
 
     def output_tail(self, max_lines=40):
         return "\n".join(self.output.splitlines()[-max_lines:])
@@ -288,9 +306,9 @@ def has_passing_test(test_files, passed_tests):
         for path in test_files
     )
 
-def execute_container(command, container_name, test_timeout, sandbox_config, tag=""):
+def execute_container(command, container_name, test_timeout, sandbox_config, tag="", read_output=run_from_output):
     """
-    Runs the pytest container and returns a TestRun (exit_code None on a
+    Runs the test container and returns a TestRun (exit_code None on a
     timeout). Infrastructure errors (e.g. Docker is not running, or the
     container could not be removed) raise RuntimeError.
     """
@@ -298,7 +316,7 @@ def execute_container(command, container_name, test_timeout, sandbox_config, tag
     logger.debug("Sandbox container name: %s", container_name)
 
     try:
-        run = run_container(command, test_timeout, tag)
+        run = run_container(command, test_timeout, tag, read_output)
     except BaseException:
         # The run's own error is the one to report; a cleanup problem on
         # top of it is only logged.
@@ -314,12 +332,14 @@ def execute_container(command, container_name, test_timeout, sandbox_config, tag
 
     return run
 
-def run_container(command, test_timeout, tag=""):
+def run_container(command, test_timeout, tag="", read_output=run_from_output):
     try:
         result = subprocess.run(
             command,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=test_timeout
         )
     except subprocess.TimeoutExpired:
@@ -339,7 +359,7 @@ def run_container(command, test_timeout, tag=""):
     # conftest.py it cannot load) to stderr, so both are kept.
     output = (result.stdout or "") + (result.stderr or "")
 
-    return run_from_output(result.returncode, output, tag)
+    return read_output(result.returncode, output, tag)
 
 def remove_container(container_name, sandbox_config):
     """Makes sure the container is gone; raises RuntimeError when that is unclear."""
@@ -403,7 +423,7 @@ def judge_run(run, no_tests_ok=False, known_failures=frozenset()):
     new_failures = sorted(run.failed_tests - frozenset(known_failures))
 
     logger.warning(
-        "Sandbox tests failed. Pytest return code: %s | New failures: %s\n%s",
+        "Sandbox tests failed. Return code: %s | New failures: %s\n%s",
         run.exit_code,
         new_failures[:20],
         run.output_tail()
@@ -412,7 +432,7 @@ def judge_run(run, no_tests_ok=False, known_failures=frozenset()):
 
 def copy_project(project_root, project_files, overrides, target_dir):
     """
-    Copies the project's Python files into target_dir, keeping the
+    Copies the project's source files into target_dir, keeping the
     directory structure. Files listed in overrides are written with the
     given content instead, e.g. candidate code or generated tests.
     """
@@ -457,10 +477,16 @@ def copy_data_files(root_path, target_path):
         ]
 
         for name in file_names:
-            if name.endswith(".py") or name.startswith("."):
+            if name.endswith(".py") or (name.startswith(".") and name not in SCRIPT_CONFIG_FILES):
                 continue
 
             source = current / name
+            destination = target_path / source.relative_to(root_path)
+
+            # Source code of the run, such as a proposed change, is there
+            # already and must stay.
+            if destination.exists():
+                continue
 
             if source.is_symlink() or not source.is_file():
                 continue
@@ -475,7 +501,6 @@ def copy_data_files(root_path, target_path):
                 logger.warning("Sandbox data limit reached; remaining data files are not copied.")
                 return
 
-            destination = target_path / source.relative_to(root_path)
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
             total_bytes += size
@@ -564,18 +589,113 @@ def collect_test_files(project_root, project_files, test_timeout, sandbox_config
         if match
     }
 
-def with_known_failures(config, known_failures, passed_tests=None):
+# ---------------------------------------------------------------------
+# JavaScript and TypeScript
+# ---------------------------------------------------------------------
+
+def build_node_command(container_name, mount_dir, script_dir, sandbox_config):
+    # /app is a copy in the container's memory: Vitest and Jest write next
+    # to the files they read. The project's own copy stays read-only.
+    return [
+        *get_container_options(container_name, sandbox_config),
+        "--tmpfs", f"/app:rw,noexec,nosuid,size={sandbox_config['tmpfs_size']},uid=10001,gid=10001",
+        "--mount", f"type=bind,source={mount_dir},target=/src,readonly",
+        "--mount", f"type=bind,source={script_dir},target={NODE_SCRIPT_DIR},readonly",
+        "--env", "HOME=/tmp",
+        "--env", "CI=1",
+        "--env", "NO_COLOR=1",
+        sandbox_config["image"],
+        "sh", f"{NODE_SCRIPT_DIR}/{NODE_SCRIPT_NAME}"
+    ]
+
+def run_from_node_output(_, output, tag):
+    result = parse_node_output(output, tag)
+    outcomes = result.outcomes or {}
+    failed = {test for test, outcome in outcomes.items() if outcome == "failed"}
+    passed = frozenset(test for test, outcome in outcomes.items() if outcome == "passed")
+
+    if result.collect_errors or result.outcomes is None or (result.exit_code != 0 and not failed):
+        # A file that does not load, no report, or an error outside of any
+        # test: like pytest's collection errors, never a known failure.
+        exit_code = PYTEST_COLLECTION_ERROR
+    else:
+        exit_code = PYTEST_SOME_FAILED if failed else PYTEST_PASSED
+
+    return TestRun(
+        exit_code,
+        result.output,
+        frozenset(failed | result.collect_errors),
+        len(passed),
+        report_complete=result.outcomes is not None,
+        collect_errors=result.collect_errors,
+        passed_tests=passed,
+        type_errors=result.type_errors
+    )
+
+def run_node_tests(project_root, project_files, overrides, test_timeout, sandbox_config, known_failures):
+    """
+    Runs the project's Jest or Vitest suite and, for TypeScript, the
+    compiler's type check. A change may add no failing test, lose no
+    passing one and add no type error.
+    """
+
+    if not project_files.test_files:
+        logger.info("The project has no tests to run.")
+        return True, None
+
+    container_name = f"node-project-test-{uuid.uuid4().hex}"
+    tag = new_report_tag()
+
+    with sandbox_directory() as temp_dir:
+        copy_project(project_root, project_files, overrides, temp_dir)
+
+        script_dir = Path(temp_dir).parent / "refinery-script"
+        script_dir.mkdir()
+        (script_dir / NODE_SCRIPT_NAME).write_text(
+            create_run_script(sandbox_config["test_command"], sandbox_config["type_configs"], tag),
+            encoding="utf-8",
+            newline="\n"
+        )
+        make_readable(script_dir)
+
+        run = execute_container(
+            build_node_command(container_name, temp_dir, script_dir, sandbox_config),
+            container_name,
+            test_timeout,
+            sandbox_config,
+            tag,
+            run_from_node_output
+        )
+
+    run.ok = judge_run(run, no_tests_ok=True, known_failures=known_failures)
+    reject_lost_tests(run, sandbox_config)
+
+    if run.ok:
+        new_errors = find_new_type_errors(sandbox_config.get("known_type_errors"), run.type_errors)
+
+        if new_errors:
+            logger.warning("%s new type error(s): %s", len(new_errors), new_errors[:20])
+            run.ok = False
+            run.output = "New TypeScript errors:\n" + "\n".join(new_errors[:20])
+
+    return run.ok, run
+
+def with_known_failures(config, known_failures, passed_tests=None, type_errors=None):
     """
     Remembers the outcome of the tests on the code before any change for
     the rest of the run: known_failures may still fail, and every test in
     passed_tests (baseline_passed) must pass again in every later run of
-    the project's suite.
+    the project's suite. type_errors: the TypeScript errors the code
+    already had; None when there is no type check.
     """
 
     sandbox = {**config["sandbox"], "known_failures": sorted(known_failures)}
 
     if passed_tests is not None:
         sandbox["baseline_passed"] = sorted(passed_tests)
+
+    if type_errors is not None:
+        sandbox["known_type_errors"] = type_errors
 
     return {**config, "sandbox": sandbox}
 
@@ -591,10 +711,27 @@ def lost_tests(run, required_passing):
 
     return sorted(set(required_passing) - run.passed_tests)
 
+def reject_lost_tests(run, sandbox_config):
+    """
+    Every test that passed on the original code must pass again: a change
+    may not make a test skip or disappear (TX-05).
+    """
+
+    lost = lost_tests(run, sandbox_config.get("baseline_passed", ()))
+
+    if run.ok and lost:
+        logger.warning("%s test(s) that passed before no longer pass: %s", len(lost), lost[:20])
+        run.ok = False
+        run.output = (
+            "Tests that passed on the original code no longer pass or no longer run: "
+            f"{', '.join(lost[:10])}\n" + run.output
+        )
+
 def run_project_baseline(project_root, project_files, overrides, test_timeout, sandbox_config, allow_known_failures):
     """
     Runs the tests on the current code. Returns a dict: ok,
-    known_failures, passed_tests (exact ids of the project's tests that
+    known_failures, type_errors (TypeScript only, see
+    with_known_failures), passed_tests (exact ids of the project's tests that
     ran and passed: the evidence that a file's tests really run, see
     improvement.get_test_origin), failed_tests and output (the end of
     pytest's output).
@@ -624,6 +761,7 @@ def run_project_baseline(project_root, project_files, overrides, test_timeout, s
             "ok": True,
             "known_failures": [],
             "passed_tests": passed(suite_run),
+            "type_errors": suite_run.type_errors if suite_run is not None else None,
             "failed_tests": [],
             "output": ""
         }
@@ -663,6 +801,7 @@ def run_project_baseline(project_root, project_files, overrides, test_timeout, s
                 "ok": True,
                 "known_failures": sorted(known_failures),
                 "passed_tests": passed(second_suite_run),
+                "type_errors": second_suite_run.type_errors,
                 "failed_tests": [],
                 "output": ""
             }
@@ -673,6 +812,7 @@ def run_project_baseline(project_root, project_files, overrides, test_timeout, s
         "ok": False,
         "known_failures": [],
         "passed_tests": [],
+        "type_errors": None,
         "failed_tests": sorted(failed_run.failed_tests)[:50] if failed_run else [],
         "output": failed_run.output_tail() if failed_run else ""
     }
@@ -724,6 +864,12 @@ def run_project_tests_with_output(project_root, project_files, overrides, test_t
 def check_project_tests(project_root, project_files, overrides, test_timeout, sandbox_config, known_failures):
     """Returns (ok, suite_run, generated_run); a run that did not happen is None."""
 
+    if sandbox_config.get("runner") == "node":
+        ok, suite_run = run_node_tests(
+            project_root, project_files, overrides, test_timeout, sandbox_config, known_failures
+        )
+        return ok, suite_run, None
+
     generated_tests = sorted(
         path for path in overrides
         if path.startswith(f"{GENERATED_TESTS_DIR}/")
@@ -759,17 +905,7 @@ def check_project_tests(project_root, project_files, overrides, test_timeout, sa
                 known_failures=known_failures
             )
 
-            # Every test that passed on the original code must pass again:
-            # a change may not make a test skip or disappear (TX-05).
-            lost = lost_tests(suite_run, sandbox_config.get("baseline_passed", ()))
-
-            if suite_run.ok and lost:
-                logger.warning("%s test(s) that passed before no longer pass: %s", len(lost), lost[:20])
-                suite_run.ok = False
-                suite_run.output = (
-                    "Tests that passed on the original code no longer pass or no longer run: "
-                    f"{', '.join(lost[:10])}\n" + suite_run.output
-                )
+            reject_lost_tests(suite_run, sandbox_config)
 
             if not suite_run.ok:
                 return False, suite_run, None
