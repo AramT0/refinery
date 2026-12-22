@@ -90,9 +90,12 @@ def get_backup_root(project_root):
     return get_project_data_dir(project_root, BACKUP_DIR)
 
 def match_line_endings(new_code, reference_code):
-    normalized_code = new_code.replace("\r\n", "\n")
+    """new_code with the line endings that most lines of reference_code have."""
 
-    if "\r\n" in reference_code:
+    normalized_code = new_code.replace("\r\n", "\n")
+    windows_lines = reference_code.count("\r\n")
+
+    if windows_lines and windows_lines * 2 >= reference_code.count("\n"):
         return normalized_code.replace("\n", "\r\n")
 
     return normalized_code

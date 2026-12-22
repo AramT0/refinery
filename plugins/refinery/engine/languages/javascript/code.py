@@ -28,6 +28,8 @@ CLASSES = {"class_declaration", "abstract_class_declaration", "class"}
 VARIABLES = {"lexical_declaration", "variable_declaration"}
 # Types are compared as a whole: every part of them is their API.
 TYPES = {"interface_declaration", "type_alias_declaration", "enum_declaration"}
+# "namespace X { }" and "declare module X { }".
+NAMESPACES = {"internal_module", "module"}
 FIELDS = {"field_definition", "public_field_definition", "property_signature"}
 # "(x)", "x as T" and "x satisfies T" have the value of x.
 WRAPPERS = {"parenthesized_expression", "as_expression", "satisfies_expression"}
@@ -400,7 +402,27 @@ def get_declared_signatures(node, declared, overloads=None):
     if node.type in TYPES:
         return {name: {name: Signature(normalized(node))}}
 
+    if node.type in NAMESPACES:
+        return {name: {name: Signature("value"), **get_namespace_signatures(name, node, declared)}}
+
     return {name: {name: Signature("value")}}
+
+def get_namespace_signatures(name, node, declared):
+    """What a namespace exports, as "Tax.rate"."""
+
+    signatures = {}
+    body = node.child_by_field_name("body")
+
+    for statement in body.named_children if body is not None else ():
+        declaration = statement.child_by_field_name("declaration") if statement.type == "export_statement" else None
+
+        if declaration is None:
+            continue
+
+        for found in get_declared_signatures(declaration, declared).values():
+            signatures.update({add_prefix(name, key): signature for key, signature in found.items()})
+
+    return signatures
 
 # ---------------------------------------------------------------------
 # Imports and exports
@@ -581,6 +603,19 @@ def add_commonjs_exports(module, expression, declared):
 
         expression = value
 
+def find_conditional_expressions(statement):
+    """The expressions in an "if" and its "else", e.g. "if (...) { module.exports = f }"."""
+
+    stack = [statement]
+
+    while stack:
+        node = stack.pop()
+
+        if node.type == "expression_statement":
+            yield node.named_children[0]
+        elif node.type in ("if_statement", "else_clause", "statement_block"):
+            stack.extend(reversed(node.named_children))
+
 def read_script(source_code, path):
     """The imports and exports of a file. Raises SyntaxError."""
 
@@ -627,6 +662,9 @@ def read_script(source_code, path):
             add_export_statement(module, statement, declared, bindings)
         elif expression is not None and expression.type == "assignment_expression":
             add_commonjs_exports(module, expression, declared)
+        elif statement.type == "if_statement":
+            for inner in find_conditional_expressions(statement):
+                add_commonjs_exports(module, inner, declared)
 
         if in_directives and expression is not None and expression.type == "string":
             # "use client" or "use strict" decides how the whole file runs.

@@ -97,7 +97,7 @@ def create_review_payload(project_root, project_key, candidates, manifest, gener
         "project_root": str(project_root)
     }
 
-    payload["review_id"] = save_review("project", project_root, payload)
+    payload["review_id"] = save_review(project_root, payload)
 
     return payload
 

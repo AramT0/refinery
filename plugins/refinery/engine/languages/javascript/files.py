@@ -28,9 +28,6 @@ SCRIPT_OUTPUT_DIRECTORIES = {"out", "coverage", "bower_components"}
 # Written by tools: minified code and type declarations.
 GENERATED_NAME = re.compile(r"([.-]min\.[cm]?js|\.d\.[cm]?ts)$")
 
-def is_script(path):
-    return PurePosixPath(path).suffix in SCRIPT_EXTENSIONS
-
 def is_script_test_file(relative_path):
     path = PurePosixPath(relative_path)
 

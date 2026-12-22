@@ -27,22 +27,22 @@ def normalize_path(path):
 def get_review_path(review_id):
     return get_data_dir() / REVIEW_DIR / f"{review_id}.json"
 
-def save_review(kind, project_root, proposal):
+def save_review(project_root, proposal):
     """Stores a proposal and returns its review_id."""
 
     review_id = secrets.token_hex(16)
     review_path = get_review_path(review_id)
     review_path.parent.mkdir(parents=True, exist_ok=True)
 
-    content = {**proposal, "kind": kind, "project_root": normalize_path(project_root)}
+    content = {**proposal, "project_root": normalize_path(project_root)}
     review_path.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
 
     return review_id
 
-def load_review(review_id, kind, project_root):
+def load_review(review_id, project_root):
     """
     The saved proposal, or None when review_id is unknown or belongs to
-    another kind of review or another project.
+    another project.
     """
 
     # review_id comes from the MCP client and becomes part of a file name.
@@ -54,7 +54,7 @@ def load_review(review_id, kind, project_root):
     except (OSError, ValueError):
         return None
 
-    if proposal.get("kind") != kind or proposal.get("project_root") != normalize_path(project_root):
+    if proposal.get("project_root") != normalize_path(project_root):
         return None
 
     return proposal

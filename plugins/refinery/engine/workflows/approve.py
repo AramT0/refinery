@@ -85,7 +85,7 @@ def apply_approved_changes(project_root, review_id, services):
 
     logger.info("Starting approved project change application.")
 
-    proposal = load_review(review_id, "project", project_root)
+    proposal = load_review(review_id, project_root)
 
     if proposal is None:
         return review_mismatch()

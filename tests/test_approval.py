@@ -59,7 +59,7 @@ def run_approval(
         edit(project_root)
 
     if review_id is None:
-        review_id = save_review("project", project_root, payload or create_payload())
+        review_id = save_review(project_root, payload or create_payload())
 
     mock_tests = MagicMock(side_effect=tests_pass if callable(tests_pass) else lambda *args: tests_pass)
 
@@ -222,22 +222,16 @@ def test_unknown_review_refused(tmp_path, review_id):
     mock_sandbox.assert_not_called()
 
 def test_review_of_another_project_refused(tmp_path):
-    review_id = save_review("project", tmp_path / "other", create_payload())
+    review_id = save_review(tmp_path / "other", create_payload())
 
     result, mock_tests, _ = run_approval(tmp_path, review_id=review_id)
 
     assert result["status"] == "review_mismatch"
     mock_tests.assert_not_called()
 
-def test_file_review_not_applied_as_change_set(tmp_path):
-    review_id = save_review("file", tmp_path / "project", create_payload())
-
-    result, _, _ = run_approval(tmp_path, review_id=review_id)
-
-    assert result["status"] == "review_mismatch"
 
 def test_applied_change_set_cannot_be_applied_again(tmp_path):
-    review_id = save_review("project", tmp_path / "project", create_payload())
+    review_id = save_review(tmp_path / "project", create_payload())
 
     first, _, _ = run_approval(tmp_path, review_id=review_id)
     second, _, _ = run_approval(tmp_path, review_id=review_id)
@@ -247,12 +241,12 @@ def test_applied_change_set_cannot_be_applied_again(tmp_path):
 
 def test_failed_baseline_keeps_the_review(tmp_path):
     # A flaky test run must not throw away the user's approval.
-    review_id = save_review("project", tmp_path / "project", create_payload())
+    review_id = save_review(tmp_path / "project", create_payload())
 
     result, _, project_root = run_approval(tmp_path, tests_pass=False, review_id=review_id)
 
     assert result["status"] == "baseline_failed"
-    assert load_review(review_id, "project", project_root) is not None
+    assert load_review(review_id, project_root) is not None
 
 def baseline_through(module, mock_tests):
     """
@@ -368,7 +362,7 @@ def test_review_applied_before_a_crash_is_not_applied_again(tmp_path):
 
     project_root = tmp_path / "project"
     create_project(project_root)
-    review_id = save_review("project", project_root, create_payload())
+    review_id = save_review(project_root, create_payload())
     real_save = approve.save_generated_tests
 
     def crash(*args, **kwargs):
@@ -378,7 +372,7 @@ def test_review_applied_before_a_crash_is_not_applied_again(tmp_path):
     with patch("workflows.approve.save_generated_tests", side_effect=crash), pytest.raises(KeyboardInterrupt):
         run_approval(tmp_path, review_id=review_id, config=SAVE_CONFIG, project_exists=True)
 
-    assert load_review(review_id, "project", project_root)["applied_result"]["status"] == "completed"
+    assert load_review(review_id, project_root)["applied_result"]["status"] == "completed"
 
     # The files are put back by hand; the same review must not write them again.
     (project_root / "shop/cart.py").write_text(CART, encoding="utf-8", newline="")
@@ -389,7 +383,7 @@ def test_review_applied_before_a_crash_is_not_applied_again(tmp_path):
     assert result["status"] == "completed"
     mock_tests.assert_not_called()
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
-    assert load_review(review_id, "project", project_root) is None
+    assert load_review(review_id, project_root) is None
 
 def test_saved_tests_removed_when_the_call_is_cancelled(tmp_path):
     def cancel(message):

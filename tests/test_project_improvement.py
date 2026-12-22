@@ -498,7 +498,7 @@ def test_review_required_for_untested_file(tmp_path):
     # The change set is kept under its review id for apply_approved_changes.
     from services.pending_reviews import load_review
 
-    saved = load_review(result["review_id"], "project", project_root)
+    saved = load_review(result["review_id"], project_root)
     assert saved["changes"] == result["changes"]
     assert saved["generated_tests"] == result["generated_tests"]
     assert saved["project_key"] == "shop"

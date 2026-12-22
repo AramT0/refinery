@@ -10,9 +10,8 @@ EXCLUDED_DIRECTORIES = {
     "site-packages"
 }
 
-# Usual names of a folder with installed packages, but also of ordinary
-# code. A real environment holds one of these (venv, conda).
-ENVIRONMENT_NAMES = {"venv", "env"}
+# A Python environment holds one of these (venv, conda), whatever its
+# name is; a folder that is only named "env" can hold ordinary code.
 ENVIRONMENT_MARKERS = ("pyvenv.cfg", "conda-meta")
 
 def is_excluded_directory(directory_path):
@@ -24,7 +23,7 @@ def is_excluded_directory(directory_path):
     if name in EXCLUDED_DIRECTORIES:
         return True
 
-    if name in ENVIRONMENT_NAMES and any((directory_path / marker).exists() for marker in ENVIRONMENT_MARKERS):
+    if any((directory_path / marker).exists() for marker in ENVIRONMENT_MARKERS):
         return True
 
     # Symbolic links and Windows junctions could point outside

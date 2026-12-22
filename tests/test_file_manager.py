@@ -197,3 +197,14 @@ def test_writing_keeps_mode(tmp_path):
     write_files(tmp_path, {path.name: "x = 2\n"})
 
     assert os.stat(path).st_mode & 0o777 == 0o755
+
+@pytest.mark.parametrize("reference, expected", [
+    ("a\r\nb\nc\n", "x\ny\n"),
+    ("a\nb\r\nc\r\n", "x\r\ny\r\n"),
+    ("a\r\nb\n", "x\r\ny\r\n"),
+    ("a", "x\ny\n"),
+])
+def test_mixed_line_endings_follow_the_majority(reference, expected):
+    from services.file_manager import match_line_endings
+
+    assert match_line_endings("x\ny\n", reference) == expected
