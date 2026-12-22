@@ -90,3 +90,19 @@ def test_name_another_file_imports_is_kept(tmp_path, code):
     others = {"user.py": "from shop import Price\n"}
 
     assert reason(tmp_path, code, "OTHER = 1\n", others=others).startswith("api_break: removed: Price")
+
+FILE_HANDLE = "with open('x') as fh:\n    DATA = fh.read()\n"
+
+def test_name_of_an_open_file_may_change(tmp_path):
+    shorter = "from pathlib import Path\nDATA = Path('x').read_text()\n"
+
+    assert reason(tmp_path, FILE_HANDLE, shorter) is None
+    assert reason(tmp_path, FILE_HANDLE, "X = 1\n") == "api_break: removed: DATA"
+    assert reason(tmp_path, FILE_HANDLE, shorter, others={"user.py": "from shop import fh\n"}) == "api_break: removed: fh"
+
+def test_star_import_of_a_package_is_kept(tmp_path):
+    others = {"shop/cart.py": "class Cart:\n    pass\n"}
+
+    assert reason(tmp_path, "from .cart import *\n", "X = 1\n", "shop/__init__.py", others) == "api_break: removed: * from .cart"
+    # In an ordinary file it is an import like any other.
+    assert reason(tmp_path, "from os import *\n", "X = 1\n") is None
