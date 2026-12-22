@@ -130,7 +130,7 @@ def ratings_answers(projects, measures_status):
         assert params["component"] == projects[0]["key"]
         return MagicMock(status_code=measures_status, ok=measures_status == 200)
 
-    return patch("services.sonar_api.requests.get", side_effect=get)
+    return patch("services.sonar_api.requests.Session.get", side_effect=get)
 
 def test_token_that_can_read_ratings():
     with ratings_answers([{"key": "shop"}], 200):

@@ -381,7 +381,7 @@ Start with `check_setup`. It names the failing part and the fix.
 | `Claude Code is not signed in` | Run `claude` in a terminal and sign in. If `claude` is not on the PATH of the MCP server, set `CLAUDE_PATH` to its full path. |
 | `baseline_failed` | Read `failed_tests` and `test_output` in the result. Tests that need services or the network cannot pass in the sandbox. Tests that simply fail before any change are accepted as known failures (`known_test_failures`). |
 | Dependency image build fails | Check the project's `requirements*.txt`. Set `install_project_dependencies` to `false` to skip it. For JavaScript and TypeScript, `npm ci` must work with the project's `package-lock.json`; run `npm install` to update it. |
-| `The project lists its packages for Poetry` | Export them to a `requirements.txt` as the message says. |
+| `The project lists its packages in ...` | Refinery reads `requirements*.txt` in the project's folder and the standard lists of `pyproject.toml`. Write the packages to a `requirements.txt`, as the message says. |
 | Docker uses much disk space | Every new list of packages gets a sandbox image of its own, and old ones stay. `docker image prune --all --filter label=refinery.sandbox=1` removes them; the next run builds the one it needs. |
 | `The project has no package-lock.json` / `does not use Vitest or Jest` | See [Improving JavaScript and TypeScript](#improving-javascript-and-typescript). Such a project can still be analyzed. |
 | `Another ... is already working on this project` | Wait for the other run. A lock left by a crashed run is removed automatically. |

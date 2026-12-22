@@ -278,6 +278,8 @@ def get_names(statements):
             # Imported names can be re-exported and used by other modules.
             for alias in node.names:
                 if alias.name == ALL_NAMES:
+                    # Its names are not known here, but a package may pass them on.
+                    names[f"* from {'.' * node.level}{node.module or ''}"] = "import"
                     continue
 
                 local_name = alias.asname or alias.name.split(".")[0]
@@ -314,7 +316,8 @@ def get_public_names(source_code, is_package=False):
     The names that code outside of the project may use, whether a project
     file uses them or not: public functions, classes and variables, and
     what __all__ lists. Imports only count in a package's __init__.py,
-    which passes them on. Loop variables are not meant for others.
+    which passes them on. Loop variables and the names of open files
+    ("with ... as") are not meant for others.
     """
 
     statements = [
@@ -322,10 +325,14 @@ def get_public_names(source_code, is_package=False):
     ]
     names = get_names(statements)
     listed = get_listed_names(statements)
+    temporary = {
+        name for node in iter_module_level_statements(statements) if isinstance(node, (ast.With, ast.AsyncWith))
+        for target in get_bound_targets(node) for name in get_assigned_names(target)
+    }
 
     return {
         name for name, signature in names.items()
-        if name in listed or (not name.startswith("_") and (signature != "import" or is_package))
+        if name in listed or (not name.startswith("_") and name not in temporary and (signature != "import" or is_package))
     }
 
 def extract_public_api(source_code):

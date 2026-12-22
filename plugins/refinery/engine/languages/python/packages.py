@@ -11,14 +11,17 @@ Dependencies are read from:
 - pyproject.toml: [project] dependencies, the test and dev groups of
   [project.optional-dependencies] and [dependency-groups]
 
-Poetry's own lists ([tool.poetry.dependencies]) are not read; a project
-that has only those is told to export them.
+Other lists, such as Poetry's or those in setup.py, are not read; a project
+that has only one of those is told to write a requirements.txt (see
+find_unread_list).
 
 Options such as --index-url, editable installs and local paths are not
 used, so packages only come from the default package index.
 """
 
+import ast
 import codecs
+import configparser
 import logging
 import posixpath
 import re
@@ -46,6 +49,10 @@ BASE_DOCKERFILE = ENGINE_ROOT / "Dockerfile.test"
 # then optional extras, then a version specifier or marker. Possessive
 # quantifiers (*+, ++, ?+) never backtrack, so long lines stay fast.
 REQUIREMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*+\s*+(?:\[[A-Za-z0-9._,\s-]++\])?+\s*+(?:[<>=!~;@].*)?")
+
+# "-r other.txt", "-rother.txt" and "--requirement=other.txt" include another
+# file; a comment may follow.
+INCLUDE_PATTERN = re.compile(r"(?:-r|--requirement(?=[\s=]))[\s=]*(?P<path>[^\s=].*)")
 
 def clean_requirement(line):
     """Returns a usable requirement, or None for comments, options and local paths."""
@@ -135,9 +142,10 @@ def read_requirements_file(project_root, relative_path, seen):
     for line in lines:
         stripped = line.strip()
 
-        # "-r other.txt" includes another file of the project.
-        if stripped.startswith(("-r ", "--requirement ")):
-            included = stripped.split(None, 1)[1].strip()
+        include = INCLUDE_PATTERN.fullmatch(stripped)
+
+        if include:
+            included = re.split(r"\s#", include["path"], maxsplit=1)[0].strip()
             base = Path(relative_path).parent
             requirements += read_requirements_file(
                 project_root,
@@ -167,11 +175,15 @@ def read_pyproject(project_root):
         logger.warning("pyproject.toml could not be read: %s", error)
         return {}
 
-def has_poetry_packages(pyproject):
-    def get_table(parent, name):
-        value = parent.get(name)
-        return value if isinstance(value, dict) else {}
+def get_table(parent, name):
+    value = parent.get(name)
+    return value if isinstance(value, dict) else {}
 
+def get_list(parent, name):
+    value = parent.get(name)
+    return value if isinstance(value, list) else []
+
+def has_poetry_packages(pyproject):
     poetry = get_table(get_table(pyproject, "tool"), "poetry")
     groups = get_table(poetry, "group")
     names = {*get_table(poetry, "dependencies"), *get_table(poetry, "dev-dependencies")}
@@ -181,18 +193,79 @@ def has_poetry_packages(pyproject):
 
     return bool(names - {"python"})
 
+def has_setup_cfg_packages(path):
+    parser = configparser.ConfigParser(interpolation=None)
+
+    try:
+        parser.read(path, encoding="utf-8")
+    except (configparser.Error, UnicodeDecodeError):
+        return False
+
+    extras = parser["options.extras_require"] if parser.has_section("options.extras_require") else {}
+
+    return any(
+        parser.get("options", name, fallback="").strip() for name in ("install_requires", "tests_require")
+    ) or any(extras[group].strip() for group in extras if group.lower() in TEST_GROUPS)
+
+def has_setup_py_packages(path):
+    """setup.py is only read, never run: anything but an empty list may name packages."""
+
+    try:
+        tree = ast.parse(path.read_bytes())
+    except (OSError, SyntaxError, ValueError):
+        return False
+
+    return any(
+        keyword.arg in ("install_requires", "tests_require") and getattr(keyword.value, "elts", True)
+        for node in ast.walk(tree) if isinstance(node, ast.Call)
+        for keyword in node.keywords
+    )
+
+def find_unread_list(project_root, pyproject):
+    """Where the project lists packages that Refinery cannot read, or None."""
+
+    root = Path(project_root)
+    tool = get_table(pyproject, "tool")
+
+    if has_poetry_packages(pyproject):
+        return "the Poetry part of pyproject.toml"
+
+    for name in ("uv", "pdm"):
+        if get_table(tool, name).get("dev-dependencies"):
+            return f"the [tool.{name}] part of pyproject.toml"
+
+    if "dependencies" in get_list(get_table(pyproject, "project"), "dynamic"):
+        return "another file (dependencies is \"dynamic\" in pyproject.toml)"
+
+    if has_setup_cfg_packages(root / "setup.cfg"):
+        return "setup.cfg"
+
+    if has_setup_py_packages(root / "setup.py"):
+        return "setup.py"
+
+    for path in sorted((root / "requirements").glob("*.txt")):
+        name = path.relative_to(root).as_posix()
+
+        if read_requirements_file(project_root, name, set()):
+            return name
+
+    return None
+
 def read_pyproject_requirements(pyproject):
-    project = pyproject.get("project", {})
-    lines = list(project.get("dependencies", []))
+    project = get_table(pyproject, "project")
+    groups = get_table(project, "optional-dependencies")
+    lines = list(get_list(project, "dependencies"))
 
-    for group, group_lines in project.get("optional-dependencies", {}).items():
+    for group in groups:
         if group.lower() in TEST_GROUPS:
-            lines += group_lines
+            lines += get_list(groups, group)
 
-    for group, group_lines in pyproject.get("dependency-groups", {}).items():
+    groups = get_table(pyproject, "dependency-groups")
+
+    for group in groups:
         if group.lower() in TEST_GROUPS:
             # Groups may include other groups as tables; only strings are requirements.
-            lines += [line for line in group_lines if isinstance(line, str)]
+            lines += [line for line in get_list(groups, group) if isinstance(line, str)]
 
     requirements = []
 
@@ -219,12 +292,16 @@ def collect_project_requirements(project_root):
 
     # Without its packages the tests would fail with "No module named ...",
     # which does not say what is wrong.
-    if not requirements and has_poetry_packages(pyproject):
+    unread = find_unread_list(project_root, pyproject)
+
+    if unread and requirements:
+        logger.warning("Packages listed in %s are not installed; the other lists are used.", unread)
+    elif unread:
         raise SetupError(
-            "The project lists its packages for Poetry, which Refinery cannot read yet. Write them to a "
-            "requirements.txt next to the pyproject.toml, for example with 'poetry export --with dev -o "
-            "requirements.txt' (it needs the poetry-plugin-export), or set install_project_dependencies to false "
-            "if the tests do not need them."
+            f"The project lists its packages in {unread}, which Refinery cannot read. Write them to a requirements.txt "
+            "in the project's folder, for example with 'pip freeze > requirements.txt' in the project's own Python "
+            "environment ('poetry export --with dev -o requirements.txt' for Poetry), or set "
+            "install_project_dependencies to false in your config.json if the tests do not need them."
         )
 
     return sorted(set(requirements))

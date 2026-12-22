@@ -20,7 +20,7 @@ def test_issues_collected_from_all_pages():
     second_page = [{"key": "500"}, {"key": "501"}]
 
     with patch(
-        "services.sonar_api.requests.get",
+        "services.sonar_api.requests.Session.get",
         side_effect=[
             create_response(first_page, 502),
             create_response(second_page, 502)
@@ -34,7 +34,7 @@ def test_issues_collected_from_all_pages():
 
 def test_single_page_request():
     with patch(
-        "services.sonar_api.requests.get",
+        "services.sonar_api.requests.Session.get",
         return_value=create_response([{"key": "1"}], 1)
     ) as mock_get:
         issues = get_sonar_issues("http://localhost:9000", "shop", 10)
@@ -212,7 +212,7 @@ def test_sonarqube_errors_explained(outcome, message):
     kwargs = {"side_effect": outcome} if isinstance(outcome, Exception) else {"return_value": outcome}
 
     with (
-        patch("services.sonar_api.requests.get", **kwargs),
+        patch("services.sonar_api.requests.Session.get", **kwargs),
         pytest.raises(SetupError, match=message)
     ):
         get_sonar_issues("http://localhost:9000", "shop", 10)
@@ -254,7 +254,7 @@ def test_hung_scanner_stopped(project):
 
 def test_scan_stops_when_sonarqube_unreachable(project):
     with (
-        patch("services.sonar_api.requests.get", side_effect=requests.exceptions.ConnectionError("refused")),
+        patch("services.sonar_api.requests.Session.get", side_effect=requests.exceptions.ConnectionError("refused")),
         patch("services.sonarqube.subprocess.run") as mock_run,
         pytest.raises(SetupError, match="not reachable")
     ):
@@ -303,7 +303,7 @@ def page_of(start, count):
 ])
 def test_incomplete_issue_list_raises(pages, message):
     with (
-        patch("services.sonar_api.requests.get", side_effect=pages),
+        patch("services.sonar_api.requests.Session.get", side_effect=pages),
         pytest.raises(RuntimeError, match=message)
     ):
         get_sonar_issues("http://localhost:9000", "shop", 10)
@@ -315,7 +315,7 @@ def test_complete_issue_lists(total):
         for start in range(0, max(total, 1), 500)
     ]
 
-    with patch("services.sonar_api.requests.get", side_effect=pages):
+    with patch("services.sonar_api.requests.Session.get", side_effect=pages):
         issues = get_sonar_issues("http://localhost:9000", "shop", 10)
 
     assert len(issues) == total
@@ -327,7 +327,7 @@ def test_issue_repeated_across_pages_counted_once():
         create_response(page_of(499, 2), 501)
     ]
 
-    with patch("services.sonar_api.requests.get", side_effect=pages):
+    with patch("services.sonar_api.requests.Session.get", side_effect=pages):
         issues = get_sonar_issues("http://localhost:9000", "shop", 10)
 
     assert [issue["key"] for issue in issues] == [str(number) for number in range(501)]
@@ -473,3 +473,41 @@ def test_other_keys_do_not_wait(data_dir, monkeypatch):
     with sonar.keep_results("shop"), sonar.keep_results("other"):
         with pytest.raises(SetupError, match="same project key"), sonar.keep_results("shop"):
             pass
+
+def test_requests_share_one_connection():
+    # On Windows a new connection to "localhost" takes 2 seconds.
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from services.sonar_api import sonar_get
+
+    connections = set()
+    cookies = []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            connections.add(self.client_address)
+            cookies.append(self.headers.get("Cookie"))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.send_header("Set-Cookie", "session=1")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    try:
+        for _ in range(3):
+            assert sonar_get(f"http://127.0.0.1:{server.server_port}/api", {}, 5).json() == {}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert len(connections) == 1
+    # Each request signs in with its own token only.
+    assert cookies == [None, None, None]
