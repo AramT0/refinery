@@ -387,7 +387,8 @@ REJECTION_FEEDBACK = {
 # a missed issue gets a second chance, and "unchanged" stays allowed.
 FOLLOW_UP_FEEDBACK = (
     "Your change was applied, but the issues in the quality report remain. "
-    "Fix those that can be fixed without changing the behavior. "
+    "Fix those that can be fixed without changing the behavior, and leave "
+    "the others exactly as they are. "
     "If none of them can, answer only NO_CHANGES."
 )
 

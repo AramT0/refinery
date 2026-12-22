@@ -127,6 +127,13 @@ def test_fix_prompt_prefers_unfixed_issue_over_behavior_change():
     assert "every possible input" in prompt
     assert "leave that issue unfixed" in prompt
 
+@pytest.mark.parametrize("path", ["calc.py", "calc.ts"])
+def test_fix_prompt_keeps_likely_bugs_visible(path):
+    prompt = create_project_fix_prompt(path, "x = 1\n", [], "none")
+
+    assert "likely bug" in prompt
+    assert "that hides the bug" in prompt
+
 def test_fix_prompt_asks_for_edits():
     prompt = create_project_fix_prompt("calc.py", "x = 1\n", [], "none")
 

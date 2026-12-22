@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.1.1 (2026-12-22)
+
+### Fixed
+- **A fix could hide a bug instead of leaving it visible.** For `prices.sort()`, which sorts numbers as text, Claude once wrote a compare function that sorts them as text too. The behavior was unchanged, so every check passed, and the issue would have disappeared. Claude is now told to leave code that points to a likely bug as it is, in every language.
+
+### Changed
+- The improve skill lists the issues that were left for you to decide, each with the likely fix, and warns about a proposed change that only hides one.
+
 ## 4.1.0 (2026-12-22)
 
 Refinery improves JavaScript and TypeScript files that have tests. Python improvements work as before.

@@ -210,6 +210,7 @@ In both modes each fix is made with the files it imports and the files that impo
 - Request approval only when improve_project or improve_code returns review_required.
 - For each entry in changes, present the file path and the proposed change. Read the current file and show the change as a diff; show the complete proposed code when the user asks for it.
 - For each entry in generated_tests, present the test file path and the complete test code. Do not replace the test code with a summary, even when it is long; a short summary may be added before the code.
+- Look for a proposed change that only writes suspicious behavior in another form, for example a compare function that sorts numbers as text. The issue would disappear while the bug stays. Point it out and advise against approving it.
 - Explain which proposed files are covered by existing tests and which rely on generated tests, using the test_origin of each file.
 - Explain that the generated tests do not guarantee complete behavioral coverage.
 - Explain that generated tests are used to check the changes. They are saved into the project only when the user's save_generated_tests setting is on; the apply result then lists them in saved_tests.
@@ -266,7 +267,14 @@ Report the following information when available:
 - A table of files with ratings and score before and after, changed, test origin, and skipped reason. Count the files that were clean from the start instead of listing them.
 - Files still below the target score, or with final_status needs_attention
 - Rejected candidates with reasons
+- Issues that need the user's decision (see below)
 - Backup paths, and a link to readable_report_path
+
+Issues that need the user's decision:
+
+- Claude leaves an issue alone when fixing it would change what the code does. Such an issue often points to a real bug, so never leave it out of the answer.
+- Take the remaining issues of the files that Claude worked on from the report at report_path. While a change waits for approval, that report still holds every issue: name those that the proposed change does not touch.
+- For each one, give the file and line, what the code does now in plain words, the likely fix, and what that fix would change. Say that Refinery did not fix it. Change it only when the user asks for it.
 
 - While a change waits for approval, the "after" values are the current state, because nothing was written yet. Say so instead of presenting them as the result of the change.
 - Null ratings are unknown. Do not guess them.
