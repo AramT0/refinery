@@ -162,7 +162,7 @@ Present a detailed report, not a verdict. Do not say that the project or a file 
 6. **Whole project** (in file mode: whole file), at the bottom: the three ratings, the score out of 100, the status, and the issues per severity.
 7. **Report file:** a link to readable_report_path, which holds the full report and shows how the score was calculated.
 
-- Keep the output readable for large projects: when more than 20 issues are open, show every BLOCKER and HIGH issue in detail, count the others per file, and point to the report file. Count the clean files instead of listing them.
+- Keep the output readable for large projects: when more than 20 issues are open, show every BLOCKER and HIGH issue in detail, count the others per file, and point to the report file. Count the clean files instead of listing them: files leaves out those without issues, and clean_files_left_out says how many. When the user asks about one of them, read it from the report at report_path.
 - Null values are unknown, not zero. Leave them out or say that they are unknown.
 
 Respond in the user's language.

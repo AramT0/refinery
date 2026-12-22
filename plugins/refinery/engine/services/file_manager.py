@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import json
 import codecs
 import tokenize
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 BACKUP_DIR = "backups"
 MANIFEST_NAME = "manifest.json"
+LINE_END = re.compile(r"\r\n|\r|\n")
 
 class SourceEncodingError(ValueError):
     pass
@@ -46,6 +48,18 @@ def read_source_code(source_file_path):
             f"File cannot be read: {source_file_path} ({error}). "
             "Save it as UTF-8 or declare its encoding (# -*- coding: ... -*-)."
         ) from error
+
+def split_lines(source_code):
+    """
+    The lines as editors, Python and SonarQube count them. splitlines()
+    also splits at a form feed and other rare characters, which would move
+    every line number after one.
+    """
+
+    lines = LINE_END.split(source_code)
+
+    # The end of the last line starts no new one.
+    return lines if lines[-1] else lines[:-1]
 
 def choose_encoding(source_code, existing_path=None):
     """

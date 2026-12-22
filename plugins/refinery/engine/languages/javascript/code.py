@@ -12,6 +12,7 @@ from pathlib import PurePosixPath
 import tree_sitter_javascript
 import tree_sitter_typescript
 from tree_sitter import Language, Parser
+from services.file_manager import split_lines
 
 JAVASCRIPT = Language(tree_sitter_javascript.language())
 TYPESCRIPT = Language(tree_sitter_typescript.language_typescript())
@@ -158,7 +159,7 @@ def get_script_header_end(source_code, path):
         if node.type not in ("comment", "hash_bang_line", "html_comment"):
             return node.start_point[0] + 1
 
-    return len(source_code.splitlines()) + 1
+    return len(split_lines(source_code)) + 1
 
 def get_script_comment_block(source_code, line, path):
     """
@@ -166,7 +167,7 @@ def get_script_comment_block(source_code, line, path):
     block of commented-out code. Comments next to code are no part of it.
     """
 
-    lines = source_code.splitlines()
+    lines = split_lines(source_code)
     blocks = [
         (node.start_point[0] + 1, node.end_point[0] + 1)
         for node in walk(parse(source_code, path))

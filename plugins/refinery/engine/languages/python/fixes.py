@@ -3,7 +3,7 @@
 import io
 import re
 import tokenize
-from services.file_manager import read_source_code, resolve_project_path
+from services.file_manager import read_source_code, resolve_project_path, split_lines
 from languages.base import FixChecker
 from languages.python.api import (
     extract_module_names,
@@ -125,10 +125,10 @@ class PythonFixChecker(FixChecker):
         except (tokenize.TokenError, SyntaxError):
             return 1
 
-        return len(source_code.splitlines()) + 1
+        return len(split_lines(source_code)) + 1
 
     def get_comment_block(self, source_code, line, path):
-        lines = source_code.splitlines()
+        lines = split_lines(source_code)
 
         def is_comment_line(number):
             return 1 <= number <= len(lines) and lines[number - 1].lstrip().startswith("#")

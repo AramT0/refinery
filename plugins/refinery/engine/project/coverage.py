@@ -97,7 +97,8 @@ def read_report(project_root, report_path, source_files, test_files):
         written_at = get_written_time(root, file_path)
         check_age(project_root, report_path, written_at, [*source_files, *test_files])
         check_line_numbers(project_root, report_path, lines_by_file)
-    except (OSError, ValueError, ET.ParseError) as error:
+    # LookupError: the file names an encoding that does not exist.
+    except (OSError, ValueError, LookupError, ET.ParseError) as error:
         raise UnusableCoverage(f"The coverage file {report_path} cannot be read as Cobertura XML ({error}).") from error
 
     if not lines_by_file:
@@ -183,8 +184,9 @@ def create_file_finder(root, project_root, source_files):
             return None
 
         # Tests that ran in a container name folders that do not exist
-        # here; their files are then looked up from the project's root.
-        for candidates in (folders, roots):
+        # here; their files are then looked up from the project's root, and
+        # from src/, where the project's packages may be.
+        for candidates in (folders, roots, ["src"]):
             found = {known.get(normalize(base, folder, name)) for base in roots for folder in candidates} - {None}
 
             if found:

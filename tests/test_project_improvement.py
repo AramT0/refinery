@@ -1186,7 +1186,7 @@ def test_tools_recover_before_they_run(tmp_path):
 
     project_root = kill_after_first_write(tmp_path)
 
-    with patch("mcp_server.run_project_analysis", return_value={}) as mock_analysis:
+    with patch("mcp_server.run_project_analysis", return_value={"files": {}}) as mock_analysis:
         analyze_project(project_root=str(project_root.resolve()), project_key="shop")
 
     mock_analysis.assert_called_once()
