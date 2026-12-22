@@ -511,14 +511,18 @@ def make_readable(directory):
         for name in file_names:
             os.chmod(os.path.join(current, name), 0o644)  # NOSONAR
 
-def get_python_path(project_root):
+def get_python_path(project_root, extra_roots=()):
     # Imports work from the project root and, for a src layout, from src/.
-    if (Path(project_root) / "src").is_dir():
-        return "/app/src:/app"
+    # extra_roots come last, so they never hide a module of the project.
+    folders = ["/app/src", "/app"] if (Path(project_root) / "src").is_dir() else ["/app"]
+    folders += [f"/app/{root}" for root in extra_roots if ":" not in root]
 
-    return "/app"
+    return ":".join(folders)
 
-def run_pytest(temp_dir, project_root, pytest_args, test_timeout, sandbox_config, no_tests_ok, known_failures=frozenset()):
+def run_pytest(
+    temp_dir, project_root, pytest_args, test_timeout, sandbox_config, no_tests_ok,
+    known_failures=frozenset(), extra_roots=()
+):
     container_name = f"python-project-test-{uuid.uuid4().hex}"
     plugin_dir = write_report_plugin(temp_dir)
     tag = new_report_tag()
@@ -529,7 +533,7 @@ def run_pytest(temp_dir, project_root, pytest_args, test_timeout, sandbox_config
         sandbox_config,
         pytest_args,
         environment={
-            "PYTHONPATH": f"{REPORT_PLUGIN_DIR}:{get_python_path(project_root)}",
+            "PYTHONPATH": f"{REPORT_PLUGIN_DIR}:{get_python_path(project_root, extra_roots)}",
             REPORT_TAG_VARIABLE: tag
         },
         plugin_dir=plugin_dir
@@ -778,7 +782,8 @@ def check_project_tests(project_root, project_files, overrides, test_timeout, sa
                 ["-q", "-rfE", "-o", "addopts=", *generated_tests],
                 test_timeout,
                 sandbox_config,
-                no_tests_ok=False
+                no_tests_ok=False,
+                extra_roots=project_files.generated_test_roots
             )
 
             # Exit 0 alone is no evidence: every generated test may have

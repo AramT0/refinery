@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased: safer Python checks
+
+Fixes for the seven findings LAN-01 to LAN-07 in `MULTILANGUAGE_DESIGN.md`. No settings or tool arguments changed.
+
+### Fixed
+- **A fix can no longer break a method or an `async` function that other files use.** The API check compared only the names and arguments of functions and classes. It now also covers `async`, the methods, properties and attributes of classes, their base classes and the fields of dataclasses. Claude is told which members to keep. (LAN-01)
+- **Two functions can use the same import alias for different modules.** One of the modules lost its protection. (LAN-02)
+- **Code that Python cannot compile is rejected right away,** for example a `return` outside a function. (LAN-03)
+- **Tests can be generated for files in nested projects** whose path is no valid import name, such as `apps/order-service/src/shop/price.py`. A file that no test could import is skipped as `no_import_name` before any Claude call is made. `from shop import price` now counts as importing `shop.price`. (LAN-04)
+- **A very long import chain no longer stops the scan** with a `RecursionError`. (LAN-05)
+- **Pytest settings of the wrong type** in `pyproject.toml` are ignored with a warning instead of stopping the scan. (LAN-06)
+- **Files with an uppercase extension** (`OTHER.PY`) are refused with a clear message in single-file mode, as project mode already skips them. (LAN-07)
+
 ## 3.5.0 (2026-12-16)
 
 Fixes cost less and run faster: Claude returns only the lines it changes. No settings or tool arguments changed.

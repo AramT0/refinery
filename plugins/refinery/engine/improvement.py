@@ -34,7 +34,7 @@ from sandbox import (
     GENERATED_TESTS_DIR
 )
 from analysis import run_project_analysis, scan_project, without_file_limit
-from dependency_graph import extract_public_api, find_api_breaks
+from dependency_graph import extract_public_api, find_api_breaks, get_protected_members
 from file_manager import (
     read_source_code,
     resolve_project_path,
@@ -112,6 +112,20 @@ def build_file_context(project_root, relative_path, graph, max_chars):
         + (", ".join(used_names) or "none")
     )
 
+    try:
+        members = get_protected_members(
+            read_project_file(project_root, relative_path),
+            graph.used_members(module_name)
+        )
+    except SyntaxError:
+        members = []
+
+    if members:
+        lines.append(
+            "Class members other files may use (keep them and their signatures): "
+            + "; ".join(members)
+        )
+
     context = "\n".join(lines)
 
     if len(context) > max_chars:
@@ -175,6 +189,9 @@ def select_target_files(
             skipped[path] = "parse_error"
         elif graph.module_for_path(path) is None:
             skipped[path] = "no_module_name"
+        elif needs_import_name(path, graph):
+            # Known before any Claude call: a generated test could not import it.
+            skipped[path] = "no_import_name"
         elif project_root is not None and is_too_large(resolve_project_path(project_root, path), config):
             skipped[path] = "file_too_large"
         elif was_left_unfixed(path, report, attempted_issues) and path in followed_up:
@@ -187,6 +204,13 @@ def select_target_files(
             targets.append(path)
 
     return targets, skipped
+
+def needs_import_name(path, graph):
+    """True for a file without tests that no generated test could import."""
+
+    module_name = graph.module_for_path(path)
+
+    return not graph.tests_for[module_name] and graph.importable_name(module_name) is None
 
 def get_test_origin(path, graph, passed_tests=None):
     """
@@ -211,7 +235,8 @@ def get_generated_test_path(module_name, project_files, taken=()):
     # e.g. "shop.checkout" → "tests_generated/test_shop_checkout.py"
     # taken: paths already chosen in this run; "shop.checkout" and
     # "shop_checkout" would otherwise get the same file.
-    base_name = "test_" + module_name.replace(".", "_")
+    # Only letters, digits and "_", so pytest can import the test itself.
+    base_name = "test_" + re.sub(r"\W", "_", module_name)
     test_path = f"{GENERATED_TESTS_DIR}/{base_name}.py"
 
     counter = 1
@@ -229,7 +254,13 @@ def generate_project_tests(project_root, project_files, path, graph, config, tes
     sandbox. Returns (test_path, test_code) or None.
     """
 
-    module_name = graph.module_for_path(path)
+    # Also the name the approval step looks for in the tests.
+    module_name = graph.importable_name(graph.module_for_path(path))
+
+    if module_name is None:
+        logger.warning("No test can import %s: its path is no valid import name.", path)
+        return None
+
     source_code = read_project_file(project_root, path)
 
     feedback = None
@@ -288,7 +319,7 @@ REJECTED_ANSWER_LOG_CHARS = 500
 
 REJECTION_FEEDBACK = {
     "llm_failed": None,
-    "invalid_syntax": "The answer was not valid Python.",
+    "invalid_syntax": "The answer was not valid Python: the changed file does not compile.",
     "invalid_edits": (
         "The answer was not in the edit format. Answer only with <edit> blocks, "
         "or only NO_CHANGES."
@@ -548,7 +579,8 @@ def check_candidate(source_code, candidate_code, path, graph):
     api_breaks = find_api_breaks(
         source_code,
         candidate_code,
-        graph.used_names[module_name]
+        graph.used_names[module_name],
+        graph.used_members(module_name)
     )
 
     if api_breaks:

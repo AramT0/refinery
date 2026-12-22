@@ -157,6 +157,7 @@ In both modes each fix is made with the files it imports and the files that impo
 - Give each file's skipped_reason in plain language:
   - parse_error: the file has a syntax error and must be fixed by hand first.
   - no_module_name: the file cannot be imported by name, so its tests cannot be checked.
+  - no_import_name: the file has no tests, and its path (for example a folder with a hyphen) gives no name a generated test could import it by. Its own tests, or running the improvement from the nested project's folder, solve this.
   - max_files_per_run: the per-run file limit was reached; another run can continue.
   - file_too_large: the file is larger than the max_file_size_kb setting.
   - left_unfixed: Claude left the file's remaining issues unfixed (by returning the file unchanged, or after an applied change and one follow-up try), because fixing them would change the behavior. Asking again would only push toward such a change, so they need a decision by hand. Name the remaining issues from the file's row.

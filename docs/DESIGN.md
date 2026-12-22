@@ -92,18 +92,18 @@ find_api_breaks(original_code, candidate_code, used_names) -> list[str]
 - **External libraries:** modules outside the project (the standard library, `requests` and so on) are not part of the graph.
 - **Dynamic imports:** `importlib` and `__import__` are not resolved. They are reported as warnings.
 - **Import cycles** are not errors; they are reported for information.
-- **Used names** (`used_names`) are the names that dependent modules import from a module, or reach as `module.name`.
+- **Used names** (`used_names`) are the names that dependent modules import from a module, or reach as `module.name`. Import aliases are resolved per function and class, so two functions can use the same alias for different modules; when it is unclear which module an alias means, all of them are protected.
 - **Other import names** (`import_names`, from 2.7). A module is named by its path from the project root (or `src/`), but tests often import it by a shorter name. These folders are also searched: the `pythonpath` setting of pytest (`pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`); nested projects, meaning folders with one of those files or `setup.py`, together with their `src/`; and the first folder above each test file that is not a package, which pytest puts on `sys.path`. A name that two files could have is ignored. Paths outside the project are ignored too.
 
 **Known limits (2.1 review):**
 
 - **Signature comparison is strict.** Changing only a type annotation or a default value counts as "changed". This errs on the safe side.
-- **Dataclass fields are not checked.** The `__init__` generated from `@dataclass` fields is ignored; the sandbox tests have to catch field changes.
+- **Members are matched by name, not by type** (LAN-01). Nobody can tell whose `total` a file calls without type information, so a method, property or attribute of a class counts as used when any other file uses that name on any object. This only makes the protection stricter. A name built at run time (`getattr(cart, name)`) and users outside the project are not seen.
 - **Local variables can match by mistake.** If a local variable has the same name as an imported module (`cart = Cart()`, then `cart.total`), `total` may be counted as a used name. This only makes the protection stricter.
 - **Clashing module names are reported.** When two files get the same module name, such as `app.py` and `src/app.py`, the first is kept and the other is listed in `duplicate_modules`. Files without an import name, such as an `__init__.py` in the root, are listed in `unnamed_files`.
 - **An original file with a syntax error** cannot be parsed, so `extract_public_api` raises `SyntaxError`. The caller (stage 2.4) leaves such files out of improvement; they are listed in `parse_errors`.
 
-**API compatibility rule:** if a name that another project file uses is removed from a candidate, or its signature changes, that candidate is rejected. Public names that nothing uses may change freely.
+**API compatibility rule:** if a name that another project file uses is removed from a candidate, or its signature changes, that candidate is rejected. `async`, `@staticmethod`, `@classmethod`, `@contextmanager` and the fields of a dataclass are part of the signature. The same rule covers the members of the module's classes, and a class that other files use also keeps its special methods (`__len__`) and base classes. A method may move into a base class of the same file. Public names that nothing uses may change freely.
 
 **Later:** a test that imports a package also covers the modules its `__init__.py` imports (2.7, found on python-attrs/attrs).
 
@@ -213,6 +213,7 @@ The rule for applying:
 ### 4.9.2 Stage 2.5 (generated tests and approval)
 
 - **Generating tests:** for a target file without tests, Claude writes tests that import the module by its package path (`shop.receipt`). They are checked with `validate_test_code` and then run on the current code in the sandbox (baseline). A test that fails is regenerated up to `test_generation_max_attempts` times.
+- **Import name of a nested project:** a path that is no valid import, such as `apps/order-service/src/shop/price.py`, is imported by its shorter name (`shop.price`). Only the run of the generated tests gets that folder on `sys.path`, after the project root. Without a name that is sure to load the file, it is skipped as `no_import_name` before any Claude call.
 - **One try per run:** if generation fails, the file is skipped for the rest of the run with `test_generation_failed`.
 - **Tests are not written to the project:** generated tests are only used as overrides in the sandbox. No `tests_generated/` folder appears in the project.
   - Since 3.3, the user setting `save_generated_tests` saves the tests of an approved change set after the changes are applied: as new files (never over an existing one) in the folder that holds most of the test files pytest collects (`--collect-only` in the sandbox, so `testpaths` counts); files pytest still does not collect are removed again. The project's suite then runs once with them, under the project's own pytest settings; if it fails, the saved files are removed again, so a saved test can never break a later baseline. It is a user setting only, because it writes new files into the project.
