@@ -15,9 +15,9 @@ from project.test_runs import prepare_sandbox, run_project_baseline, with_known_
 from workflows.analyze import NOT_ANALYZED, run_project_analysis, scan_project, without_file_limit
 from workflows.apply_changes import apply_project_changes
 from workflows.candidates import create_candidate, select_passing_candidates
-from workflows.feedback import FOLLOW_UP_FEEDBACK, get_retry_feedback
+from workflows.feedback import get_retry_feedback
 from workflows.results import create_project_result, create_review_payload, get_review_reason
-from workflows.targets import choose_attempt_targets, choose_target, was_left_unfixed
+from workflows.targets import choose_attempt_targets, choose_target
 
 logger = logging.getLogger(__name__)
 
@@ -162,8 +162,6 @@ class ImprovementRun:
         self.rejected_before = 0
         # path -> issues sent with a change that was applied in this run
         self.attempted_issues = {}
-        # Files that had their one follow-up try for issues left unfixed.
-        self.followed_up = set()
         # path -> the end of the test output when its candidate failed alone
         self.test_outputs = {}
 
@@ -247,7 +245,7 @@ class ImprovementRun:
 
         targets = choose_attempt_targets(
             self.project_root, self.project_files, self.report, self.graph, self.config, self.services,
-            self.details, self.generated_tests, self.only, self.attempted_issues, self.followed_up
+            self.details, self.generated_tests, self.only, self.attempted_issues
         )
 
         if not targets:
@@ -303,39 +301,27 @@ class ImprovementRun:
             else:
                 candidates[path] = candidate_code
 
-            # The follow-up counts as used only when Claude answered.
-            if feedback[path] == FOLLOW_UP_FEEDBACK and reason != "llm_failed":
-                self.followed_up.add(path)
-
             # Claude kept the file as it is: its issues cannot be fixed
             # without changing behavior, so the file is not asked again.
             if reason == "unchanged":
                 self.attempted_issues[path] = self.report["files"][path]["issues"]
-                self.followed_up.add(path)
 
         return candidates
 
     def get_feedback(self, targets):
         """
         {path: what Claude is told about its previous try, or None}. A
-        file rejected in the previous attempt is told why; a file whose
-        applied change left issues gets its one follow-up try.
+        file rejected in the previous attempt is told why.
         """
 
         rejected = self.details["rejected"]
         last_rejected = {item["path"] for item in rejected[self.rejected_before:]}
         self.rejected_before = len(rejected)
-        feedback = {}
 
-        for path in targets:
-            if was_left_unfixed(path, self.report, self.attempted_issues):
-                feedback[path] = FOLLOW_UP_FEEDBACK
-            elif path in last_rejected:
-                feedback[path] = get_retry_feedback(path, rejected, self.test_outputs)
-            else:
-                feedback[path] = None
-
-        return feedback
+        return {
+            path: get_retry_feedback(path, rejected, self.test_outputs) if path in last_rejected else None
+            for path in targets
+        }
 
     def get_generated_test_code(self):
         """{test path: code} of the tests generated in this run."""

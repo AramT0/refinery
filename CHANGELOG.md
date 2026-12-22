@@ -5,6 +5,7 @@
 Fewer wasted Claude requests, measured on real projects.
 
 ### Changed
+- **Claude is no longer asked a second time about issues it left open** after an applied fix. In tests on real projects that request never fixed one, and it cost about as much as the first. Refused fixes, failed requests and new issues still get another try, and so does a new run.
 - Claude gets the issues of a file as a short list, without severity and status. The fixes stayed the same in tests, with about 7% fewer input tokens.
 
 ### Fixed

@@ -56,8 +56,9 @@ def issue_keys(issues):
 def was_left_unfixed(path, report, attempted_issues):
     """
     True when an accepted change to the file kept issues that Claude had
-    already been asked to fix. Asking again would only push it toward a
-    change in behavior, which the prompt tells it to avoid.
+    already been asked to fix. Asking again costs as much as the first
+    time, never helped in tests on real projects, and would only push it
+    toward a change in behavior, which the prompt tells it to avoid.
     """
 
     if path not in attempted_issues:
@@ -68,7 +69,7 @@ def was_left_unfixed(path, report, attempted_issues):
     return remaining <= issue_keys(attempted_issues[path])
 
 def select_target_files(
-    report, graph, config, project_root=None, only=None, attempted_issues=None, followed_up=None,
+    report, graph, config, project_root=None, only=None, attempted_issues=None,
     unavailable=()
 ):
     """
@@ -77,13 +78,11 @@ def select_target_files(
     skipped explains why a failing file is not improved.
     attempted_issues: path -> the issues sent with a change that was
     applied (or answered unchanged) in an earlier attempt of this run.
-    followed_up: files that already had their one follow-up try.
     unavailable: files whose tests could not be generated in this run;
     they do not count against max_files_per_run (TX-08).
     """
 
     attempted_issues = attempted_issues or {}
-    followed_up = followed_up or set()
 
     targets = []
     skipped = {}
@@ -103,7 +102,7 @@ def select_target_files(
             skipped[path] = "no_import_name"
         elif project_root is not None and is_too_large(resolve_project_path(project_root, path), config):
             skipped[path] = "file_too_large"
-        elif was_left_unfixed(path, report, attempted_issues) and path in followed_up:
+        elif was_left_unfixed(path, report, attempted_issues):
             skipped[path] = "left_unfixed"
         elif find_language(path).test_writer is None and get_test_origin(
             path, graph, config["sandbox"].get("baseline_passed")
@@ -200,7 +199,7 @@ def prepare_attempt_targets(project_root, project_files, graph, targets, config,
 
 def choose_attempt_targets(
     project_root, project_files, report, graph, config, services, details,
-    generated_tests, only, attempted_issues, followed_up
+    generated_tests, only, attempted_issues
 ):
     """
     The targets of the next attempt. When tests cannot be generated for
@@ -215,7 +214,7 @@ def choose_attempt_targets(
         unavailable = {path for path, test in generated_tests.items() if test is None}
 
         targets, details["skipped"] = select_target_files(
-            report, graph, config, project_root, only, attempted_issues, followed_up, unavailable
+            report, graph, config, project_root, only, attempted_issues, unavailable
         )
 
         ready = prepare_attempt_targets(

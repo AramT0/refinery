@@ -165,7 +165,7 @@ In both modes each fix is made with the files it imports and the files that impo
   - no_tests: no passing test imports the file, and the engine does not generate tests for its language yet (for example JavaScript and TypeScript). A test for the file solves this.
   - max_files_per_run: the per-run file limit was reached; another run can continue.
   - file_too_large: the file is larger than the max_file_size_kb setting.
-  - left_unfixed: Claude left the file's remaining issues unfixed (by returning the file unchanged, or after an applied change and one follow-up try), because fixing them would change the behavior. Asking again would only push toward such a change, so they need a decision by hand. Name the remaining issues from the file's row.
+  - left_unfixed: Claude left the file's remaining issues unfixed (by returning the file unchanged, or by leaving them in a change that was applied), because fixing them would change the behavior. Asking again would only push toward such a change, so they need a decision by hand. When many issues of a file are left, Claude may have missed some: say that another run asks about them once more. Name the remaining issues from the file's row.
   - test_generation_failed: the engine could not generate passing tests for the file.
 - Report the changed files when any.
 

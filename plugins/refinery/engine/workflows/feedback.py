@@ -25,15 +25,6 @@ REJECTION_FEEDBACK = {
     )
 }
 
-# The one follow-up try for a file whose applied change left issues:
-# a missed issue gets a second chance, and "unchanged" stays allowed.
-FOLLOW_UP_FEEDBACK = (
-    "Your change was applied, but the issues in the quality report remain. "
-    "Fix those that can be fixed without changing the behavior, and leave "
-    "the others exactly as they are. "
-    "If none of them can, answer only NO_CHANGES."
-)
-
 def describe_rejection(reason):
     if reason.startswith("comments_removed: "):
         return (
