@@ -65,7 +65,7 @@ def describe_rejection(reason):
 
     if reason.startswith("api_break: "):
         return (
-            "The answer changed names that other project files use: "
+            "The answer changed names that other code may use: "
             + reason[len("api_break: "):]
             + ". Keep them with exactly the same signature."
         )

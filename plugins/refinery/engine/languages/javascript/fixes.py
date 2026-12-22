@@ -1,8 +1,8 @@
 """Checks of a fix in a JavaScript or TypeScript file, and what Claude is told about the file."""
 
+import re
 from languages.base import FixChecker
 from languages.javascript.code import (
-    find_added_suppressions,
     find_script_api_breaks,
     get_script_comment_block,
     get_script_comments,
@@ -18,15 +18,18 @@ class ScriptFixChecker(FixChecker):
         "not import yet. Never hide an issue with a comment such as NOSONAR, eslint-disable or @ts-ignore, "
         "or with a cast to any.\n"
     )
+    suppression = re.compile(
+        r"NOSONAR|eslint-disable|@ts-(ignore|nocheck|expect-error)|biome-ignore|oxlint-disable", re.IGNORECASE
+    )
 
     def is_valid_code(self, source_code, path):
         return is_valid_script(source_code, path)
 
     def find_problem(self, source_code, candidate_code, path, graph):
-        suppressions = find_added_suppressions(source_code, candidate_code, path)
+        hidden = self.find_hidden_issues(source_code, candidate_code, path)
 
-        if suppressions:
-            return f"suppression_added: {'; '.join(suppressions[:3])}"
+        if hidden:
+            return hidden
 
         breaks = find_script_api_breaks(source_code, candidate_code, path)
 

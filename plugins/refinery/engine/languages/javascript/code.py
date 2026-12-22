@@ -38,9 +38,6 @@ MOCK_CALLS = {
 # A mock that still loads the real module does not replace all of it.
 REAL_MODULE = re.compile(r"\b(importActual|importOriginal|requireActual)\b")
 
-# Comments that switch a check off. A fix may not hide an issue with one.
-SUPPRESSION = re.compile(r"NOSONAR|eslint-disable|@ts-(ignore|nocheck|expect-error)|biome-ignore|oxlint-disable", re.IGNORECASE)
-
 @dataclass(frozen=True)
 class Signature:
     """type is kept apart: adding one where there was none breaks nobody."""
@@ -187,23 +184,6 @@ def get_script_comment_block(source_code, line, path):
         return {start for start, _ in current}
 
     return set()
-
-def find_added_suppressions(source_code, candidate_code, path):
-    """Comments in the candidate that switch a check off and are not in the original."""
-
-    remaining = [text for _, text in get_script_comments(source_code, path) if SUPPRESSION.search(text)]
-    added = []
-
-    for _, text in get_script_comments(candidate_code, path):
-        if not SUPPRESSION.search(text):
-            continue
-
-        if text in remaining:
-            remaining.remove(text)
-        else:
-            added.append(text)
-
-    return added
 
 # ---------------------------------------------------------------------
 # Signatures

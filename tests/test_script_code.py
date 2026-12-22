@@ -1,6 +1,6 @@
 import pytest
+from languages.javascript.fixes import ScriptFixChecker
 from languages.javascript.code import (
-    find_added_suppressions,
     find_script_api_breaks,
     get_script_comment_block,
     get_script_comments,
@@ -157,6 +157,7 @@ def test_comment_block(line, block):
     assert get_script_comment_block(COMMENTS, line, "a.js") == block
 
 def test_added_suppressions():
+    find_added_suppressions = ScriptFixChecker().find_added_suppressions
     original = "// eslint-disable-next-line\nf();\n"
 
     assert find_added_suppressions(original, original, "a.ts") == []

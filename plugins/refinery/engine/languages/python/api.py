@@ -4,6 +4,8 @@ import ast
 from languages.python.modules import ALL_NAMES
 from languages.python.syntax import FUNCTION_TYPES, is_special_name
 
+LOOPS = (ast.For, ast.AsyncFor, ast.While)
+
 # Decorators that change how callers use a function.
 CALL_DECORATORS = {"staticmethod", "classmethod", "contextmanager", "asynccontextmanager"}
 PROPERTY_DECORATORS = {"property", "cached_property"}
@@ -199,8 +201,8 @@ def find_member_breaks(original_code, candidate_code, protected_names, used_memb
     return breaks
 
 def iter_module_level_statements(statements):
-    # Definitions inside top-level "if", "try" and "with" blocks are
-    # still module-level names, e.g. an import with a fallback:
+    # Definitions inside top-level blocks ("if", "try", "with", loops and
+    # "match") are still module-level names, e.g. an import with a fallback:
     #     try:
     #         import ujson as json
     #     except ImportError:
@@ -209,11 +211,15 @@ def iter_module_level_statements(statements):
     for node in statements:
         yield node
 
-        if isinstance(node, (ast.If, ast.With, ast.AsyncWith)):
+        if isinstance(node, (ast.If, ast.With, ast.AsyncWith, *LOOPS)):
             yield from iter_module_level_statements(node.body)
             yield from iter_module_level_statements(getattr(node, "orelse", []))
 
-        elif isinstance(node, ast.Try):
+        elif isinstance(node, ast.Match):
+            for case in node.cases:
+                yield from iter_module_level_statements(case.body)
+
+        elif isinstance(node, (ast.Try, ast.TryStar)):
             yield from iter_module_level_statements(node.body)
             yield from iter_module_level_statements(node.orelse)
             yield from iter_module_level_statements(node.finalbody)
@@ -236,25 +242,37 @@ def get_assigned_names(target):
 
     return []
 
+def get_bound_targets(node):
+    """What a statement assigns to: the left sides of "=", loop variables and "with ... as" names."""
+
+    if isinstance(node, ast.Assign):
+        return node.targets
+
+    if isinstance(node, (ast.AnnAssign, ast.For, ast.AsyncFor)):
+        return [node.target]
+
+    if isinstance(node, (ast.With, ast.AsyncWith)):
+        return [item.optional_vars for item in node.items if item.optional_vars is not None]
+
+    return []
+
 def extract_module_names(source_code):
     """Returns every module-level name of a module and its signature."""
 
-    tree = ast.parse(source_code)
+    return get_names(ast.parse(source_code).body)
+
+def get_names(statements):
     names = {}
 
-    for node in iter_module_level_statements(tree.body):
+    for node in iter_module_level_statements(statements):
         if isinstance(node, FUNCTION_TYPES):
             names[node.name] = get_function_signature(node)
 
         elif isinstance(node, ast.ClassDef):
             names[node.name] = get_class_signature(node)
 
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-
-            for target in targets:
-                for name in get_assigned_names(target):
-                    names[name] = "variable"
+        elif isinstance(node, ast.TypeAlias):
+            names[node.name.id] = "variable"
 
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             # Imported names can be re-exported and used by other modules.
@@ -265,7 +283,50 @@ def extract_module_names(source_code):
                 local_name = alias.asname or alias.name.split(".")[0]
                 names[local_name] = "import"
 
+        for target in get_bound_targets(node):
+            names.update(dict.fromkeys(get_assigned_names(target), "variable"))
+
     return names
+
+def is_main_guard(node):
+    # if __name__ == "__main__": nobody can import what it defines.
+    return isinstance(node, ast.If) and "__name__" in {
+        name.id for name in ast.walk(node.test) if isinstance(name, ast.Name)
+    }
+
+def get_listed_names(statements):
+    """The names in __all__, which are public whatever they look like."""
+
+    return {
+        value.value
+        for node in statements
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and node.value is not None
+        and any(
+            isinstance(target, ast.Name) and target.id == "__all__"
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        )
+        for value in ast.walk(node.value)
+        if isinstance(value, ast.Constant) and isinstance(value.value, str)
+    }
+
+def get_public_names(source_code, is_package=False):
+    """
+    The names that code outside of the project may use, whether a project
+    file uses them or not: public functions, classes and variables, and
+    what __all__ lists. Imports only count in a package's __init__.py,
+    which passes them on. Loop variables are not meant for others.
+    """
+
+    statements = [
+        node for node in ast.parse(source_code).body if not isinstance(node, LOOPS) and not is_main_guard(node)
+    ]
+    names = get_names(statements)
+    listed = get_listed_names(statements)
+
+    return {
+        name for name, signature in names.items()
+        if name in listed or (not name.startswith("_") and (signature != "import" or is_package))
+    }
 
 def extract_public_api(source_code):
     """

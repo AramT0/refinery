@@ -1,24 +1,46 @@
 """Checks of a fix in a Python file, and what Claude is told about the file."""
 
 import io
+import re
 import tokenize
 from services.file_manager import read_source_code, resolve_project_path
 from languages.base import FixChecker
-from languages.python.api import extract_public_api, find_api_breaks, get_protected_members
+from languages.python.api import (
+    extract_module_names,
+    extract_public_api,
+    find_api_breaks,
+    get_protected_members,
+    get_public_names
+)
 from languages.python.modules import get_used_members
 from languages.python.syntax import validate_code
+
+def is_package_file(path):
+    return path.rpartition("/")[2] == "__init__.py"
 
 def read_file(project_root, relative_path):
     return read_source_code(resolve_project_path(project_root, relative_path))
 
 class PythonFixChecker(FixChecker):
     empty_values = "None"
+    prompt_rules = (
+        "Never hide an issue with a comment such as NOSONAR, noqa or type: ignore.\n"
+    )
+    suppression = re.compile(r"NOSONAR|\bnoqa\b|(type|pyright|mypy):\s*ignore|pylint:\s*disable", re.IGNORECASE)
 
     def is_valid_code(self, source_code, path):
         return validate_code(source_code)
 
     def find_problem(self, source_code, candidate_code, path, graph):
-        breaks = find_api_breaks(source_code, candidate_code, graph.used_names[path], get_used_members(graph, path))
+        hidden = self.find_hidden_issues(source_code, candidate_code, path)
+
+        if hidden:
+            return hidden
+
+        # Code outside of the project may use the public names: nobody can
+        # see from here who installed it, or started it as a command.
+        names = graph.used_names[path] | get_public_names(source_code, is_package_file(path))
+        breaks = find_api_breaks(source_code, candidate_code, names, get_used_members(graph, path))
 
         return f"api_break: {'; '.join(breaks)}" if breaks else None
 
@@ -61,12 +83,21 @@ class PythonFixChecker(FixChecker):
         )
 
         try:
-            members = get_protected_members(
-                read_file(project_root, path),
-                get_used_members(graph, path)
-            )
+            source_code = read_file(project_root, path)
+            names = extract_module_names(source_code)
+            public = [
+                name if names[name] in ("variable", "import") else names[name]
+                for name in sorted(get_public_names(source_code, is_package_file(path)))
+            ]
+            members = get_protected_members(source_code, get_used_members(graph, path))
         except SyntaxError:
-            members = []
+            public = members = []
+
+        if public:
+            lines.append(
+                "Public names of this file (keep every one, with exactly the same signature, "
+                "whether it is listed as used or not): " + "; ".join(public)
+            )
 
         if members:
             lines.append(

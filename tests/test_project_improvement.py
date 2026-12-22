@@ -954,7 +954,7 @@ def test_import_only_tests_lead_to_review(tmp_path):
         patch("workflows.generated_tests.generate_tests", side_effect=[REPORT_TESTS] * 6),
         patch("workflows.improve.run_project_baseline", side_effect=no_passing)
     ):
-        claude = fake_claude(as_edits([CART_FIXED, PRICING_FIXED, REPORT_FIXED]))
+        claude = fake_claude(as_edits([REPORT_FIXED]))
         result = improve_project(str(project_root), "shop", fake_services(claude=claude))
 
     assert result["status"] in ("review_required", "no_eligible_files")
