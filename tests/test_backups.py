@@ -109,11 +109,11 @@ def test_failed_write_puts_back_the_files_already_written(project):
     real_replace = file_manager.replace_file
     calls = []
 
-    def fail_second(file_path, content=None, source_path=None):
+    def fail_second(file_path, source_path):
         calls.append(file_path)
         if len(calls) == 2:
             raise OSError("disk full")
-        return real_replace(file_path, content=content, source_path=source_path)
+        return real_replace(file_path, source_path)
 
     with patch("services.file_manager.replace_file", side_effect=fail_second), pytest.raises(OSError):
         file_manager.restore_backup_set(backup, project)

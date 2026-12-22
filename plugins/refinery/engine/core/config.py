@@ -42,7 +42,6 @@ PROJECT_SETTINGS = {
     "max_attempts": int,
     "max_files_per_run": int,
     "severity_weights": dict,
-    "test_timeout": int,
     "project_test_timeout": int,
     # Excluding files only narrows what is scored and changed.
     "exclude": list
@@ -52,8 +51,6 @@ SEVERITIES = {"BLOCKER", "HIGH", "MEDIUM", "LOW", "INFO"}
 
 class SetupError(RuntimeError):
     """A setup problem with a message that tells the user how to fix it."""
-
-PROJECT_DATA_FOLDER = ".refinery"
 
 def get_data_dir():
     for name in ("REFINERY_HOME", "CLAUDE_PLUGIN_DATA"):
@@ -71,7 +68,7 @@ def get_project_data_dir(project_root, *parts):
     keeps the folder out of git without touching the project's own.
     """
 
-    base = Path(project_root).resolve() / PROJECT_DATA_FOLDER
+    base = Path(project_root).resolve() / APP_FOLDER_NAME
 
     # A cloned repository could ship .refinery, or a folder in it, as a
     # link to another place on the disk; nothing is written through one.
@@ -346,7 +343,6 @@ def read_project_settings(project_root):
 CAPPED_PROJECT_SETTINGS = (
     "max_attempts",
     "max_files_per_run",
-    "test_timeout",
     "project_test_timeout"
 )
 

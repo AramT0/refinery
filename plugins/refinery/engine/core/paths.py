@@ -3,14 +3,17 @@
 import fnmatch
 
 EXCLUDED_DIRECTORIES = {
-    "venv",
-    "env",
     "__pycache__",
     "build",
     "dist",
     "node_modules",
     "site-packages"
 }
+
+# Usual names of a folder with installed packages, but also of ordinary
+# code. A real environment holds one of these (venv, conda).
+ENVIRONMENT_NAMES = {"venv", "env"}
+ENVIRONMENT_MARKERS = ("pyvenv.cfg", "conda-meta")
 
 def is_excluded_directory(directory_path):
     name = directory_path.name
@@ -19,6 +22,9 @@ def is_excluded_directory(directory_path):
         return True
 
     if name in EXCLUDED_DIRECTORIES:
+        return True
+
+    if name in ENVIRONMENT_NAMES and any((directory_path / marker).exists() for marker in ENVIRONMENT_MARKERS):
         return True
 
     # Symbolic links and Windows junctions could point outside

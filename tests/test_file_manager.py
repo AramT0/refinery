@@ -4,6 +4,12 @@ import os
 from pathlib import Path
 import pytest
 
+def write_files(project_root, contents):
+    """Writes changes the way an improvement run does."""
+
+    from services.file_manager import prepare_project_files, write_prepared_files
+
+    return write_prepared_files(project_root, prepare_project_files(project_root, contents))
 
 
 def test_line_endings_preserved_on_write(tmp_path):
@@ -69,8 +75,7 @@ def test_paths_outside_project_rejected(tmp_path):
 def test_backup_set_and_restore(tmp_path):
     from services.file_manager import (
         create_backup_set,
-        restore_backup_set,
-        write_project_files
+        restore_backup_set
     )
 
     project_root = tmp_path / "project"
@@ -84,7 +89,7 @@ def test_backup_set_and_restore(tmp_path):
     assert (backup_set / "manifest.json").is_file()
     assert (backup_set / "shop/cart.py").read_bytes() == original_bytes["shop/cart.py"]
 
-    write_project_files(project_root, {
+    write_files(project_root, {
         "shop/cart.py": "def total():\n    return 2\n",
         "shop/pricing.py": "RATE = 0.3\n"
     })
@@ -117,13 +122,11 @@ def test_backup_set_name_collision(tmp_path):
     assert second.endswith("_1")
 
 
-def test_write_project_files_requires_existing_files(tmp_path):
-    from services.file_manager import write_project_files
-
+def test_writing_requires_existing_files(tmp_path):
     create_project_files(tmp_path)
 
     with pytest.raises(FileNotFoundError, match="shop/new.py"):
-        write_project_files(tmp_path, {
+        write_files(tmp_path, {
             "shop/cart.py": "x = 1\n",
             "shop/new.py": "x = 2\n"
         })
@@ -137,26 +140,26 @@ def test_write_project_files_requires_existing_files(tmp_path):
 # ---------------------------------------------------------------------
 
 def test_bom_file_keeps_its_bom(tmp_path):
-    from services.file_manager import read_source_code, replace_file
+    from services.file_manager import read_source_code
 
     path = tmp_path / "bom.py"
     path.write_bytes(b"\xef\xbb\xbfx = '\xc3\xa7'\r\n")
 
     assert read_source_code(path) == "x = '\u00e7'\r\n"
 
-    replace_file(path, content="y = '\u00e7'\r\n")
+    write_files(tmp_path, {path.name: "y = '\u00e7'\r\n"})
 
     assert path.read_bytes() == b"\xef\xbb\xbfy = '\xc3\xa7'\r\n"
 
 def test_coding_declaration_is_used(tmp_path):
-    from services.file_manager import read_source_code, replace_file
+    from services.file_manager import read_source_code
 
     path = tmp_path / "latin.py"
     path.write_bytes(b"# -*- coding: latin-1 -*-\nname = '\xe7'\n")
 
     assert read_source_code(path) == "# -*- coding: latin-1 -*-\nname = '\u00e7'\n"
 
-    replace_file(path, content="# -*- coding: latin-1 -*-\nname = '\u00e7a'\n")
+    write_files(tmp_path, {path.name: "# -*- coding: latin-1 -*-\nname = '\u00e7a'\n"})
 
     assert path.read_bytes() == b"# -*- coding: latin-1 -*-\nname = '\xe7a'\n"
 
@@ -170,14 +173,14 @@ def test_undecodable_file_raises_clear_error(tmp_path):
         read_source_code(path)
 
 def test_unencodable_change_writes_nothing(tmp_path):
-    from services.file_manager import write_project_files, SourceEncodingError
+    from services.file_manager import SourceEncodingError
 
     (tmp_path / "a.py").write_text("a = 1\n", encoding="utf-8")
     latin = tmp_path / "b.py"
     latin.write_bytes(b"# coding: latin-1\nb = 1\n")
 
     with pytest.raises(SourceEncodingError):
-        write_project_files(tmp_path, {
+        write_files(tmp_path, {
             "a.py": "a = 2\n",
             "b.py": "# coding: latin-1\nb = '\u4e2d'\n"
         })
@@ -186,13 +189,11 @@ def test_unencodable_change_writes_nothing(tmp_path):
     assert (tmp_path / "a.py").read_text(encoding="utf-8") == "a = 1\n"
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
-def test_replace_file_keeps_mode(tmp_path):
-    from services.file_manager import replace_file
-
+def test_writing_keeps_mode(tmp_path):
     path = tmp_path / "script.py"
     path.write_text("x = 1\n", encoding="utf-8")
     os.chmod(path, 0o755)
 
-    replace_file(path, content="x = 2\n")
+    write_files(tmp_path, {path.name: "x = 2\n"})
 
     assert os.stat(path).st_mode & 0o777 == 0o755

@@ -330,7 +330,7 @@ def test_old_test_timeout_setting_still_loads(tmp_path, caplog):
     config = get_config(tmp_path)
 
     assert config["project_test_timeout"] == 120
-    assert "test_timeout is no longer used" in caplog.text
+    assert "Project setting ignored, not allowed: test_timeout" in caplog.text
 
 def test_server_starts_with_invalid_plugin_settings(monkeypatch, caplog):
     # BUG-11: REFINERY_THRESHOLD=96.5 used to stop the server before it logged.

@@ -11,6 +11,12 @@ def create_project(root, files):
 
     return build_module_graph(root, find_python_files(root))
 
+def untested_modules(graph):
+    return sorted(
+        module for module in graph.modules
+        if not graph.tests_for[module] and module not in graph.empty_modules
+    )
+
 SHOP_PROJECT = {
     "shop/__init__.py": "",
     "shop/pricing.py": (
@@ -77,7 +83,7 @@ def test_tests_for_modules(tmp_path):
 
     assert graph.tests_for["shop.cart"] == {"tests/test_cart.py"}
     # The empty shop/__init__.py has no code to test.
-    assert graph.untested_modules() == [
+    assert untested_modules(graph) == [
         "main",
         "shop.checkout",
         "shop.pricing"
@@ -280,7 +286,7 @@ def test_tests_reach_modules_through_packages(tmp_path):
     assert graph.tests_for["lib.inner._impl"] == {"tests/test_lib.py"}
 
     # A module the package does not import is still untested.
-    assert graph.untested_modules() == ["lib.unused"]
+    assert untested_modules(graph) == ["lib.unused"]
 
 
 def test_excluded_files_keep_names_protected(tmp_path):
@@ -300,7 +306,7 @@ def test_excluded_files_keep_names_protected(tmp_path):
     graph = build_module_graph(tmp_path, project_files)
 
     assert graph.excluded_files == ["scripts/report.py"]
-    assert graph.module_for_path("scripts/report.py") is None
+    assert "scripts/report.py" not in graph.modules.values()
 
     # The excluded script still uses total(), so removing it is an API break.
     assert "total" in graph.used_names["shop.cart"]
@@ -321,7 +327,7 @@ def test_pytest_ini_pythonpath(tmp_path):
     assert graph.tests_for["plugin.engine.sandbox"] == {"tests/test_sandbox.py"}
     assert graph.dependents["plugin.engine.sandbox"] == {"plugin.engine.llm"}
     assert graph.used_names["plugin.engine.sandbox"] == {"run"}
-    assert graph.untested_modules() == ["plugin.engine.llm"]
+    assert untested_modules(graph) == ["plugin.engine.llm"]
 
 def test_nested_project_pyproject(tmp_path):
     graph = create_project(tmp_path, {
@@ -375,7 +381,7 @@ def test_ambiguous_and_outside_names_are_ignored(tmp_path):
     })
 
     assert "util" not in graph.import_names
-    assert graph.untested_modules() == ["a.util", "b.util"]
+    assert untested_modules(graph) == ["a.util", "b.util"]
 
 def test_broken_config_files_are_skipped(tmp_path):
     graph = create_project(tmp_path, {
@@ -385,7 +391,7 @@ def test_broken_config_files_are_skipped(tmp_path):
         "tests/test_util.py": "import util\n",
     })
 
-    assert graph.untested_modules() == ["lib.util"]
+    assert untested_modules(graph) == ["lib.util"]
 
 # ---------------------------------------------------------------------
 # The graph the engine works with knows files by path
@@ -401,7 +407,7 @@ def test_graph_by_path_says_the_same(tmp_path):
     assert graph.dependents["shop/pricing.py"] == {"shop/cart.py", "shop/checkout.py"}
     assert graph.tests_for["shop/cart.py"] == {"tests/test_cart.py"}
     assert graph.used_names["shop/cart.py"] == {"Cart"}
-    assert graph.untested_files() == sorted(modules.modules[name] for name in modules.untested_modules())
+    assert graph.untested_files() == sorted(modules.modules[name] for name in untested_modules(modules))
     assert "shop/__init__.py" in graph.need_no_tests
 
 # ---------------------------------------------------------------------

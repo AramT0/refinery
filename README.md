@@ -287,7 +287,8 @@ Some folders hold code that should not be scored or changed, such as type-checke
 - A plain folder name excludes everything in it. `*` matches any characters, including `/`.
 - Excluded files are not scanned, scored or changed, and they do not count towards `max_project_files`.
 - They are still copied into the test sandbox, and the names they use from other files stay protected, so a change cannot break them.
-- Test files are never excluded: they keep checking every change.
+- Python test files are never excluded: they keep checking every change.
+- JavaScript and TypeScript test files that match a pattern are left out. A source file that only such tests cover is then skipped, with the reason `no_tests`.
 
 Example `config.json` in the plugin's data folder:
 

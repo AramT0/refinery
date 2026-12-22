@@ -147,3 +147,16 @@ def test_new_type_errors():
     assert find_new_type_errors(["a"], ["a"]) == []
     assert find_new_type_errors(["a"], ["a", "a", "b"]) == ["a", "b"]
     assert find_new_type_errors([], None) == ["The TypeScript compiler did not finish."]
+
+@pytest.mark.parametrize("character", ["\u2028", "\u2029", "\x85"])
+def test_report_with_a_rare_line_separator_is_read(character):
+    # JSON leaves these characters as they are; only "\n" ends a line of the report.
+    report = {"testResults": [{
+        "name": "/app/a.test.ts", "status": "passed", "message": "",
+        "assertionResults": [{"fullName": f"adds{character}one", "status": "passed"}]
+    }]}
+    output = f"{TAG}exit 0\n{TAG}report {json.dumps(report, ensure_ascii=False)}\n"
+
+    result = parse_node_output(output, TAG)
+
+    assert list(result.outcomes.values()) == ["passed"]

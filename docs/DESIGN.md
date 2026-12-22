@@ -67,7 +67,7 @@ discover_project_files(project_root) -> ProjectFiles
 # ProjectFiles: source_files, test_files (lists of Paths relative to project_root)
 ```
 
-- **Excluded folders:** `.venv`, `venv`, `env`, `.git`, `__pycache__`, `.scannerwork`, `backups`, `reports`, `build`, `dist`, `node_modules`, `site-packages`, and every folder whose name starts with `.`.
+- **Excluded folders:** `.venv`, `venv` and `env` when they hold a Python environment (`pyvenv.cfg` or `conda-meta`), `.git`, `__pycache__`, `.scannerwork`, `backups`, `reports`, `build`, `dist`, `node_modules`, `site-packages`, and every folder whose name starts with `.`.
 - **Test files:** `test_*.py`, `*_test.py`, `conftest.py`, and every file under a `tests/` or `test/` folder.
 - **Limits:**
   - `max_project_files` (default 200). Above it, a `project_too_large` error is returned.
@@ -182,7 +182,7 @@ restore_backup_set(backup_set_path, project_root) -> None
 - **Backup sets** are kept under `ENGINE_ROOT/backups/<project_folder>/score_<n>.<timestamp>/`, with the folder structure and a `manifest.json`. v2.0 backups are never written into the user's project; v1.0 behaviour is unchanged. **Later:** backups and reports moved to the per-user data folder (2.7).
 - **Restoring:** each file is first written under a temporary name and then moved into place (`os.replace`), so an interrupted write is unlikely to leave a broken file.
 - After a restore, every file's hash is compared with the manifest. On a mismatch an error is raised, and the backup set stays on disk.
-- `write_project_files` only changes existing files. It never creates new ones, because a backup set cannot undo a file that did not exist before.
+- `prepare_project_files` only accepts existing files. It never creates new ones, because a backup set cannot undo a file that did not exist before.
 - Manifest and payload paths cannot leave the project root (`resolve_project_path`).
 
 ### 4.8 Reporting: `reporting.py` (extended)

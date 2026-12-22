@@ -64,13 +64,6 @@ class ModuleGraph:
     # Modules without code (e.g. an empty __init__.py) need no tests.
     empty_modules: set[str] = field(default_factory=set)
 
-    def module_for_path(self, relative_path):
-        for module_name, path in self.modules.items():
-            if path == relative_path:
-                return module_name
-
-        return None
-
     def used_members(self, module_name):
         """
         The attribute names other files use, on any object. Without type
@@ -122,12 +115,6 @@ class ModuleGraph:
         names = {self.importable_name(module) for module in self.modules}
 
         return sorted({self.import_name_roots[name] for name in names if name in self.import_name_roots})
-
-    def untested_modules(self):
-        return sorted(
-            module for module in self.modules
-            if not self.tests_for[module] and module not in self.empty_modules
-        )
 
 # ---------------------------------------------------------------------
 # Module names
