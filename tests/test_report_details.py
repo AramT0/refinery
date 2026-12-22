@@ -184,7 +184,8 @@ def test_report_with_ratings_has_no_warning(tmp_path):
     assert "No SonarQube ratings" not in Path(report["readable_report_path"]).read_text(encoding="utf-8")
 
 @pytest.mark.parametrize("effort, minutes", [
-    ("2min", 2), ("1h30min", 90), ("1h", 60), ("1d2h", 600), ("", None), (None, None), ("soon", None)
+    ("2min", 2), ("1h30min", 90), ("1h", 60), ("1d2h", 600),
+    ("1d 2h 5min", 605), (" 1h ", 60), ("", None), (None, None), ("soon", None)
 ])
 def test_parse_effort(effort, minutes):
     assert parse_effort(effort) == minutes

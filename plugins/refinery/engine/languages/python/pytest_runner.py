@@ -243,7 +243,7 @@ def run_pytest(
 
 # "tests/test_x.py::test_y" (pytest -q --collect-only) or "tests/test_x.py: 3"
 # (when the project's addopts already add a -q).
-COLLECTED_LINE = re.compile(r"^([^\s:]+\.py)(?:::|: \d+$)")
+COLLECTED_LINE = re.compile(r"^([^\s:]+\.py)(?:::|(?:: \d+$))")
 
 def collect_test_files(project_root, project_files, test_timeout, sandbox_config, containers):
     """

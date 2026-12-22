@@ -22,7 +22,9 @@ logger = logging.getLogger(__name__)
 REGISTRY_HOSTS = {"registry.npmjs.org", "registry.yarnpkg.com"}
 DEPENDENCY_GROUPS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
 
-REPORT_FILE = "/tmp/refinery-report.json"
+# A mount of its own that only the sandbox user can open (see node_runner.py).
+REPORT_DIR = "/report"
+REPORT_FILE = f"{REPORT_DIR}/refinery-report.json"
 
 # "node" runs these files itself, so no script of the project is started.
 TEST_TOOLS = {

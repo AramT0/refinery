@@ -2,12 +2,14 @@ import json
 import pytest
 from core.config import SetupError
 from languages.javascript.node_project import (
+    REPORT_FILE,
     create_node_dockerfile,
     create_run_script,
     find_new_type_errors,
     parse_node_output,
     read_node_project
 )
+from languages.javascript.node_runner import build_node_command
 
 TAG = "@@t@@"
 LOCK = {"lockfileVersion": 3, "packages": {
@@ -99,6 +101,14 @@ def test_run_script_quotes_names():
 
     assert "node 'a b'" in script
     assert "-p 'x y.json'" in script
+
+def test_report_is_written_to_a_private_folder():
+    limits = {"image": "img", "memory": "2g", "cpus": "2", "pids_limit": 256, "tmpfs_size": "512m"}
+    command = build_node_command("name", "/project", "/script", limits)
+    mounts = [value for option, value in zip(command, command[1:]) if option == "--tmpfs"]
+    folder = REPORT_FILE.rsplit("/", 1)[0]
+
+    assert [mount.endswith("uid=10001,gid=10001,mode=0700") for mount in mounts if mount.startswith(folder + ":")] == [True]
 
 # ---------------------------------------------------------------------
 # Results
