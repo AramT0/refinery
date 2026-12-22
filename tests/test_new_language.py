@@ -217,7 +217,7 @@ def improve(tmp_path, add_language, monkeypatch):
     write("lib/check_a.toy", "use a\n")
     sources = []
 
-    def find_issues(project_root, project_key, paths, tests=None):
+    def find_issues(project_root, project_key, paths, tests=None, coverage=None):
         sources[:] = paths
 
         return [

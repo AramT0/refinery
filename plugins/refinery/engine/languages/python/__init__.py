@@ -18,6 +18,7 @@ class Python(Language):
     always_review = False
     improve_first = True
     knows_syntax_errors = True
+    coverage_setting = "sonar.python.coverage.reportPaths"
 
     def is_test_file(self, path):
         return is_test_file(path)

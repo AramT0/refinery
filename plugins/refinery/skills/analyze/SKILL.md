@@ -158,7 +158,7 @@ Present a detailed report, not a verdict. Do not say that the project or a file 
    - Files with syntax errors, unreadable files (unreadable_files: not UTF-8 and without a coding declaration), dynamic imports, duplicate module names, or files without a module name
    - unscored_issue_count when it is greater than zero, explaining that these issues are in test files (or other files that are not scored) and do not lower the score
    - The code measures (measures) when they stand out, for example a high cognitive complexity or much duplication
-   - The quality gate (sonar_quality_gate), with the note that by default it judges new code only, so OK does not mean that there are no issues. When it is ERROR, give the reasons from sonar_quality_gate_problems
+   - The quality gate (sonar_quality_gate), with the note that by default it judges new code only, so OK does not mean that there are no issues. When it is ERROR, give the reasons from sonar_quality_gate_problems. When coverage is one of them, also give test_coverage.problem, which says why no coverage was sent and how to send it. When it is null, coverage was sent and is really too low
 6. **Whole project** (in file mode: whole file), at the bottom: the three ratings, the score out of 100, the status, and the issues per severity.
 7. **Report file:** a link to readable_report_path, which holds the full report and shows how the score was calculated.
 

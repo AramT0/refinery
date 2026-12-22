@@ -9,6 +9,7 @@ from pathlib import Path
 from core.config import SetupError
 from languages.base import TestRunner
 from languages.javascript.node_project import (
+    REPORT_DIR,
     create_node_dockerfile,
     create_run_script,
     find_new_type_errors,
@@ -79,6 +80,7 @@ def build_node_command(container_name, mount_dir, script_dir, sandbox_config):
     return [
         *get_container_options(container_name, sandbox_config),
         "--tmpfs", f"/app:rw,noexec,nosuid,size={sandbox_config['tmpfs_size']},uid=10001,gid=10001",
+        "--tmpfs", f"{REPORT_DIR}:rw,noexec,nosuid,size={sandbox_config['tmpfs_size']},uid=10001,gid=10001,mode=0700",
         "--mount", f"type=bind,source={mount_dir},target=/src,readonly",
         "--mount", f"type=bind,source={script_dir},target={NODE_SCRIPT_DIR},readonly",
         "--env", "HOME=/tmp",

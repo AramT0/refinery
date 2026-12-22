@@ -30,7 +30,7 @@ def get_issue_url(base_url, project_key, issue_key):
 def parse_effort(effort):
     """SonarQube's estimated fix time in minutes: "1h30min" → 90. A day is 8 hours."""
 
-    parts = re.fullmatch(r"(?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)min)?", (effort or "").strip())
+    parts = re.fullmatch(r"(?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)min)?", (effort or "").strip())
 
     if parts is None or not any(parts.groups()):
         return None

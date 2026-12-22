@@ -160,7 +160,7 @@ Each file has a status instead of a pass or fail:
 
 BLOCKER and HIGH issues count on their own because the ratings can hide them: SonarQube's maintainability rating compares the estimated fix time with the size of the code, so a file with a BLOCKER can still be rated A.
 
-For each issue the report has the code line, the rule and why it matters, SonarQube's estimated fix time and a link to the issue. It also has each file's size, complexity and duplication, and SonarQube's quality gate, which by default judges new code only. When the gate fails, the report names the failed conditions. Refinery does not send test coverage to SonarQube, so a gate with a coverage condition, such as the default one, usually fails on it however well the code is tested. If SonarQube does not return some of these details, the report leaves them out and the analysis still succeeds.
+For each issue the report has the code line, the rule and why it matters, SonarQube's estimated fix time and a link to the issue. It also has each file's size, complexity and duplication, and SonarQube's quality gate, which by default judges new code only. When the gate fails, the report names the failed conditions. SonarQube's default gate also asks for test coverage, which it only knows when you send it (see [Test coverage](#test-coverage)). If SonarQube does not return some of these details, the report leaves them out and the analysis still succeeds.
 
 ### Languages
 
@@ -247,7 +247,7 @@ All other settings are read in three layers; later layers override earlier ones:
 1. **Engine defaults:** `config.json` in the plugin's `engine` folder
 2. **Your settings:** `config.json` in the plugin's data folder. Only the keys you set are changed.
    - The score settings you set in the plugin settings (see above) are applied after this file.
-3. **Project settings:** `.refinery.json` in a project's root. Because a project's files are not trusted, it may only set `threshold`, `severity_weights`, `max_attempts`, `max_files_per_run`, `project_test_timeout` and `exclude`. Limits can only be lowered below your own values, never raised, and a project's `exclude` patterns are added to yours.
+3. **Project settings:** `.refinery.json` in a project's root. Because a project's files are not trusted, it may only set `threshold`, `severity_weights`, `max_attempts`, `max_files_per_run`, `project_test_timeout`, `exclude` and `coverage_report`. Limits can only be lowered below your own values, never raised, and a project's `exclude` patterns are added to yours.
 
 All layers together are checked when a tool runs: a threshold from 1 to 100, a weight from 0 to 100 for each severity, whole numbers above 0 for limits and timeouts, and true or false for switches. Invalid settings, and names in your `config.json` that Refinery does not know (a typing mistake, for example), stop the tool with a message that names them; `check_setup` reports them too. `test_timeout` is no longer used and is ignored (sandbox test runs use `project_test_timeout`).
 
@@ -259,6 +259,7 @@ All layers together are checked when a tool runs: a threshold from 1 to 100, a w
 | `max_files_per_run` | 10 | Failing files improved per attempt |
 | `max_project_files` | 200 | Limit per language. More Python files are refused; more JavaScript or TypeScript files are left out of the analysis, which the report says (excluded files do not count) |
 | `exclude` | [] | Source files that are not scored or changed, as glob patterns on project-relative paths |
+| `coverage_report` | null | The coverage file of your tests, sent to SonarQube (see [Test coverage](#test-coverage)) |
 | `max_file_size_kb` | 512 | Larger files are not improved |
 | `max_context_chars` | 8000 | Size of the linked-file context sent to Claude |
 | `max_parallel_llm_calls` | 4 | Claude calls at the same time |
@@ -273,6 +274,32 @@ All layers together are checked when a tool runs: a threshold from 1 to 100, a w
 | `allow_known_test_failures` | true | Accept tests that already fail before any change, as long as no new test fails |
 | `sandbox` | | Docker image name and memory, CPU, process and build-time limits. `sandbox.node` has those for JavaScript and TypeScript (Node.js 22, 2 GB, 2 CPUs) |
 | `log_level` | INFO | Logs go to stderr. Set `DEBUG` for more detail when looking into a problem. |
+
+### Test coverage
+
+SonarQube does not run tests, so without a coverage file it counts all code as untested, and its default quality gate fails. Refinery can send the coverage your tests measured, for Python:
+
+1. Run your tests with coverage and write a Cobertura XML file, for example with [coverage.py](https://coverage.readthedocs.io):
+
+   ```
+   python -m coverage run --source=shop -m pytest
+   python -m coverage xml
+   ```
+
+2. Name the file in the project's `.refinery.json`:
+
+   ```json
+   {
+       "coverage_report": "coverage.xml"
+   }
+   ```
+
+The report says whether the coverage was sent, and from how many files.
+
+- Refinery does not run your tests for this. Run step 1 again after you change the code: a coverage file that is older than a Python file is left out, and the report says so. This includes changes made by an improvement run.
+- Only the line and branch numbers of the analyzed files are sent, never the coverage file itself.
+- Coverage does not change the ratings or the Refinery score.
+- JavaScript and TypeScript coverage is not sent yet, so SonarQube counts those files as untested.
 
 ### Excluding files
 
@@ -371,6 +398,13 @@ py -3.12 -m venv .venv
 ```
 
 The unit tests in `tests/` mock SonarQube, Claude and Docker, and run in a few seconds. Each test gets its own data folder. The integration scripts in `tests/integration/` need a real SonarQube: put `SONAR_TOKEN=...` (and `SONAR_HOST_URL=...` if it is not `http://localhost:9000`) in a `.env` file in the repository root, which they read. The engine itself never reads `.env` files, so a plugin started with `--plugin-dir` takes the token from its plugin settings.
+
+This project sends its own coverage to SonarQube. Run this before you analyze it, and again after every code change:
+
+```powershell
+.venv\Scripts\python -m coverage run --branch --source=plugins/refinery/engine -m pytest -q
+.venv\Scripts\python -m coverage xml
+```
 
 To try the plugin from your clone without installing it, start Claude Code with `claude --plugin-dir plugins/refinery`, and run `/reload-plugins` after changes. `claude plugin validate plugins/refinery` checks the plugin.
 

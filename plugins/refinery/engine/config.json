@@ -42,5 +42,6 @@
     "allow_known_test_failures": true,
     "review_all_changes": false,
     "save_generated_tests": false,
-    "exclude": []
+    "exclude": [],
+    "coverage_report": null
 }

@@ -194,6 +194,12 @@ def render_total(report, weights):
 
     return [*lines, ""]
 
+def describe_test_coverage(test_coverage):
+    if test_coverage["problem"]:
+        return escape(test_coverage["problem"])
+
+    return f"Sent to SonarQube from {escape(test_coverage['report'])} ({test_coverage['file_count']} file(s))."
+
 def render_summary(title, report):
     counts = report["severity_counts"]
     gate = {"OK": "Passed", "ERROR": "Failed"}.get(report["sonar_quality_gate"], "–")
@@ -213,6 +219,7 @@ def render_summary(title, report):
         f"- **Estimated fix time:** {format_effort(report['effort_minutes'])}",
         f"- **SonarQube quality gate:** {gate}. By default it judges new code only, so it can pass while older issues remain.",
         *(f"  - {escape(problem)}" for problem in report["sonar_quality_gate_problems"]),
+        f"- **Test coverage:** {describe_test_coverage(report['test_coverage'])}",
         ""
     ]
 

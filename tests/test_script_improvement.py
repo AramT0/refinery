@@ -49,7 +49,7 @@ class Server:
     def __init__(self, root, unanalyzed=()):
         self.root, self.unanalyzed, self.sources = root, unanalyzed, []
 
-    def issues(self, project_root, project_key, sources, tests=None):
+    def issues(self, project_root, project_key, sources, tests=None, coverage=None):
         self.sources = [path for path in sources if path not in self.unanalyzed]
 
         return [
@@ -138,7 +138,7 @@ def test_worse_result_is_undone(flow):
     result = improve_project(str(root), "key", services)
     scans = []
 
-    def issues(root, key, sources, tests=None):
+    def issues(root, key, sources, tests=None, coverage=None):
         scans.append(sources)
         # The scan after the change can no longer read the changed file.
         server.unanalyzed = ("src/price.ts",) if len(scans) == 2 else ()

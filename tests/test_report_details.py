@@ -1,4 +1,5 @@
 import json
+import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 import pytest
@@ -6,7 +7,7 @@ from core.config import SetupError
 from workflows.report_details import get_file_status
 from workflows.report_page import render_report
 from services.sonar_data import parse_effort
-from services.sonar_details import NO_COVERAGE_SENT, describe_condition, get_sonar_details, html_to_text
+from services.sonar_details import describe_condition, get_sonar_details, html_to_text
 from stand_ins import fake_sonar
 from test_analysis import CONFIG, create_issue, create_shop_project
 
@@ -113,11 +114,24 @@ def test_report_says_why_the_quality_gate_failed(tmp_path):
         gate_condition("new_violations", "GT", "0", "0", status="OK")
     ]}}
     report = analyze_shop(tmp_path, [], {**ANSWERS, "/api/qualitygates/project_status": gate})
-    problem = f"Coverage on new code: 0.0% (at least 80% required). {NO_COVERAGE_SENT}"
+    problem = "Coverage on new code: 0.0% (at least 80% required)."
 
     assert report["sonar_quality_gate"] == "ERROR"
     assert report["sonar_quality_gate_problems"] == [problem]
-    assert f"  - {problem}\n" in Path(report["readable_report_path"]).read_text(encoding="utf-8")
+    text = Path(report["readable_report_path"]).read_text(encoding="utf-8")
+    assert f"  - {problem}\n- **Test coverage:** Refinery sent no test coverage to SonarQube" in text
+
+def test_report_says_which_coverage_was_sent(tmp_path):
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    (project_root / "coverage.xml").write_text(
+        f'<coverage timestamp="{int(time.time() + 60)}"><class filename="shop/pricing.py">'
+        '<lines><line number="1" hits="1"/></lines></class></coverage>', encoding="utf-8"
+    )
+    report = analyze_shop(tmp_path, [], config={**CONFIG, "coverage_report": "coverage.xml"})
+
+    assert report["test_coverage"] == {"report": "coverage.xml", "file_count": 1, "problem": None}
+    assert "Sent to SonarQube from coverage.xml (1 file(s))." in Path(report["readable_report_path"]).read_text(encoding="utf-8")
 
 def test_every_page_of_files_is_read():
     def page(params):
@@ -184,7 +198,8 @@ def test_report_with_ratings_has_no_warning(tmp_path):
     assert "No SonarQube ratings" not in Path(report["readable_report_path"]).read_text(encoding="utf-8")
 
 @pytest.mark.parametrize("effort, minutes", [
-    ("2min", 2), ("1h30min", 90), ("1h", 60), ("1d2h", 600), ("", None), (None, None), ("soon", None)
+    ("2min", 2), ("1h30min", 90), ("1h", 60), ("1d2h", 600),
+    ("1d 2h 5min", 605), (" 1h ", 60), ("", None), (None, None), ("soon", None)
 ])
 def test_parse_effort(effort, minutes):
     assert parse_effort(effort) == minutes
