@@ -186,7 +186,7 @@ In both modes each fix is made with the files it imports and the files that impo
 - Summarize rejected_candidates by file and reason in plain language:
   - llm_failed: no proposal could be produced.
   - invalid_syntax: the proposal had a syntax error.
-  - invalid_edits / edit_not_found / edit_ambiguous: Claude's answer could not be applied: it was not in the edit format, or a part it meant to change did not match the file exactly once. The file is asked again.
+  - invalid_edits / edit_not_found / edit_ambiguous / hidden_code_changed: Claude's answer could not be applied: it was not in the edit format, or a part it meant to change did not match the file exactly once. The file is asked again.
   - unchanged: Claude made no changes, because its issues cannot be fixed without changing the behavior. The file is not asked again and is reported as left_unfixed.
   - api_break: the proposal removed or changed a name that other files use (in JavaScript and TypeScript, any exported name).
   - suppression_added: the proposal hid an issue with a comment such as NOSONAR or eslint-disable instead of fixing it.
