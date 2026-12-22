@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.4.0 (2026-12-22)
 
 The fixes of a quality audit of 4.3.2, and the reasons for a failed quality gate.
 
