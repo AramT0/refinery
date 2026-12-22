@@ -15,6 +15,9 @@ Dependencies are read from:
 
 Options such as --index-url, editable installs and local paths are not
 used, so packages only come from the default package index.
+
+JavaScript and TypeScript projects get an image of their own, with the
+packages of their package-lock.json (see node_project.py).
 """
 
 import hashlib
@@ -25,8 +28,11 @@ import subprocess
 import tempfile
 import tomllib
 from pathlib import Path
+from progress import report_progress
 from config import ENGINE_ROOT, SetupError
 from file_manager import resolve_project_path
+from languages import SCRIPTS
+from node_project import create_node_dockerfile, read_node_project
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +47,8 @@ REQUIREMENTS_FILES = [
 TEST_GROUPS = {"test", "tests", "testing", "dev"}
 
 BASE_DOCKERFILE = ENGINE_ROOT / "Dockerfile.test"
+
+NODE_IMAGE = "refinery-node-sandbox"
 
 IMAGE_LABEL = "refinery.sandbox=1"
 
@@ -252,11 +260,48 @@ def get_dependency_image_tag(base_image, requirements):
 
     return f"{repository}-deps:{digest}"
 
+def prepare_node_sandbox(project_root, config):
+    """The same as prepare_sandbox for a JavaScript or TypeScript project."""
+
+    if not config.get("install_project_dependencies", True):
+        raise SetupError(
+            "Improving JavaScript and TypeScript needs the project's packages in the test sandbox, but the "
+            "install_project_dependencies setting is off."
+        )
+
+    project = read_node_project(project_root)
+    node_config = {**config["sandbox"], **config["sandbox"]["node"]}
+    dockerfile = create_node_dockerfile(node_config["image"], project.install_options)
+
+    ensure_docker()
+
+    tag = get_dependency_image_tag(NODE_IMAGE, [dockerfile, *project.package_files.values()])
+
+    if not image_exists(tag):
+        logger.info("Installing the project's npm packages into the sandbox.")
+        report_progress("Installing the project's npm packages into the test sandbox (first run only).")
+
+        build_image(tag, dockerfile, project.package_files, node_config.get("build_timeout", 900))
+
+    return {
+        **config,
+        "sandbox": {
+            **node_config,
+            "image": tag,
+            "runner": "node",
+            "test_command": project.test_command,
+            "type_configs": project.type_configs
+        }
+    }
+
 def prepare_sandbox(project_root, config):
     """
     Makes sure the sandbox image exists and returns a copy of config
     whose sandbox image has the project's dependencies installed.
     """
+
+    if config.get("target") == SCRIPTS:
+        return prepare_node_sandbox(project_root, config)
 
     sandbox_config = dict(config["sandbox"])
 

@@ -201,7 +201,8 @@ def test_improve_project_tool(tmp_path):
 
     mock_improvement.assert_called_once_with(
         str(tmp_path.resolve()),
-        "mcp-project-improvement"
+        "mcp-project-improvement",
+        language=None
     )
 
 def test_apply_approved_changes_tool(tmp_path):

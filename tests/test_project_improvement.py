@@ -649,7 +649,7 @@ def test_improve_project_max_attempts(tmp_path):
     # Only the second attempt's prompts say why the first was rejected.
     prompts = [call.args[0] for call in mock_llm.call_args_list]
     assert ["<previous_attempt>" in prompt for prompt in prompts] == [False, False, True, True]
-    assert all("not valid Python" in prompt for prompt in prompts[2:])
+    assert all("not valid code" in prompt for prompt in prompts[2:])
 
 def test_unchanged_file_is_not_asked_again(tmp_path):
     # Claude keeps both files as they are: no retry presses for a change.
@@ -728,7 +728,7 @@ def test_only_the_named_file_is_improved(tmp_path):
 
 def test_failing_fix_retried_with_test_output(tmp_path):
     # The first fix fails the tests: it is tested once, not again alone,
-    # and the retry prompt carries the end of the pytest output.
+    # and the retry prompt carries the end of the test output.
     after = {**TESTED_INITIAL_SCORES, "shop/pricing.py": 100}
 
     result, mock_llm, _, mock_tests, _ = run_improve_project(
@@ -741,7 +741,7 @@ def test_failing_fix_retried_with_test_output(tmp_path):
 
     assert result["status"] == "completed"
     assert mock_tests.call_count == 3
-    assert "The end of the pytest output:\n1 failed" in mock_llm.call_args_list[1].args[0]
+    assert "The end of the test output:\n1 failed" in mock_llm.call_args_list[1].args[0]
 
 def test_named_file_already_passing(tmp_path):
     # Other files fail, but the named one passes: nothing to do. The

@@ -8,7 +8,7 @@
         {
             "name": "refinery",
             "source": "./plugins/refinery",
-            "description": "Analyze Python, JavaScript and TypeScript code with SonarQube, and improve Python code with Claude, checked by the project's tests in a Docker sandbox.",
+            "description": "Analyze Python, JavaScript and TypeScript code with SonarQube, and improve it with Claude, checked by the project's tests in a Docker sandbox.",
             "category": "development",
             "tags": [
                 "python",

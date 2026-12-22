@@ -1,6 +1,7 @@
 import functools
 import inspect
 import logging
+from typing import Literal
 import anyio.from_thread
 import anyio.lowlevel
 from mcp.server.mcpserver import Context, MCPServer
@@ -126,8 +127,7 @@ def analyze_code(
 
     source_path = validate_file_path(
         source_file_path,
-        root_path,
-        analyze_only=True
+        root_path
     )
 
     properties = get_sonar_properties()
@@ -153,18 +153,20 @@ def improve_code(
     ctx: Context | None = None
 ) -> dict:
     """
-    Improve one Python source file of a project using SonarQube and LLM.
-    JavaScript and TypeScript files can only be analyzed.
+    Improve one Python, JavaScript or TypeScript source file of a project
+    using SonarQube and LLM.
 
     Runs the improve_project workflow on this file only: the project's
-    full test suite must pass, and tests are generated when no project
-    test imports the file. Returns the same result as improve_project.
+    full test suite must pass. For a Python file no project test imports,
+    tests are generated; a JavaScript or TypeScript file needs a passing
+    test of its own. Returns the same result as improve_project.
     A review_required result is applied with apply_approved_changes.
 
-    May modify the source file when existing tests cover it.
+    May modify a Python file when existing tests cover it. JavaScript and
+    TypeScript changes always need approval first.
 
     Args:
-        source_file_path: Absolute path to the Python source file.
+        source_file_path: Absolute path to the source file.
         project_key: SonarQube project identifier.
         project_root: Absolute path to the project directory.
     """
@@ -245,11 +247,12 @@ def analyze_project(
 def improve_project(
     project_root: str,
     project_key: str,
+    language: Literal["python", "javascript_typescript"] | None = None,
     ctx: Context | None = None
 ) -> dict:
     """
-    Improve all failing Python files of a project as one connected codebase.
-    JavaScript and TypeScript files are left alone; they can only be analyzed.
+    Improve all failing files of a project as one connected codebase:
+    either its Python files, or its JavaScript and TypeScript files.
 
     Files are fixed by the LLM with context about the files they import
     and the names other files use from them. Candidates that remove or
@@ -258,12 +261,18 @@ def improve_project(
     attempt are applied together or not at all, and are rolled back
     when the project's total penalty increases.
 
-    Only files covered by existing tests are changed automatically.
+    Only Python files covered by existing tests are changed automatically.
+    JavaScript and TypeScript changes always need approval, and files
+    without a passing Jest or Vitest test are skipped.
     May modify source files of the project.
 
     Args:
-        project_root: Absolute path to the project directory.
+        project_root: Absolute path to the project directory. For
+            JavaScript and TypeScript, the folder with the package.json.
         project_key: SonarQube project identifier.
+        language: Which files to improve. Without it, the Python files,
+            or the others when there are none; other_language_files in
+            the result counts the files that were left alone.
     """
 
     logger.info("Project improvement tool requested.")
@@ -277,7 +286,8 @@ def improve_project(
 
     return run_project_improvement(
         str(root_path),
-        project_key
+        project_key,
+        language=language
     )
 
 

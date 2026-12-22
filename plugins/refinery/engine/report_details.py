@@ -184,8 +184,8 @@ def add_language_details(report, scripts, coverage_problem):
     files = {path: {**item, "language": get_language(path)} for path, item in report["files"].items()}
 
     for path, item in files.items():
-        if is_script(path):
-            # Unknown, not empty: only Python's imports are read.
+        if is_script(path) and item.get("module") is None:
+            # Unknown, not empty: an analysis reads only Python's imports.
             item.update(imports=None, imported_by=None, tests=None)
 
     languages = {}

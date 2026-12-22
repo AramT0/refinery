@@ -1,9 +1,6 @@
 """
-The languages the engine can only analyze, not change: JavaScript and
-TypeScript. Finds their files and tells source files from tests.
-
-Python files are found by project_scanner.py; improvements, the import
-graph and the sandbox work on those only and never see a file from here.
+JavaScript and TypeScript files: finds them and tells source files from
+tests. Python files are found by project_scanner.py.
 """
 
 import logging
@@ -16,6 +13,9 @@ from project_scanner import is_excluded_directory, is_excluded_file
 logger = logging.getLogger(__name__)
 
 PYTHON = "python"
+# JavaScript and TypeScript together: they import each other and share
+# their tests, so an improvement run works on both at once.
+SCRIPTS = "javascript_typescript"
 DISPLAY_NAMES = {PYTHON: "Python", "javascript": "JavaScript", "typescript": "TypeScript"}
 
 SCRIPT_EXTENSIONS = {

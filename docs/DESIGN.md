@@ -20,7 +20,7 @@ The v1.0 tools (`analyze_code`, `improve_code`, `apply_approved_code`) stay as t
 
 | Topic | Decision |
 |---|---|
-| Scope | Every `.py` file under `project_root`, except excluded folders. Since 4.0 the analysis also covers JavaScript and TypeScript (`languages.py`); everything else in this document is about Python. |
+| Scope | Every `.py` file under `project_root`, except excluded folders. Since 4.0 the analysis also covers JavaScript and TypeScript, and since 4.1 improvements too (section 10); everything else in this document is about Python. |
 | Applying | All or nothing: one hash manifest, one backup set, one rollback for everything |
 | Pace | Stage by stage; each stage is its own commit and is approved separately |
 
@@ -346,3 +346,16 @@ Each stage is its own commit, and the unit tests run at the end of each stage.
 - **Launcher instead of a SessionStart hook.** The first version installed the venv from a SessionStart hook. Claude Code starts plugin MCP servers in parallel with that hook, gives them 30 s and does not retry a failed stdio server for 15 minutes, so the first session never had the tools. Now `.mcp.json` starts `bin/refinery-server` (a shell script, or the `.cmd` next to it, which Windows picks for the extensionless command). It finds Python 3.12+ and runs `engine/launcher.py`, passing the data folder as an argument (a `CLAUDE_PLUGIN_DATA` entry in `env` arrives unreplaced; arguments are replaced). With a ready venv the launcher runs the server directly. Otherwise it answers `initialize` itself at once, with `tools.listChanged`, lists only a `check_setup` that reports the progress or the failure, installs in a thread, initializes the real server with the client's own parameters, and then passes every line through after sending `notifications/tools/list_changed`. Claude Code then loads the real tools in the same session. The handshake uses the client's protocol version, so a first session runs on the older protocol Claude Code falls back to; later sessions talk to the server directly.
 - **Name and layout.** The project is called Refinery. The plugin folder `plugins/refinery` holds only what runs; unit tests are in `tests/`, the integration scripts in `tests/integration/`, and the sample project in `examples/shop-project/`, so installing the plugin downloads no tests.
 - **Verification.** The unit tests run on Windows and on Linux (Python 3.12 container, non-root user); `.github/workflows/tests.yml` runs them on Windows, Linux and macOS. End-to-end runs with SonarQube, Docker and Claude were done on Windows.
+
+## 10. JavaScript and TypeScript improvements (4.1)
+
+- **One workflow, two readers.** Improvement, approval, rollback and backups are the same code for every language. The run's `target` in the config decides what `scan_project` returns and which sandbox is prepared; checks on one file go by its extension. The interface in `MULTI_LANGUAGE.md` 4 was not built: Python's code stayed where it was, and a second reader (`script_code.py`, `script_graph.py`) and a second test runner (`node_project.py`) stand next to it.
+- **One run, one target.** JavaScript and TypeScript count as one, because they import each other and share their tests. Python never does.
+- **A module is its path.** There are no module names to work out. Imports are followed through index files (`export * from`), so a test that imports `../src` covers the file that defines the name. Aliases come from `tsconfig.json` or `jsconfig.json`; those that only a Vite or Jest config knows are not seen, and such an import counts as a package. The file is then at worst skipped for having no tests.
+- **What counts as a test of a file.** It imports the file for more than its types, does not replace it by a mock, and had a test that passed on the original code.
+- **Every export is protected,** unlike in Python. Frameworks load files by the names they export, and nothing in the project shows it. `readonly` and `Readonly<...>` may be added to a parameter, and a missing type may be filled in.
+- **tree-sitter reads the syntax only.** The type check in the sandbox covers the rest. Errors the project already had are known by file, code and message, because line numbers move.
+- **Jest and Vitest write next to the code** (temporary config files, caches), so `/app` is a copy in the container's memory and the host's copy is mounted read-only at `/src`. The packages are linked into a real `node_modules` folder one by one, because Vite writes there too.
+- **JSON reports instead of JUnit.** Both tools write the same JSON format without an extra package, which JUnit would need for Jest.
+- **The project's `test` script is never run.** It can do anything. Only `--config` and `--experimental-vm-modules` are read from it.
+- **Packages** come from `package-lock.json` only, from the npm registry only, with `--ignore-scripts`. The image is keyed by the lock file and the dependency part of `package.json`. `.npmrc` may hold a token and is not copied.
