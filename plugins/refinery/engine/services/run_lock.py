@@ -16,17 +16,13 @@ explain a refusal; it never decides who may run.
 import json
 import logging
 import os
+import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from core.config import get_project_data_dir
-from bootstrap import is_process_running
-
-if os.name == "nt":
-    import msvcrt
-else:
-    import fcntl
+from bootstrap import try_lock_file, unlock_file
 
 logger = logging.getLogger(__name__)
 
@@ -50,30 +46,38 @@ def read_lock(holder_path):
 
     return holder if isinstance(holder, dict) else {}
 
-def try_lock_file(file):
-    """Locks the open file without waiting; False when another holder has it."""
+def is_process_running(pid):
+    if pid == os.getpid():
+        return True
+
+    if sys.platform == "win32":
+        # os.kill(pid, 0) would terminate the process on Windows.
+        import ctypes
+
+        process_query_limited_information = 0x1000
+        still_active = 259
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+
+        if not handle:
+            return False
+
+        try:
+            exit_code = ctypes.c_ulong()
+            kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
+            return exit_code.value == still_active
+        finally:
+            kernel32.CloseHandle(handle)
 
     try:
-        if os.name == "nt":
-            file.seek(0)
-            # A lock on the first byte; Windows locks are per handle, so a
-            # second handle in the same process is refused too.
-            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            # flock locks belong to the open file, so a second open in the
-            # same process is refused too (unlike fcntl record locks).
-            fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+        os.kill(pid, 0)
+    except ProcessLookupError:
         return False
+    except PermissionError:
+        return True
 
     return True
-
-def unlock_file(file):
-    if os.name == "nt":
-        file.seek(0)
-        msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        fcntl.flock(file.fileno(), fcntl.LOCK_UN)
 
 def busy_error(holder, lock_path):
     pid = holder.get("pid")

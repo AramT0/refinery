@@ -9,7 +9,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
-from bootstrap import acquire_lock, SetupFailed
+from bootstrap import file_lock, SetupFailed
 from core.config import get_data_dir, SetupError
 from core.paths import get_project_folder_name
 from core.services import CodeAnalyzer
@@ -25,7 +25,9 @@ MAX_ISSUES = 10000
 # The first scan downloads a Java runtime, so the limit is generous. It
 # only stops a hung scanner from holding the project's run lock forever.
 SCAN_TIMEOUT = 1800
-SCAN_LOCK_NAME = "scan.lock"
+# Not scan.lock: older versions take that file itself for a lock.
+SCAN_LOCK_NAME = "scanner.lock"
+RESULTS_LOCK_NAME = "results.lock"
 
 def to_relative_paths(paths, project_root):
     """Accepts one path or a list; absolute paths must be inside project_root."""
@@ -230,20 +232,20 @@ def scan_lock():
     lock_path = get_data_dir() / SCANNER_WORK_DIR / SCAN_LOCK_NAME
     lock_path.parent.mkdir(parents=True, exist_ok=True)
 
+    with wait_for_lock(
+        lock_path,
+        SCAN_TIMEOUT,
+        f"Waited {SCAN_TIMEOUT} seconds for another SonarQube scan to finish. Try again later."
+    ):
+        yield
+
+@contextmanager
+def wait_for_lock(lock_path, timeout, busy_message):
     try:
-        acquire_lock(
-            lock_path,
-            SCAN_TIMEOUT,
-            f"Waited {SCAN_TIMEOUT} seconds for another SonarQube scan to finish. "
-            f"Try again later. If no scan is running, delete {lock_path}."
-        )
+        with file_lock(lock_path, timeout, busy_message):
+            yield
     except SetupFailed as error:
         raise SetupError(str(error)) from error
-
-    try:
-        yield
-    finally:
-        lock_path.unlink(missing_ok=True)
 
 def redact(text):
     # The token must never appear in logs or error messages.
@@ -386,6 +388,20 @@ class SonarQube(CodeAnalyzer):
         self.max_wait_time = max_wait_time
         self.api_timeout = api_timeout
         self.polling_interval = polling_interval
+
+    @contextmanager
+    def keep_results(self, project_key):
+        lock_path = get_data_dir() / SCANNER_WORK_DIR / get_project_folder_name(project_key) / RESULTS_LOCK_NAME
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        timeout = SCAN_TIMEOUT + self.max_wait_time
+
+        with wait_for_lock(
+            lock_path,
+            timeout,
+            f"Waited {timeout} seconds for another run with the same project key ({project_key}). Try again later, "
+            "or give this project a key of its own."
+        ):
+            yield
 
     def find_issues(self, project_root, project_key, sources, tests=None):
         task_url = run_sonar_scan(sources, project_key, project_root, self.url, tests)
