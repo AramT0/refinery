@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-The fixes of two more quality audits.
+The analyze Skill can measure the test coverage itself, and the fixes of two more quality audits.
 
 ### Added
+- **The analyze Skill offers to run your Python tests with coverage** before it analyzes a project, when the coverage file is missing or older than the code. It asks first, because this runs the project's code on your computer, and remembers the answer per project and command. See "Test coverage" in the README.
 - **A Python fix can no longer hide an issue.** A change that adds a comment such as `# NOSONAR`, `# noqa` or `# type: ignore` is refused, as in JavaScript and TypeScript.
 - A project that lists its packages only for Poetry gets a message that says what to do. Its tests used to fail without a reason.
 - The README has a command that removes old sandbox images.

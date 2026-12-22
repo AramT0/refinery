@@ -296,7 +296,17 @@ SonarQube does not run tests, so without a coverage file it counts all code as u
 
 The report says whether the coverage was sent, and from how many files.
 
-- Refinery does not run your tests for this. Run step 1 again after you change the code: a coverage file that is older than a Python file is left out, and the report says so. This includes changes made by an improvement run.
+**The analyze Skill can do both steps for you.** When you ask it to analyze a Python project and the coverage file is missing or older than the code, it offers to run your tests with coverage first:
+
+- **It asks first,** and shows the commands. This runs the project's code on your computer, outside of the Docker sandbox. Your yes is kept in the plugin's data folder (`coverage-approved.txt`) for this project and these commands; delete the line to be asked again. A `coverage_report` setting that comes with a cloned project does not count as a yes.
+- It uses the project's own Python environment, and asks each time before it installs the `coverage` package there.
+- Without a `coverage_report` setting, it writes the file to `.refinery/coverage.xml`, which git ignores, and adds the setting to `.refinery.json`.
+- If you say no, or the tests cannot run, it analyzes without coverage and says why. Failing tests are named in the answer.
+- For a single file it does not run the tests; it uses a coverage file that is already current.
+
+Good to know:
+
+- The `analyze_project` tool itself never runs your tests. A coverage file that is older than a Python file is left out, and the report says so. This includes changes made by an improvement run.
 - Only the line and branch numbers of the analyzed files are sent, never the coverage file itself.
 - Coverage does not change the ratings or the Refinery score.
 - JavaScript and TypeScript coverage is not sent yet, so SonarQube counts those files as untested.
@@ -402,7 +412,7 @@ py -3.12 -m venv .venv
 
 The unit tests in `tests/` mock SonarQube, Claude and Docker, and run in a few seconds. Each test gets its own data folder. The integration scripts in `tests/integration/` need a real SonarQube: put `SONAR_TOKEN=...` (and `SONAR_HOST_URL=...` if it is not `http://localhost:9000`) in a `.env` file in the repository root, which they read. The engine itself never reads `.env` files, so a plugin started with `--plugin-dir` takes the token from its plugin settings.
 
-This project sends its own coverage to SonarQube. Run this before you analyze it, and again after every code change:
+This project sends its own coverage to SonarQube. The analyze Skill offers to run this when the code changed; you can also run it by hand:
 
 ```powershell
 .venv\Scripts\python -m coverage run --branch --source=plugins/refinery/engine -m pytest -q
