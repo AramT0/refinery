@@ -10,6 +10,7 @@ from core.progress import report_progress
 from core.scan import AnalysisFiles
 from services.sonar_data import get_issue_file_path
 from languages import find_language, get_display_names, get_language_by_key, join_names
+from project.coverage import read_coverage
 from project.graph import build_graph
 from project.scanner import scan_files, select_for_analysis, select_for_improvement, why_file_is_out_of_scope
 from project.scoring import score_file
@@ -76,8 +77,10 @@ def run_analysis(
     relative_path = Path(source_file_path).resolve().relative_to(Path(project_root).resolve()).as_posix()
     language = find_language(relative_path)
 
+    coverage, test_coverage = read_coverage(project_root, config.get("coverage_report"), [relative_path], [])
+
     with analyzer.keep_results(project_key):
-        issues = analyzer.find_issues(project_root, project_key, source_file_path)
+        issues = analyzer.find_issues(project_root, project_key, source_file_path, coverage=coverage)
         details = analyzer.get_details(project_key, [issue["rule"] for issue in issues])
 
     final_report = {
@@ -109,6 +112,7 @@ def run_analysis(
             "The file could not be analyzed, so there is nothing to rate."
             if final_report.get("parse_error") else details["ratings_problem"]
         ),
+        "test_coverage": test_coverage,
         "rules": details["rules"]
     }
 
@@ -149,6 +153,7 @@ def as_project_report(path, file_report, details):
         "coverage_problem": file_report.get("coverage_problem"),
         "sonar_quality_gate": details["quality_gate"],
         "sonar_quality_gate_problems": details["quality_gate_problems"],
+        "test_coverage": file_report["test_coverage"],
         "effort_minutes": file_report["effort_minutes"],
         "files": {path: file_report},
         "rules": details["rules"]
@@ -273,10 +278,11 @@ def run_project_analysis(
 
     report_progress(f"Running the SonarQube scanner on {len(source_files)} source file(s).")
 
+    test_files = selected.collect("test_files")
+    coverage, test_coverage = read_coverage(project_root, config.get("coverage_report"), source_files, test_files)
+
     with analyzer.keep_results(project_key):
-        issues = analyzer.find_issues(
-            project_root, project_key, source_files, tests=selected.collect("test_files")
-        )
+        issues = analyzer.find_issues(project_root, project_key, source_files, tests=test_files, coverage=coverage)
         details = analyzer.get_details(
             project_key,
             [issue["rule"] for issue in issues if get_issue_file_path(issue, project_key) in set(source_files)]
@@ -305,6 +311,7 @@ def run_project_analysis(
     )
 
     project_report = add_language_details(project_report, selected, coverage_problem)
+    project_report["test_coverage"] = test_coverage
 
     report_path = save_project_report(
         project_report,

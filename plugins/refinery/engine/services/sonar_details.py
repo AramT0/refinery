@@ -53,9 +53,6 @@ GATE_METRIC_NAMES = {
     "duplicated_lines_density": "duplicated lines",
     "security_hotspots_reviewed": "reviewed security hotspots"
 }
-NO_COVERAGE_SENT = (
-    "Refinery does not send test coverage to SonarQube, so this does not show how well the code is tested."
-)
 
 PAGE_SIZE = 500
 # One request per rule: SonarQube's rule search cannot be limited to a
@@ -243,9 +240,7 @@ def describe_condition(condition):
     if name.endswith("_rating"):
         rule = f"{limit} or better required"
 
-    text = f"{label}{scope}: {show(condition.get('actualValue'))} ({rule})."
-
-    return f"{text} {NO_COVERAGE_SENT}" if "coverage" in name else text
+    return f"{label}{scope}: {show(condition.get('actualValue'))} ({rule})."
 
 def fetch_quality_gate(base_url, project_key, api_timeout):
     """Returns (status, problems); problems has a sentence for each failed condition."""

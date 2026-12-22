@@ -82,13 +82,15 @@ def run_sonar_scan(
     project_key: str,
     project_root: str,
     base_url: str,
-    tests=None
+    tests=None,
+    coverage=None
 ):
     """
     sources: one absolute path (analyze_code) or a list of paths relative
     to project_root (project analysis).
     tests: optional list of test file paths. Test files are analyzed with
     test rules, so they are not reported as source code issues.
+    coverage: optional, SonarQube setting → content of the coverage file.
     Returns the URL of the SonarQube task that processes the analysis.
 
     The scanner runs on a copy of the Python files (see create_scan_copy)
@@ -122,12 +124,12 @@ def run_sonar_scan(
 
     try:
         return run_scan_in(
-            work_dir, scanner_path, sources, tests, project_key, project_root, base_url
+            work_dir, scanner_path, sources, tests, project_key, project_root, base_url, coverage or {}
         )
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
-def run_scan_in(work_dir, scanner_path, sources, tests, project_key, project_root, base_url):
+def run_scan_in(work_dir, scanner_path, sources, tests, project_key, project_root, base_url, coverage):
     metadata_path = work_dir / "report-task.txt"
 
     source_paths = to_relative_paths(sources, project_root)
@@ -141,13 +143,17 @@ def run_scan_in(work_dir, scanner_path, sources, tests, project_key, project_roo
     # standard input, which has no such limit.
     settings_dir = work_dir / "settings"
     settings_dir.mkdir(exist_ok=True)
+    coverage_files = {setting: f"refinery-coverage-{number}.xml" for number, setting in enumerate(coverage)}
     (settings_dir / "pyproject.toml").write_text(
-        create_scan_settings(source_paths, test_paths),
+        create_scan_settings(source_paths, test_paths, coverage_files),
         encoding="utf-8"
     )
 
     with tempfile.TemporaryDirectory() as copy_dir:
         create_scan_copy(project_root, source_paths + test_paths, copy_dir)
+
+        for setting, name in coverage_files.items():
+            (Path(copy_dir) / name).write_text(coverage[setting], encoding="utf-8")
 
         command = [
             str(scanner_path),
@@ -193,9 +199,10 @@ def run_scan_in(work_dir, scanner_path, sources, tests, project_key, project_roo
 
     return get_task_url(metadata_path, base_url)
 
-def create_scan_settings(source_paths, test_paths):
+def create_scan_settings(source_paths, test_paths, coverage_files):
     """
-    The [tool.sonar] settings with the scanned files. SonarQube separates
+    The [tool.sonar] settings with the scanned files. coverage_files:
+    SonarQube setting → name of the coverage file. SonarQube separates
     paths with commas, so a path that contains one cannot be scanned and
     is refused before anything runs.
     """
@@ -216,6 +223,12 @@ def create_scan_settings(source_paths, test_paths):
 
     if test_paths:
         lines.append("tests = " + toml_string(test_paths))
+
+    # The section's name already stands for "sonar.".
+    lines += [
+        f"{json.dumps(setting.removeprefix('sonar.'))} = {toml_string([name])}"
+        for setting, name in coverage_files.items()
+    ]
 
     return "\n".join(lines) + "\n"
 
@@ -403,8 +416,8 @@ class SonarQube(CodeAnalyzer):
         ):
             yield
 
-    def find_issues(self, project_root, project_key, sources, tests=None):
-        task_url = run_sonar_scan(sources, project_key, project_root, self.url, tests)
+    def find_issues(self, project_root, project_key, sources, tests=None, coverage=None):
+        task_url = run_sonar_scan(sources, project_key, project_root, self.url, tests, coverage)
         wait_for_analysis(task_url, self.max_wait_time, self.api_timeout, self.polling_interval)
 
         return get_sonar_issues(self.url, project_key, self.api_timeout)

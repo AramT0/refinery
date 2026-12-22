@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **SonarQube gets your test coverage.** Set `coverage_report` to the coverage file of your Python tests (Cobertura XML, for example from `coverage xml`), and the quality gate's coverage condition judges real numbers instead of 0%. Refinery does not run the tests itself. A file that is missing, damaged or older than the code is left out, and `test_coverage` in the report says why. See "Test coverage" in the README.
+
+### Changed
+- The note about missing coverage is in `test_coverage.problem` now, not in `sonar_quality_gate_problems`.
+
+### Fixed
+- The JavaScript and TypeScript test report is written to a folder of its own in the sandbox, which only the sandbox user can open, instead of `/tmp`.
+- Two regular expressions that SonarQube reported: one is faster on unusual input, the other is clearer. They match the same text as before.
+
 ## 4.4.0 (2026-12-22)
 
 The fixes of a quality audit of 4.3.2, and the reasons for a failed quality gate.

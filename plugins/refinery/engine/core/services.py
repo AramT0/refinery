@@ -24,10 +24,11 @@ class CodeAnalyzer(ABC):
         """
 
     @abstractmethod
-    def find_issues(self, project_root, project_key, sources, tests=None):
+    def find_issues(self, project_root, project_key, sources, tests=None, coverage=None):
         """
         Analyzes the files and returns their issues. sources: one absolute
         path, or a list of paths relative to project_root like tests.
+        coverage: the tests' coverage (see project.coverage.read_coverage).
         """
 
     @abstractmethod

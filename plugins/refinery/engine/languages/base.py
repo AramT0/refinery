@@ -141,6 +141,10 @@ class Language(ABC):
     # default they stay, because they keep checking changes.
     exclude_tests = False
 
+    # The SonarQube setting that takes a coverage file (Cobertura XML) for
+    # this language. Without it, its test coverage is not sent.
+    coverage_setting = None
+
     @property
     def can_improve(self):
         return self.fix_checker is not None and self.test_runner is not None

@@ -44,7 +44,9 @@ PROJECT_SETTINGS = {
     "severity_weights": dict,
     "project_test_timeout": int,
     # Excluding files only narrows what is scored and changed.
-    "exclude": list
+    "exclude": list,
+    # Only a file inside the project, and only read for its line numbers.
+    "coverage_report": str
 }
 
 SEVERITIES = {"BLOCKER", "HIGH", "MEDIUM", "LOW", "INFO"}
@@ -216,6 +218,9 @@ def is_valid_project_setting(key, value):
     if key == "exclude":
         return is_valid_exclude(value)
 
+    if key == "coverage_report":
+        return is_project_path(value)
+
     return isinstance(value, expected_type)
 
 MAX_WEIGHT = 100
@@ -294,21 +299,32 @@ def find_config_problems(config):
         if key in config and not isinstance(config[key], bool):
             problems.append(f"{key} must be true or false, not {config[key]!r}.")
 
+    coverage_report = config.get("coverage_report")
+
+    if coverage_report is not None and not is_project_path(coverage_report):
+        problems.append(
+            f"coverage_report must be a path inside the project, such as \"coverage.xml\", not {coverage_report!r}."
+        )
+
     if config.get("log_level", "INFO") not in LOG_LEVELS:
         problems.append(f"log_level must be one of {', '.join(LOG_LEVELS)}, not {config.get('log_level')!r}.")
 
     return problems
 
+def is_project_path(value):
+    """A relative path or pattern that stays inside the project."""
+
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and not value.startswith(("/", "\\"))
+        and ":" not in value
+        and ".." not in value.replace("\\", "/").split("/")
+    )
+
 def is_valid_exclude(value):
     # Relative glob patterns only, e.g. "typing_tests/*".
-    return isinstance(value, list) and all(
-        isinstance(pattern, str)
-        and pattern.strip()
-        and not pattern.startswith(("/", "\\"))
-        and ":" not in pattern
-        and ".." not in pattern.replace("\\", "/").split("/")
-        for pattern in value
-    )
+    return isinstance(value, list) and all(is_project_path(pattern) for pattern in value)
 
 def read_project_settings(project_root):
     settings_path = Path(project_root) / PROJECT_CONFIG_NAME

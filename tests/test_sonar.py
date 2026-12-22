@@ -102,7 +102,7 @@ def scan_settings(command):
 
     return tomllib.loads((toml_dir / "pyproject.toml").read_text(encoding="utf-8")).get("tool", {}).get("sonar", {})
 
-def run_scan(project_root, sources, tests=None, task_url="http://localhost:9000/api/ce/task?id=1"):
+def run_scan(project_root, sources, tests=None, task_url="http://localhost:9000/api/ce/task?id=1", coverage=None):
     seen = {}
 
     with (
@@ -110,7 +110,7 @@ def run_scan(project_root, sources, tests=None, task_url="http://localhost:9000/
         patch("services.sonarqube.Path.is_file", return_value=True),
         patch("services.sonarqube.subprocess.run", side_effect=fake_scanner(task_url, seen)) as mock_run
     ):
-        result = run_sonar_scan(sources, "shop", str(project_root), "http://localhost:9000", tests=tests)
+        result = run_sonar_scan(sources, "shop", str(project_root), "http://localhost:9000", tests=tests, coverage=coverage)
 
     return mock_run.call_args.args[0], result, seen
 
@@ -126,6 +126,12 @@ def test_scan_with_sources_and_tests(project):
     assert seen["settings"] == {"sources": "shop/cart.py,shop/pricing.py", "tests": "tests/test_cart.py"}
     # The file lists are never on the command line (BUG-10).
     assert "--sonar-sources" not in command and "--sonar-tests" not in command
+
+def test_scan_gets_the_coverage_file(project):
+    _, _, seen = run_scan(project, ["shop/cart.py"], coverage={"sonar.python.coverage.reportPaths": "<coverage/>"})
+
+    assert seen["files"] == ["refinery-coverage-0.xml", "shop/cart.py"]
+    assert seen["settings"] == {"sources": "shop/cart.py", "python.coverage.reportPaths": "refinery-coverage-0.xml"}
 
 def test_scan_single_file_uses_relative_path(project):
     command, _, seen = run_scan(project, str(project / "calculator.py"))
@@ -398,7 +404,7 @@ def test_sonarqube_scans_waits_and_reads_the_issues():
         assert sonar.find_issues("root", "shop", ["a.py"], tests=["test_a.py"]) == ["issue"]
         sonar.get_details("shop", ["python:S1"])
 
-    scan.assert_called_once_with(["a.py"], "shop", "root", "http://sonar", ["test_a.py"])
+    scan.assert_called_once_with(["a.py"], "shop", "root", "http://sonar", ["test_a.py"], None)
     wait.assert_called_once_with("task", 60, 10, 2)
     issues.assert_called_once_with("http://sonar", "shop", 10)
     details.assert_called_once_with("http://sonar", "shop", ["python:S1"], 10)
