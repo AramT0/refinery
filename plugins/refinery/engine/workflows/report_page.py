@@ -212,6 +212,7 @@ def render_summary(title, report):
         ) + ")",
         f"- **Estimated fix time:** {format_effort(report['effort_minutes'])}",
         f"- **SonarQube quality gate:** {gate}. By default it judges new code only, so it can pass while older issues remain.",
+        *(f"  - {escape(problem)}" for problem in report["sonar_quality_gate_problems"]),
         ""
     ]
 

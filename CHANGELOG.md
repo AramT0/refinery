@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-The fixes of a quality audit of 4.3.2.
+The fixes of a quality audit of 4.3.2, and the reasons for a failed quality gate.
+
+### Added
+- **The report says why SonarQube's quality gate failed.** `sonar_quality_gate_problems` has a sentence for each failed condition, and the readable report lists them. A failed coverage condition comes with a note that Refinery does not send test coverage to SonarQube.
 
 ### Fixed
 - **A fix can no longer break a file that uses a `_private` name.** Such a name is protected as soon as another file uses it. Scripts that import a file next to them (`from helpers import load`) are seen now, so those names are protected too.

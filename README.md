@@ -160,7 +160,7 @@ Each file has a status instead of a pass or fail:
 
 BLOCKER and HIGH issues count on their own because the ratings can hide them: SonarQube's maintainability rating compares the estimated fix time with the size of the code, so a file with a BLOCKER can still be rated A.
 
-For each issue the report has the code line, the rule and why it matters, SonarQube's estimated fix time and a link to the issue. It also has each file's size, complexity and duplication, and SonarQube's quality gate, which by default judges new code only. If SonarQube does not return some of these details, the report leaves them out and the analysis still succeeds.
+For each issue the report has the code line, the rule and why it matters, SonarQube's estimated fix time and a link to the issue. It also has each file's size, complexity and duplication, and SonarQube's quality gate, which by default judges new code only. When the gate fails, the report names the failed conditions. Refinery does not send test coverage to SonarQube, so a gate with a coverage condition, such as the default one, usually fails on it however well the code is tested. If SonarQube does not return some of these details, the report leaves them out and the analysis still succeeds.
 
 ### Languages
 

@@ -149,6 +149,7 @@ def add_project_details(report, raw_issues_by_file, details, project_root, base_
         "sonar_ratings": project.get("ratings"),
         "sonar_ratings_problem": details["ratings_problem"],
         "sonar_quality_gate": details["quality_gate"],
+        "sonar_quality_gate_problems": details["quality_gate_problems"],
         "measures": project.get("measures"),
         "effort_minutes": sum(file_report["effort_minutes"] for file_report in files.values()),
         "rules": details["rules"]

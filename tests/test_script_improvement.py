@@ -65,7 +65,7 @@ class Server:
 
     def details(self, *args):
         files = {path: {"sonar_ratings": None, "measures": {"lines_of_code": 1}} for path in self.sources}
-        return {"project": None, "files": files, "quality_gate": None, "rules": {}, "ratings_problem": None}
+        return {"project": None, "files": files, "quality_gate": None, "quality_gate_problems": [], "rules": {}, "ratings_problem": None}
 
 def good_run(**changes):
     return Run(**{

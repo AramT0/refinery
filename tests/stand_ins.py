@@ -6,7 +6,7 @@ accept only the calls the interfaces have, and remember them.
 from unittest.mock import create_autospec
 from core.services import Assistant, CodeAnalyzer, Containers, Services
 
-NO_DETAILS = {"project": None, "files": {}, "quality_gate": None, "rules": {}, "ratings_problem": None}
+NO_DETAILS = {"project": None, "files": {}, "quality_gate": None, "quality_gate_problems": [], "rules": {}, "ratings_problem": None}
 
 def fake_sonar(issues=(), details=None):
     sonar = create_autospec(CodeAnalyzer, instance=True)

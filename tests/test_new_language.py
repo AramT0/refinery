@@ -229,7 +229,7 @@ def improve(tmp_path, add_language, monkeypatch):
 
     def get_details(*args):
         files = {path: {"sonar_ratings": None, "measures": {"lines_of_code": 1}} for path in sources}
-        return {"project": None, "files": files, "quality_gate": None, "rules": {}, "ratings_problem": None}
+        return {"project": None, "files": files, "quality_gate": None, "quality_gate_problems": [], "rules": {}, "ratings_problem": None}
 
     sonar = fake_sonar()
     sonar.find_issues.side_effect = find_issues
