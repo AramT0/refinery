@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 import pytest
 from analysis import scan_project
+from core.graph import DependencyGraph
 from file_manager import create_manifest
 from improvement import (
     build_file_context,
@@ -46,6 +47,7 @@ CONFIG = {
     "max_files_per_run": 10,
     "max_context_chars": 8000,
     "max_project_files": 200,
+    "target": "python",
     "llm_timeout": 120,
     "test_generation_max_attempts": 2,
     "project_test_timeout": 120,
@@ -886,7 +888,7 @@ def test_target_refill_is_bounded(tmp_path):
     report = create_report({"a.py": 50, "b.py": 60, "c.py": 70, "d.py": 80})
     graph = MagicMock()
     graph.parse_errors = []
-    graph.module_for_path.side_effect = lambda path: path[:-3]
+    graph.files = set(report["files"])
     details = {"test_origins": {}, "skipped": {}}
     generated_tests = {}
 
@@ -916,7 +918,7 @@ def test_test_origin_needs_a_passing_test(tmp_path):
     from improvement import get_test_origin
 
     _, graph = create_project(tmp_path)
-    test_files = sorted(graph.tests_for["shop.pricing"])
+    test_files = sorted(graph.tests_for["shop/pricing.py"])
     assert test_files
 
     passing = [f"{test_files[0]}::test_discount"]
@@ -973,11 +975,9 @@ def test_regressions_found_with_real_scores():
         ]
 
     def project(a_issues, b_issues):
-        graph = MagicMock()
-        graph.modules = {}
         return create_project_report(
             {"a.py": score_file(a_issues, weights, 96), "b.py": score_file(b_issues, weights, 96)},
-            graph, 96, 0
+            DependencyGraph(), 96, 0
         )
 
     # The report's example: 15 and 0 HIGH (0/100) become 9 and 5 (10/50).

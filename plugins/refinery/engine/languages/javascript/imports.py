@@ -1,17 +1,14 @@
-"""
-The import graph of a project's JavaScript and TypeScript files. Files
-have no module names here: a module is known by its path.
-"""
+"""The imports between JavaScript and TypeScript files."""
 
 import json
 import logging
 import posixpath
 import re
-from pathlib import Path, PurePosixPath
-from dependency_graph import DependencyGraph, find_cycles
+from pathlib import Path
+from core.graph import DependencyGraph
 from file_manager import read_source_code, resolve_project_path, SourceEncodingError
-from languages import SCRIPT_EXTENSIONS
-from script_code import ScriptModule, read_script
+from languages.javascript.code import ScriptModule, read_script
+from languages.javascript.files import SCRIPT_EXTENSIONS
 
 logger = logging.getLogger(__name__)
 
@@ -19,34 +16,12 @@ logger = logging.getLogger(__name__)
 COMPILED_EXTENSIONS = {
     ".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)
 }
+# Settings of a tool, e.g. vite.config.ts or jest.config.js.
+TOOL_CONFIG_NAME = re.compile(r"\.config\.[cm]?[jt]s$")
 TYPE_CONFIG_NAMES = ("tsconfig.json", "jsconfig.json")
 # A string, or a comment outside of one.
 JSON_WITH_COMMENTS = re.compile(r'("(?:\\.|[^"\\])*+")|//[^\n]*+|/\*.*?\*/', re.DOTALL)
 TRAILING_COMMA = re.compile(r'("(?:\\.|[^"\\])*+")|,(?=\s*+[}\]])')
-
-class ScriptGraph(DependencyGraph):
-    """Module names are the files' paths, e.g. "src/cart.ts"."""
-
-    def module_for_path(self, relative_path):
-        return relative_path if relative_path in self.modules else None
-
-    def importable_name(self, module_name):
-        return module_name
-
-    def generated_test_roots(self):
-        return []
-
-# ---------------------------------------------------------------------
-# Files
-# ---------------------------------------------------------------------
-
-def find_nested_packages(project_root, paths):
-    folders = {
-        parent.as_posix() for path in paths for parent in PurePosixPath(path).parents
-        if parent != PurePosixPath(".")
-    }
-
-    return sorted(folder for folder in folders if (Path(project_root) / folder / "package.json").is_file())
 
 # ---------------------------------------------------------------------
 # Import paths
@@ -60,20 +35,16 @@ def read_json_with_comments(path):
 
     return data if isinstance(data, dict) else {}
 
-def read_path_aliases(project_root, relative_path=None, seen=None):
+def read_path_aliases(project_root, relative_path, seen=None):
     """
-    The import aliases of tsconfig.json or jsconfig.json, for example
+    The import aliases of a tsconfig.json or jsconfig.json, for example
     [("@/", "", ["src/"], "")] for "@/*": ["src/*"]: the text before and
     after the "*", and the folders that replace it.
     """
 
-    root = Path(project_root)
     seen = set() if seen is None else seen
 
-    if relative_path is None:
-        relative_path = next((name for name in TYPE_CONFIG_NAMES if (root / name).is_file()), None)
-
-    if relative_path is None or relative_path in seen or len(seen) > 20:
+    if relative_path in seen or len(seen) > 20:
         return []
 
     seen.add(relative_path)
@@ -279,20 +250,43 @@ def read_scripts(project_root, paths, graph):
 
     return scripts
 
-def build_script_graph(project_root, project_files):
-    graph = ScriptGraph(modules={path: path for path in project_files.source_files})
-    graph.excluded_files = list(project_files.excluded_files)
+def find_alias_configs(project_root, path):
+    """The tsconfig.json or jsconfig.json files of the folders above a file, nearest first."""
 
-    for values in (graph.imports, graph.dependents, graph.tests_for, graph.used_names):
-        values.update({path: set() for path in graph.modules})
+    folder = posixpath.dirname(path)
 
+    while True:
+        found = next((
+            candidate for candidate in (posixpath.join(folder, name) for name in TYPE_CONFIG_NAMES)
+            if (Path(project_root) / candidate).is_file()
+        ), None)
+
+        if found is not None:
+            yield found
+
+        if not folder:
+            return
+
+        folder = posixpath.dirname(folder)
+
+def read_script_graph(project_root, project_files):
+    graph = DependencyGraph.for_files(project_files.source_files, excluded_files=list(project_files.excluded_files))
     files = set(project_files.all_files)
-    aliases = read_path_aliases(project_root)
+    folder_aliases = {}
     scripts = read_scripts(project_root, project_files.all_files, graph)
     tests = set(project_files.test_files)
 
     def resolve(specifier, importer):
-        return resolve_import(specifier, importer, files, aliases)
+        folder = posixpath.dirname(importer)
+
+        # A project can hold several packages, each with its own aliases.
+        if folder not in folder_aliases:
+            folder_aliases[folder] = [
+                alias for config in find_alias_configs(project_root, importer)
+                for alias in read_path_aliases(project_root, config)
+            ]
+
+        return resolve_import(specifier, importer, files, folder_aliases[folder])
 
     finder = ExportFinder(scripts, resolve)
 
@@ -311,7 +305,7 @@ def build_script_graph(project_root, project_files):
             origins = {(target, None)}.union(*(finder.find(target, name) for name in item.names))
 
             for origin, name in origins:
-                if origin not in graph.modules or origin == path:
+                if origin not in graph.files or origin == path:
                     continue
 
                 if name is not None:
@@ -321,21 +315,16 @@ def build_script_graph(project_root, project_files):
                     # Types and modules replaced by a mock are not tested.
                     if not item.type_only and origin not in mocked and target not in mocked:
                         graph.tests_for[origin].add(path)
-                elif path in graph.modules and origin == target:
+                elif path in graph.files and origin == target:
                     graph.imports[path].add(origin)
                     graph.dependents[origin].add(path)
 
-    graph.cycles = find_cycles(graph.imports)
-    graph.empty_modules = {
-        path for path, script in scripts.items() if path in graph.modules and script == ScriptModule()
-        and not read_source_code(resolve_project_path(project_root, path)).strip()
+    graph.unknown_links = graph.files & set(graph.parse_errors)
+    graph.need_no_tests = {
+        path for path, script in scripts.items() if path in graph.files and (
+            TOOL_CONFIG_NAME.search(path) or script == ScriptModule()
+            and not read_source_code(resolve_project_path(project_root, path)).strip()
+        )
     }
-
-    logger.info(
-        "Import graph built. Files: %s | Import edges: %s | Cycles: %s",
-        len(graph.modules),
-        sum(len(targets) for targets in graph.imports.values()),
-        len(graph.cycles)
-    )
 
     return graph

@@ -1,11 +1,23 @@
 # Changelog
 
-## Unreleased
+## 4.2.0 (2026-12-22)
+
+A language is now one file or folder in `engine/languages/`, and an analysis shows the links between the files of every language. No settings or tool arguments changed.
+
+### Added
+- **Project reports show imports, users, tests and circular imports for JavaScript and TypeScript too,** and name their files without tests. Before, only Python had them.
+- In a repository with several packages, each package's own path aliases (`tsconfig.json`) are followed.
 
 ### Changed
-- First step of the engine's rework (see `docs/ARCHITECTURE.md`): a run looks at the project's files once, for every language, and all its steps use that result. Reports and improvements stay the same.
+- **A new language needs no change in the scan, the dependency graph or the analysis.** Its file or folder is found by itself. Tests prove it with a made-up language, and fail when that shared code names a language. Improving still knows its languages; that is the next step (see `docs/ARCHITECTURE.md`).
+- A run looks at the project's files once, for every language, and all its steps use that result.
+- `imports` is null for a file whose imports could not be read. These files are listed in `dependency_graph.unknown_links`.
+- Python in the reports' `languages` now also has `excluded_files` and `skipped_file_count`, and `dependency_graph.excluded_files` covers every language.
+- A Python project above `max_project_files` no longer stops the analysis of the other languages. As for them, the report then names the files that are missing and has no project score.
+- A Python file with a comma in its path, which SonarQube cannot scan, is reported as not analyzed. An improvement leaves it alone.
 
 ### Fixed
+- An improvement could stop with an internal error when the engine could not read a JavaScript or TypeScript file that SonarQube could.
 - `analyze_code` refuses a JavaScript or TypeScript test file that the `exclude` setting matches, like a project analysis already did.
 
 ## 4.1.1 (2026-12-22)

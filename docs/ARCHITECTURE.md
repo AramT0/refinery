@@ -1,6 +1,6 @@
 # Refinery architecture
 
-**Status: approved on 22 December 2026. Step 1 of section 8 is built.** This is the design we are moving to; the later steps are still open. How it was built so far is in [DESIGN.md](DESIGN.md).
+**Status: approved on 22 December 2026. Steps 1 and 2 of section 8 are built.** This is the design we are moving to; the later steps are still open. How it was built so far is in [DESIGN.md](DESIGN.md).
 
 ## 1. Goals
 
@@ -77,25 +77,29 @@ engine/
 
 | Interface | Question it answers | Needed for |
 |---|---|---|
-| `LanguageFiles` | Which files are mine, and which are tests? | Analyze |
-| `CodeReader` | What does this file import and export? Is its syntax valid? | Analyze |
+| `Language` (built) | Which files are mine, and which are tests? What do they import? Is their syntax valid? | Analyze |
 | `FixChecker` | Is this fix allowed? | Improve |
 | `TestRunner` | Do the project's tests pass? | Improve |
 | `QualitySource` | Which issues and ratings does the code have? (SonarQube) | Both |
 | `FixWriter` | What could a fix look like? (Claude) | Improve |
 
-A language has the first two, and the next two once it can be improved. Generating tests will be a further, optional part.
+A language has the first one, and the next two once it can be improved. Generating tests will be a further, optional part.
 
 How the languages fill them:
 
 | | Python | JavaScript and TypeScript |
 |---|---|---|
-| `LanguageFiles` | `.py`, `test_*.py` | `.ts`, `.js` ..., `*.test.ts` |
-| `CodeReader` | `ast` | tree-sitter |
+| `Language`: files | `.py`, `test_*.py` | `.ts`, `.js` ..., `*.test.ts` |
+| `Language`: reader | `ast` | tree-sitter |
 | `FixChecker` | Names that other files use are kept | Every export is kept |
 | `TestRunner` | pytest | Jest or Vitest, and `tsc` |
 
-**Adding Java** then means a folder `languages/java/` and one line in the list of languages.
+**Adding a language** means adding its file or folder to `languages/`. It is found by itself; there is no list to extend. For an analysis it needs:
+
+1. A `Language` with a key, a name and its file extensions, and a rule for which files are tests. This is enough for scores.
+2. `read_graph`, for the links between files. Until it exists, reports show the links as unknown.
+3. Its parser in `requirements.txt`, when Python has none for it.
+4. SonarQube must support it, because the issues come from there.
 
 ## 7. The rules
 
@@ -112,8 +116,9 @@ How the languages fill them:
 Tests check what a tool can check:
 
 - No layer uses a layer above it. The few places that still do are listed in `tests/test_architecture.py`; the list may only get shorter.
-- No file outside `languages/` asks which language it has.
-- Every registered language passes the shared tests.
+- The scan, the graph and the analysis name no language (`tests/test_new_language.py`). Step 3 adds the improvement files to this test.
+- A made-up language that exists only in the tests is scanned, linked and reported.
+- Every language in the folder passes the shared tests.
 
 ## 8. The steps
 
@@ -123,14 +128,14 @@ Each step is one pull request. All tests pass, and an improve run on both sample
 |---|---|---|
 | **0** | Test 4.1 with a real SonarQube, so that we start from something that works | Nothing |
 | **1** (done) | `core/` and `ProjectScan`: one scan for every step. The layer test starts here. | Nothing |
-| **2** | One dependency graph, by path, also in analyze | Reports show the links between JavaScript and TypeScript files |
-| **3** | `languages/`: the four interfaces and the shared tests | Nothing |
+| **2** (done) | A language is a file or folder in `languages/`. One dependency graph, by path, also in analyze | Reports show the links between the files of every language |
+| **3** | The improve part of a language: `FixChecker` and `TestRunner` | Nothing |
 | **4** | `services/`: SonarQube, Claude and Docker are handed in | Nothing |
 | **5** | `workflows/`: `improvement.py` and the longest functions are split | Nothing |
 
-After that comes 4.2, generated tests for JavaScript and TypeScript.
+After that come generated tests for JavaScript and TypeScript.
 
-**The biggest risk is step 2.** Python's graph uses module names in many places, for example when tests import `cart` instead of `shop.cart`. Its present tests stay as they are and must pass; only names and paths in them may change.
+**The biggest risk was step 2.** Python's graph uses module names in many places, for example when tests import `cart` instead of `shop.cart`. That logic did not change: it stays inside `languages/python/`, which hands its result over by path.
 
 **Tests that replace functions by file name** break when code moves. They are changed in the same step to point at the new place. What they check does not change.
 
@@ -139,13 +144,12 @@ After that comes 4.2, generated tests for JavaScript and TypeScript.
 | Today | Later |
 |---|---|
 | `mcp_server`, `launcher`, `bootstrap` | Stay |
-| `analysis`, `improvement`, `approval`, `backups` (undo), `setup_check`, `report_details`, `reporting` | `workflows/` |
-| `project_scanner`, `scoring`, the graph itself from `dependency_graph` | `project/` |
-| The Python parts of `dependency_graph`, `validation`, `improvement` and `sandbox` | `languages/python/` |
-| `script_code`, `script_graph`, `node_project`, the Node.js part of `sandbox` | `languages/javascript/` |
-| `languages` | Split over both language folders |
+| `analysis`, `improvement`, `approval`, `backups` (undo), `setup_check`, `report_details`, `reporting`, `validation` | `workflows/` |
+| `scoring` | `project/` |
+| The Python parts of `improvement` and `sandbox` | `languages/python/` |
+| `node_project`, the Node.js part of `sandbox` | `languages/javascript/` |
 | `sonar`, `sonar_details`, `llm`, `edits`, the container part of `sandbox`, `sandbox_image`, `file_manager`, `pending_reviews`, `run_lock` | `services/` |
-| `config`, `progress`, `logger_config`, the path checks in `validation` | `core/` |
+| `config`, `progress`, `logger_config` | `core/` |
 
 ## 10. Decisions
 

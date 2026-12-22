@@ -13,30 +13,21 @@ def create_project_report(file_reports, graph, threshold, unscored_issue_count):
     """
     file_reports: relative source path → file report (see scoring.score_file).
     graph: DependencyGraph of the project.
-    Paths are used everywhere in the report because users know their
-    files by path, not by module name.
     """
 
     project_score, project_passed = calculate_project_score(file_reports)
 
-    module_paths = graph.modules
-    path_modules = {path: module for module, path in module_paths.items()}
-
-    def to_paths(module_names):
-        return sorted(module_paths[name] for name in module_names)
-
     files = {}
 
     for path, file_report in sorted(file_reports.items()):
-        module_name = path_modules.get(path)
-
         files[path] = {
             **file_report,
-            "module": module_name,
-            "imports": to_paths(graph.imports[module_name]) if module_name else [],
-            "imported_by": to_paths(graph.dependents[module_name]) if module_name else [],
-            "tests": sorted(graph.tests_for[module_name]) if module_name else [],
-            "parse_error": path in graph.parse_errors
+            "module": graph.names.get(path),
+            # None: nobody could read them, which is not the same as none.
+            "imports": None if path in graph.unknown_links else sorted(graph.imports.get(path, ())),
+            "imported_by": sorted(graph.dependents.get(path, ())),
+            "tests": sorted(graph.tests_for.get(path, ())),
+            "parse_error": path in graph.syntax_errors
         }
 
     return {
@@ -54,13 +45,14 @@ def create_project_report(file_reports, graph, threshold, unscored_issue_count):
         "files": files,
         "dependency_graph": {
             "import_edges": sum(len(targets) for targets in graph.imports.values()),
-            "cycles": [to_paths(cycle) for cycle in graph.cycles],
-            "untested_files": to_paths(graph.untested_modules()),
+            "cycles": graph.cycles,
+            "untested_files": graph.untested_files(),
             "dynamic_imports": graph.dynamic_imports,
-            "parse_errors": graph.parse_errors,
+            "parse_errors": graph.syntax_errors,
+            "unknown_links": sorted(graph.unknown_links),
             "unreadable_files": graph.unreadable_files,
             "excluded_files": graph.excluded_files,
-            "duplicate_modules": graph.duplicate_modules,
+            "duplicate_modules": graph.duplicate_names,
             "unnamed_files": graph.unnamed_files
         }
     }
