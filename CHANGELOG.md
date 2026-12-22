@@ -1,10 +1,21 @@
 # Changelog
 
-## Unreleased: safer Python checks
+## Unreleased
 
-Fixes for the seven findings LAN-01 to LAN-07 in `MULTILANGUAGE_DESIGN.md`. No settings or tool arguments changed.
+Reports show SonarQube's own ratings next to the Refinery score, and much more detail. The checks that protect Python code are safer. No settings or tool arguments changed.
+
+### Added
+- **SonarQube's ratings.** `analyze_project` and `analyze_code` return the A to E ratings for reliability, security and maintainability, per project and per file (`sonar_ratings`), and the quality gate. They stand next to the 0 to 100 score and are never mixed with it.
+- **A status per file.** `needs_attention`, `can_improve` or `clean`, with the reasons. BLOCKER and HIGH issues count on their own, because SonarQube can rate a file with a BLOCKER maintainability issue A.
+- **Details per issue:** the code line, the rule's name and why it matters, the estimated fix time and a link to SonarQube. Per file: size, complexity and duplication.
+- **A readable report.** Every analysis is also saved as a Markdown page next to the JSON file (`readable_report_path`). It ends with the whole project's ratings and score, and how the score was calculated.
+- **Before and after.** Improvement results have the ratings before and after, and how many issues were fixed, remain or are new (`issue_changes`).
+
+### Changed
+- The analyze skill presents a detailed report instead of a passed or failed verdict. Which files an improvement run works on has not changed.
 
 ### Fixed
+The seven findings LAN-01 to LAN-07 in `MULTILANGUAGE_DESIGN.md`:
 - **A fix can no longer break a method or an `async` function that other files use.** The API check compared only the names and arguments of functions and classes. It now also covers `async`, the methods, properties and attributes of classes, their base classes and the fields of dataclasses. Claude is told which members to keep. (LAN-01)
 - **Two functions can use the same import alias for different modules.** One of the modules lost its protection. (LAN-02)
 - **Code that Python cannot compile is rejected right away,** for example a `return` outside a function. (LAN-03)

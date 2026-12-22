@@ -25,7 +25,12 @@ from sandbox import (
     collect_test_files,
     has_passing_test
 )
-from improvement import check_candidate, apply_project_changes, find_removed_protected_comments
+from improvement import (
+    check_candidate,
+    apply_project_changes,
+    compare_issues,
+    find_removed_protected_comments
+)
 
 logger = logging.getLogger(__name__)
 
@@ -316,11 +321,15 @@ def apply_change_set(changes, generated_tests, project_key, project_root, on_app
         "applied": status == "completed",
         "initial_project_score": report["project_score"],
         "final_project_score": final_report["project_score"],
+        "initial_ratings": report.get("sonar_ratings"),
+        "final_ratings": final_report.get("sonar_ratings"),
+        "issue_changes": compare_issues(report, final_report),
         "passed": final_report["passed"],
         "changed_files": sorted(candidates) if status == "completed" else [],
         "failed_files": final_report["failed_files"],
         "backup_path": backup_path,
-        "report_path": final_report["report_path"]
+        "report_path": final_report["report_path"],
+        "readable_report_path": final_report.get("readable_report_path")
     }
 
     if status != "completed":

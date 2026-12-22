@@ -144,6 +144,30 @@ def issue_keys(issues):
     # its rule and message.
     return {(issue["rule"], issue.get("message")) for issue in issues}
 
+# The parts of an issue Claude needs to fix it. The rest of the report's
+# details (links, estimated times) is for people.
+PROMPT_ISSUE_FIELDS = ("rule", "message", "line", "status", "impacts")
+
+def get_prompt_issues(issues):
+    return [{name: issue[name] for name in PROMPT_ISSUE_FIELDS if name in issue} for issue in issues]
+
+def compare_issues(initial_report, final_report):
+    """How many of the first report's issues are fixed or remain, and how many are new."""
+
+    def keys(report):
+        return {
+            issue["key"]
+            for file_report in report["files"].values()
+            for issue in file_report.get("issues", [])
+            if issue.get("key")
+        }
+
+    # SonarQube keeps an issue's key from one analysis to the next, also
+    # when its line moves.
+    before, after = keys(initial_report), keys(final_report)
+
+    return {"fixed": len(before - after), "remaining": len(before & after), "new": len(after - before)}
+
 def was_left_unfixed(path, report, attempted_issues):
     """
     True when an accepted change to the file kept issues that Claude had
@@ -413,7 +437,7 @@ def create_candidate(project_root, path, report, graph, config, feedback=None):
     prompt = create_project_fix_prompt(
         path,
         source_code,
-        report["files"][path]["issues"],
+        get_prompt_issues(report["files"][path]["issues"]),
         context,
         feedback
     )
@@ -827,6 +851,9 @@ def create_project_result(status, config, initial_report=None, report=None, deta
                 "path": path,
                 "initial_score": initial_file["score"],
                 "final_score": final_file.get("score"),
+                "initial_ratings": initial_file.get("sonar_ratings"),
+                "final_ratings": final_file.get("sonar_ratings"),
+                "final_status": final_file.get("status"),
                 "passed": final_file.get("passed"),
                 "changed": path in changed_files,
                 "test_origin": test_origins.get(path),
@@ -840,6 +867,9 @@ def create_project_result(status, config, initial_report=None, report=None, deta
         "known_test_failures": config["sandbox"].get("known_failures", []),
         "initial_project_score": initial_report["project_score"] if initial_report else None,
         "final_project_score": report["project_score"] if report else None,
+        "initial_ratings": initial_report.get("sonar_ratings") if initial_report else None,
+        "final_ratings": report.get("sonar_ratings") if report else None,
+        "issue_changes": compare_issues(initial_report, report) if initial_report and report else None,
         "passed": report["passed"] if report else False,
         "threshold": config["threshold"],
         "attempts": details.get("attempt", 0),
@@ -848,6 +878,7 @@ def create_project_result(status, config, initial_report=None, report=None, deta
         "files": files,
         "rejected_candidates": details.get("rejected", []),
         "report_path": report["report_path"] if report else None,
+        "readable_report_path": report.get("readable_report_path") if report else None,
         "backup_paths": details.get("backup_paths", [])
     }
 

@@ -23,3 +23,11 @@ def no_sandbox_build(monkeypatch):
     # The Claude CLI does not have to be installed to run the unit tests.
     monkeypatch.setattr("improvement.find_claude", lambda: "claude")
     monkeypatch.setattr("llm.find_claude", lambda: "claude")
+
+@pytest.fixture(autouse=True)
+def no_sonar_details(monkeypatch):
+    # Analyses in unit tests never ask a real SonarQube for its ratings;
+    # test_report_details.py sets its own answers.
+    monkeypatch.setattr("analysis.get_sonar_details", lambda *args: {
+        "project": None, "files": {}, "quality_gate": None, "rules": {}
+    })

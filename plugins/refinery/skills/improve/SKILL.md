@@ -128,7 +128,7 @@ In both modes each fix is made with the files it imports and the files that impo
 #### completed
 
 - Present the improvement results.
-- Report the initial and final project scores and whether the project passed.
+- Report the results as described in Improvement Results.
 - List the changed files.
 - Do not request approval for changes that have already been applied.
 
@@ -236,7 +236,7 @@ In both modes each fix is made with the files it imports and the files that impo
 
 - Inspect the returned status and applied field.
 - Report successful application only when status is completed and applied is true.
-- On completed: report the initial and final project scores, whether the project passed, the changed files, the files that still fail, the backup path, and the report path.
+- On completed: report the SonarQube ratings before and after (initial_ratings, final_ratings), the initial and final project scores, how many issues were fixed, remain or are new (issue_changes), the changed files, the files still below the target score, the backup path, and a link to readable_report_path.
   - When saved_tests is not empty, name the test files that were added to the project, and suggest reviewing and committing them with the fix.
   - When saved_tests_note is set, explain it: the fixes were applied, but the generated tests were not kept.
 - On rolled_back: explain that the changes were applied, made the result worse, and were restored from backup.
@@ -254,13 +254,16 @@ Report the following information when available:
 
 - Project root and project key
 - Operation status
-- Initial and final project scores, threshold, and passed or failed status
+- A table with the project's SonarQube ratings (initial_ratings, final_ratings) and Refinery score, before and after. Name both scales and never combine them.
+- The target score (threshold), and how many issues were fixed, remain or are new (issue_changes)
 - Attempts, maximum attempts, and rollbacks
-- A table of files with initial score, final score, changed, test origin, and skipped reason
-- Files that still fail
+- A table of files with ratings and score before and after, changed, test origin, and skipped reason. Count the files that were clean from the start instead of listing them.
+- Files still below the target score, or with final_status needs_attention
 - Rejected candidates with reasons
-- Backup paths and report path
+- Backup paths, and a link to readable_report_path
 
+- While a change waits for approval, the "after" values are the current state, because nothing was written yet. Say so instead of presenting them as the result of the change.
+- Null ratings are unknown. Do not guess them.
 - Distinguish operation status, quality threshold status, and whether files were changed.
 - Do not claim that specific issues were resolved unless supported by the engine response.
 - Do not expose hash values or the raw review payload unless the user asks.

@@ -6,15 +6,18 @@ This module never modifies source files.
 import ast
 import logging
 import sys
+from pathlib import Path
 from file_manager import read_source_code, SourceEncodingError
 from progress import report_progress
 from project_scanner import discover_project_files, why_file_is_out_of_scope
 from dependency_graph import build_dependency_graph
 from scoring import score_file
+from report_details import add_file_details, add_project_details, render_report, STATUS_ORDER
 from reporting import (
     save_report,
     create_project_report,
-    save_project_report
+    save_project_report,
+    get_readable_path
 )
 from sonar import (
     run_sonar_scan,
@@ -22,6 +25,7 @@ from sonar import (
     get_sonar_issues,
     get_issue_file_path
 )
+from sonar_details import get_sonar_details
 
 logger = logging.getLogger(__name__)
 
@@ -96,11 +100,24 @@ def run_analysis(
         final_report["parse_error_reason"] = parse_error
         final_report["passed"] = False
 
-    save_report(
+    relative_path = Path(source_file_path).resolve().relative_to(Path(project_root).resolve()).as_posix()
+    details = get_sonar_details(
+        base_url, project_key, [issue["rule"] for issue in issues], config["api_timeout"]
+    )
+    final_report = {
+        **add_file_details(
+            final_report, issues, details, relative_path,
+            project_root, base_url, project_key, config["threshold"]
+        ),
+        "rules": details["rules"]
+    }
+
+    report_path = save_report(
         final_report,
         project_root,
         source_file_path,
-        config["report_dir"]
+        config["report_dir"],
+        render_report(relative_path, as_project_report(relative_path, final_report, details), config["severity_weights"])
     )
 
     logger.info(
@@ -110,7 +127,29 @@ def run_analysis(
         final_report["passed"]
     )
 
-    return final_report
+    return {
+        **final_report,
+        "report_path": report_path,
+        "readable_report_path": get_readable_path(report_path)
+    }
+
+def as_project_report(path, file_report, details):
+    """One file's report in the shape render_report reads."""
+
+    return {
+        "project_score": file_report["score"],
+        "status": file_report["status"],
+        "threshold": file_report["threshold"],
+        "file_count": 1,
+        "total_issues": file_report["total_issues"],
+        "severity_counts": file_report["severity_counts"],
+        "status_counts": {status: int(status == file_report["status"]) for status in STATUS_ORDER},
+        "sonar_ratings": file_report["sonar_ratings"],
+        "sonar_quality_gate": details["quality_gate"],
+        "effort_minutes": file_report["effort_minutes"],
+        "files": {path: file_report},
+        "rules": details["rules"]
+    }
 
 # ---------------------------------------------------------------------
 # Project analysis
@@ -245,10 +284,21 @@ def run_project_analysis(
         unscored_issue_count
     )
 
+    details = get_sonar_details(
+        base_url,
+        project_key,
+        [issue["rule"] for file_issues in issues_by_file.values() for issue in file_issues],
+        config["api_timeout"]
+    )
+    project_report = add_project_details(
+        project_report, issues_by_file, details, project_root, base_url, project_key
+    )
+
     report_path = save_project_report(
         project_report,
         project_root,
-        config["report_dir"]
+        config["report_dir"],
+        render_report(Path(project_root).name, project_report, config["severity_weights"])
     )
 
     logger.info(
@@ -262,4 +312,8 @@ def run_project_analysis(
 
     # The path is added after saving, so identical analyses keep
     # producing identical report files.
-    return {**project_report, "report_path": report_path}
+    return {
+        **project_report,
+        "report_path": report_path,
+        "readable_report_path": get_readable_path(report_path)
+    }
