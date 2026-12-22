@@ -98,7 +98,8 @@ def save_project_report(project_report, project_root, report_dir, readable=None)
     return write_report_file(
         target_dir,
         project_report,
-        project_report["project_score"],
+        # Without a score when a part of the project could not be analyzed.
+        "unknown" if project_report["project_score"] is None else project_report["project_score"],
         readable
     )
 

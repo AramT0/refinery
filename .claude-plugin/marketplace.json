@@ -1,6 +1,6 @@
 {
     "name": "aramt0",
-    "description": "Python code quality tools for Claude Code",
+    "description": "Code quality tools for Claude Code",
     "owner": {
         "name": "AramT0"
     },
@@ -8,10 +8,12 @@
         {
             "name": "refinery",
             "source": "./plugins/refinery",
-            "description": "Analyze Python code with SonarQube and improve it with Claude, checked by the project's tests in a Docker sandbox.",
+            "description": "Analyze Python, JavaScript and TypeScript code with SonarQube, and improve Python code with Claude, checked by the project's tests in a Docker sandbox.",
             "category": "development",
             "tags": [
                 "python",
+                "javascript",
+                "typescript",
                 "sonarqube",
                 "code-quality"
             ]

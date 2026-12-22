@@ -1,16 +1,16 @@
 ---
 name: analyze
-description: Analyze Python code quality using the refinery MCP server, for a single file or a whole project with its linked files. Use when the user requests code analysis, project or directory analysis, static analysis, quality scoring, dependency or import analysis, or SonarQube issue detection.
+description: Analyze Python, JavaScript and TypeScript code quality using the refinery MCP server, for a single file or a whole project with its linked files. Use when the user requests code analysis, project or directory analysis, static analysis, quality scoring, dependency or import analysis, or SonarQube issue detection.
 ---
 
 # Code Quality Analysis
 
 ## Objective
 
-Analyze Python code using the refinery MCP server and present the analysis results to the user. The server supports two modes:
+Analyze Python, JavaScript and TypeScript code using the refinery MCP server and present the analysis results to the user. The server supports two modes:
 
-- **File mode** analyzes a single Python source file with the analyze_code tool.
-- **Project mode** analyzes every Python file of a project together with the analyze_project tool, including how the files import each other.
+- **File mode** analyzes a single source file with the analyze_code tool.
+- **Project mode** analyzes every source file of a project together with the analyze_project tool, including how the Python files import each other.
 
 ## Rules
 
@@ -18,12 +18,12 @@ Analyze Python code using the refinery MCP server and present the analysis resul
 - Do not perform static analysis manually.
 - Do not modify the source code.
 - Do not call improve_code or improve_project.
-- Only analyze Python code.
+- Only analyze Python, JavaScript and TypeScript code.
 
 ## Mode Selection
 
 - Use project mode when the user asks about a project, a repository, a package, a directory or folder, "all files", or how files depend on each other.
-- Use file mode when the user names or clearly refers to one Python file.
+- Use file mode when the user names or clearly refers to one source file.
 - If the user names several specific files, use project mode and focus the output on those files.
 - If the request could mean either one file or the whole project, ask the user.
 - Do not run both modes for one request unless the user asks for both.
@@ -33,10 +33,10 @@ Analyze Python code using the refinery MCP server and present the analysis resul
 - Accept absolute paths, relative paths, file names, and natural language references.
 - Search within the current project when the file path is incomplete.
 - Verify that the source file exists.
-- Verify that the source file has a .py extension.
+- Verify that the source file has one of these extensions: .py, .js, .jsx, .mjs, .cjs, .ts, .tsx, .mts, .cts.
 - If multiple files match the request, ask the user to select one.
 - If no matching file is found, ask the user to provide a valid file path.
-- If the requested file is not a Python file, explain that it is unsupported.
+- If the requested file has another extension, explain that it is unsupported.
 - Do not guess when the source file is ambiguous.
 - Analyze only one source file per request.
 - Resolve the selected source file to an absolute path.
@@ -44,7 +44,7 @@ Analyze Python code using the refinery MCP server and present the analysis resul
 ## Project Root Resolution
 
 - Prefer the project root explicitly provided by the user.
-- Otherwise, use the nearest directory, starting from the requested code and moving up, that contains a project marker: pyproject.toml, setup.py, setup.cfg, or sonar-project.properties.
+- Otherwise, use the nearest directory, starting from the requested code and moving up, that contains a project marker: pyproject.toml, setup.py, setup.cfg, package.json, or sonar-project.properties. When the user asks about a whole repository with several languages, use the folder that holds all of them.
 - Use the Git repository root only when no such marker is found. A repository can hold several projects, so its root is not always the project root.
 - If no project markers are found, use the current working directory only if it contains the source file (file mode) or the requested code (project mode) and represents the project.
 - If multiple project roots are plausible, ask the user to select one.
@@ -77,7 +77,7 @@ Analyze Python code using the refinery MCP server and present the analysis resul
 
 - Use the analyze_code tool from the refinery MCP server.
 - Pass the following required arguments:
-  - source_file_path: Absolute path of the selected Python source file.
+  - source_file_path: Absolute path of the selected source file.
   - project_root: Absolute path of the project root directory.
   - project_key: Validated SonarQube project key.
 
@@ -87,7 +87,7 @@ Analyze Python code using the refinery MCP server and present the analysis resul
 - Pass the following required arguments:
   - project_root: Absolute path of the project root directory.
   - project_key: Validated SonarQube project key.
-- The engine discovers the project's Python files itself. Do not list or pass files.
+- The engine discovers the project's files itself. Do not list or pass files.
 
 ### Both modes
 
@@ -129,10 +129,19 @@ Present a detailed report, not a verdict. Do not say that the project or a file 
 - Always show them side by side and name each one. Never combine them into one number and never convert one into the other.
 - When sonar_ratings is null, write that SonarQube did not provide ratings, and give the reason and the fix from sonar_ratings_problem. For a file with parse_error, write that it could not be checked. Do not guess a rating.
 
+### Languages
+
+- When languages has more than one entry, show a table with each language's files, issues, score and status after the overview.
+- When complete is false, project_score is null because files are missing. Say so in the summary, name the missing files and the reason (languages.<name>.not_analyzed: file_count is the total, files can be cut), and do not calculate or estimate a project score yourself.
+- When coverage_problem is set, say that the JavaScript and TypeScript scores are not confirmed, and give the reason.
+- imports, imported_by and tests are null for JavaScript and TypeScript files: only Python's links are known. Do not say that these files have no tests.
+- Only Python files can be improved. Do not offer to improve the others with the improve skill.
+
 ### Status
 
 - needs_attention: a rating below A, a BLOCKER or HIGH issue, or a syntax error. status_reasons says which.
 - can_improve: every rating is A, but the score is below the target.
+- incomplete (project or language only): not every file could be analyzed, and nothing urgent was found in the rest.
 - clean: every rating is A and the score reaches the target. It can still have small issues; mention them when there are any.
 - A file can be rated A / A / A and still need attention, because SonarQube's maintainability rating compares the estimated fix time with the file's size. Explain this when it happens.
 

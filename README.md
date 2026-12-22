@@ -1,13 +1,13 @@
 # Refinery
 
-Code quality for Claude Code: an MCP server and two Claude Code Skills that analyze Python code with SonarQube and improve it with Claude, without breaking it.
+Code quality for Claude Code: an MCP server and two Claude Code Skills that analyze Python, JavaScript and TypeScript code with SonarQube, and improve Python code with Claude, without breaking it.
 
 - **Analyze** a single file, or a whole project with the import links between its files.
-- **Improve** failing code. Each fix is checked by running the project's tests in an isolated Docker sandbox and by re-analyzing it. A fix is kept only if the tests pass and the result gets better.
+- **Improve** failing Python code. Each fix is checked by running the project's tests in an isolated Docker sandbox and by re-analyzing it. A fix is kept only if the tests pass and the result gets better.
 - **All or nothing.** In a project, all changes of one attempt are applied together or not at all. Every change is backed up, and changes that make the result worse are rolled back automatically.
 - **You stay in control.** When a change can only be checked with tests that the engine wrote itself, nothing is written until you review and approve the change set. Every applied change can be undone with `restore_backup`.
 
-> Status: 3.6.1. Developed on Windows 11, where 3.6.0 was tested end to end. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
+> Status: 4.0.0. Developed on Windows 11, where 3.6.0 was tested end to end. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
 
 ## How it works
 
@@ -19,7 +19,7 @@ Claude Code ──► Skill (analyze / improve) ──► refinery MCP server
             SonarQube (issues)       Claude CLI (fixes, tests)     Docker sandbox (pytest)
 ```
 
-1. **Scan.** The engine finds the project's Python source and test files and builds a dependency graph with Python's `ast` module: imports, dependents, tests per module, cycles.
+1. **Scan.** The engine finds the project's Python, JavaScript and TypeScript source and test files. For Python it also builds a dependency graph with the `ast` module: imports, dependents, tests per module, cycles.
 2. **Score.** SonarQube reports issues. Each file starts at 100 and loses points per issue: BLOCKER 20, HIGH 10, MEDIUM 5, LOW 2, INFO 0. The project score is the mean of the file scores, rounded down. The report shows this score next to SonarQube's own A to E ratings (see [The report](#the-report)). Improvement runs work on files below the target score (default 96).
 3. **Improve.** For each failing file, Claude gets the file, its issues, and the files it imports and is imported by. It answers with only the lines it changes, and the engine builds the whole new file from them, so every later check sees the complete file. Proposals that cannot be applied, break syntax or remove names other files use are rejected.
 4. **Verify.** The project's tests run in a Docker container with no network, a read-only file system, and no Linux capabilities. They run first on the current code (baseline), then with each proposal, then with all accepted proposals together.
@@ -161,6 +161,21 @@ BLOCKER and HIGH issues count on their own because the ratings can hide them: So
 
 For each issue the report has the code line, the rule and why it matters, SonarQube's estimated fix time and a link to the issue. It also has each file's size, complexity and duplication, and SonarQube's quality gate, which by default judges new code only. If SonarQube does not return some of these details, the report leaves them out and the analysis still succeeds.
 
+### Languages
+
+| Language | Files | Analyze | Improve |
+|---|---|---|---|
+| Python | `.py` | Yes | Yes |
+| JavaScript | `.js` `.jsx` `.mjs` `.cjs` | Yes | Not yet |
+| TypeScript | `.ts` `.tsx` `.mts` `.cts` | Yes | Not yet |
+
+In a project with several languages, the report has a score per language and one for the whole project, which is the average of all file scores. **When a file could not be analyzed, the project has no overall score** and gets the status Incomplete (`incomplete`); the report lists the missing files and why. An average over the rest could look better than the project is.
+
+- **Tests** are files named `*.test.*`, `*.spec.*` or `*.cy.*`, and everything in a `test`, `tests`, `__tests__` or `__mocks__` folder. They are not scored.
+- **Skipped** are `node_modules`, build output (`dist`, `build`, `out`, `coverage`), minified files (`*.min.js`) and type declarations (`*.d.ts`).
+- SonarQube sees only the source files, without installed packages and `tsconfig.json`. Rules that need the types of a package can therefore find less.
+- An improvement run scans only the Python files, so on the SonarQube website the project shows only those until you analyze it again.
+
 ### Result statuses
 
 | Status | Meaning |
@@ -227,7 +242,7 @@ All layers together are checked when a tool runs: a threshold from 1 to 100, a w
 | `severity_weights` | 20 / 10 / 5 / 2 / 0 | Points lost per issue severity |
 | `max_attempts` | 3 | Improvement attempts per run |
 | `max_files_per_run` | 10 | Failing files improved per attempt |
-| `max_project_files` | 200 | Larger projects are refused (excluded files do not count) |
+| `max_project_files` | 200 | Limit per language. More Python files are refused; more JavaScript or TypeScript files are left out of the analysis, which the report says (excluded files do not count) |
 | `exclude` | [] | Source files that are not scored or changed, as glob patterns on project-relative paths |
 | `max_file_size_kb` | 512 | Larger files are not improved |
 | `max_context_chars` | 8000 | Size of the linked-file context sent to Claude |
@@ -272,7 +287,7 @@ Example `config.json` in the plugin's data folder:
 This tool runs AI-written code and changes your files. It limits the risk as follows:
 
 - **Sandboxed tests.** Tests run in Docker with `--network none`, a read-only file system, all capabilities dropped, a non-root user, and memory, CPU, process and time limits. Only the dependency image build has network access, and it only installs the packages the project declares.
-- **Isolated scanner.** The SonarQube scanner runs on a temporary copy that holds only the Python files, so project files cannot change scanner settings. The token is only sent to the configured SonarQube server.
+- **Isolated scanner.** The SonarQube scanner runs on a temporary copy that holds only the source files, so project files cannot change scanner settings. The token is only sent to the configured SonarQube server.
 - **Isolated inner Claude.** The inner Claude call has no tools, no MCP servers and no slash commands. It gets its prompt on stdin and runs in an empty temporary folder.
 - **Path checks.** Paths are checked to stay inside the project root, and the payloads of the `apply_*` tools are treated as untrusted input.
 - **Review ids.** An approval only applies the exact proposal that was reviewed.
@@ -322,8 +337,8 @@ Logs go to stderr. In Claude Code they are in the MCP server log (`claude --debu
 
 - **End-to-end tested on Windows 10 and 11 only.** The unit tests last ran on Linux and macOS for 3.6.0 (the workflow in `.github/workflows/tests.yml` is started by hand), and full runs with SonarQube, Docker and Claude on Linux and macOS have not been done yet.
 - **Tests that need services** (databases, network) cannot pass in the sandbox, because it has no network.
-- **Python source files only.**
-- **Projects up to 200 Python files by default.**
+- **Only Python can be improved.** JavaScript and TypeScript can be analyzed, without the import links between their files.
+- **Up to 200 files per language by default.**
 - **Class members are protected by name.** If another file uses a method called `total` on any object, no fix may remove or change a `total` method in a module that other files import. Some harmless changes are rejected because of this.
 - **Dynamic imports are not followed.** `importlib.import_module` and `__import__` calls are reported but not resolved.
 
@@ -347,7 +362,7 @@ The scripts in `tests/integration/` run against the real SonarQube, Claude CLI a
 git checkout -- examples/shop-project
 ```
 
-How the engine is designed, and why, is described in [docs/DESIGN.md](docs/DESIGN.md). A proposal for supporting other languages is in [docs/MULTI_LANGUAGE.md](docs/MULTI_LANGUAGE.md).
+How the engine is designed, and why, is described in [docs/DESIGN.md](docs/DESIGN.md). The plan for supporting other languages is in [docs/MULTI_LANGUAGE.md](docs/MULTI_LANGUAGE.md).
 
 ### Repository layout
 
@@ -368,6 +383,7 @@ plugins/refinery/                 The plugin: everything a user installs
     pending_reviews.py            Proposals waiting for approval
     backups.py                    Listing and restoring backups
     project_scanner.py            Finding source and test files
+    languages.py                  Finding JavaScript and TypeScript files (analysis only)
     dependency_graph.py           Imports, dependents, tests, cycles, public API
     sonar.py                      SonarQube scanner and API
     scoring.py / reporting.py     Scores and reports
@@ -385,8 +401,9 @@ plugins/refinery/                 The plugin: everything a user installs
 tests/                            Unit tests (pytest)
   integration/                    Scripts that use the real SonarQube, Claude CLI and Docker
 examples/shop-project/            Sample project with known issues, used by the integration scripts
+examples/shop-project-js/         The same for JavaScript and TypeScript
 docs/DESIGN.md                    Design notes
-docs/MULTI_LANGUAGE.md            Proposal: support for other languages
+docs/MULTI_LANGUAGE.md            Plan: support for other languages
 compose.yaml                      SonarQube + PostgreSQL (lasting setup)
 .github/workflows/tests.yml       Unit tests on Windows, Linux and macOS
 ```

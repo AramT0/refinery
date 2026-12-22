@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.0.0 (2026-12-22)
+
+Refinery analyzes JavaScript and TypeScript. Improvements still work on Python only. No settings or tool arguments changed.
+
+### Added
+- **JavaScript and TypeScript analysis.** `analyze_project` and `analyze_code` also analyze `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `.cts` files, with the same report. Tests, `node_modules`, build output, minified files and type declarations are not scored.
+- **A score per language** (`languages`) in projects with several.
+- **Missing files are named.** When SonarQube could not analyze a file, for example because of a syntax error, the report says which and why (`not_analyzed`).
+
+### Changed
+- **`project_score` of `analyze_project` can be `null`:** it is only given when every source file was analyzed (`complete`). The status is then `incomplete`, unless a file needs attention.
+- **The score of a Python project that also holds JavaScript or TypeScript changes,** because those files now count. The score of the Python part alone is in `languages.python`.
+- `max_project_files` counts per language. Too many JavaScript or TypeScript files do not stop the analysis of the others.
+
 ## 3.6.1 (2026-12-22)
 
 Refinery now says so when the SonarQube token cannot read the ratings. No settings or tool arguments changed.

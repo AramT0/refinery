@@ -107,10 +107,10 @@ def analyze_code(
     ctx: Context | None = None
 ) -> dict:
     """
-    Analyze a Python source file using SonarQube.
+    Analyze a Python, JavaScript or TypeScript source file using SonarQube.
 
     Args:
-        source_file_path: Absolute path to the Python source file.
+        source_file_path: Absolute path to the source file.
         project_key: SonarQube project identifier.
         project_root: Absolute path to the project directory.
     """
@@ -126,7 +126,8 @@ def analyze_code(
 
     source_path = validate_file_path(
         source_file_path,
-        root_path
+        root_path,
+        analyze_only=True
     )
 
     properties = get_sonar_properties()
@@ -153,6 +154,7 @@ def improve_code(
 ) -> dict:
     """
     Improve one Python source file of a project using SonarQube and LLM.
+    JavaScript and TypeScript files can only be analyzed.
 
     Runs the improve_project workflow on this file only: the project's
     full test suite must pass, and tests are generated when no project
@@ -197,10 +199,12 @@ def analyze_project(
     ctx: Context | None = None
 ) -> dict:
     """
-    Analyze all Python files of a project as one connected codebase.
+    Analyze all Python, JavaScript and TypeScript files of a project.
 
     Discovers source and test files, builds the import dependency graph
-    and analyzes every source file with SonarQube in a single run.
+    (Python only) and analyzes every source file with SonarQube in a
+    single run. languages holds a score per language and the files that
+    could not be analyzed; project_score is then null.
     Returns SonarQube's A to E ratings next to the engine's 0 to 100
     score for the project and per file, each file's status, the details
     of every issue, the files each file imports and is imported by, and
@@ -230,7 +234,8 @@ def analyze_project(
         str(root_path),
         project_key,
         properties,
-        config
+        config,
+        include_scripts=True
     )
 
 
@@ -244,6 +249,7 @@ def improve_project(
 ) -> dict:
     """
     Improve all failing Python files of a project as one connected codebase.
+    JavaScript and TypeScript files are left alone; they can only be analyzed.
 
     Files are fixed by the LLM with context about the files they import
     and the names other files use from them. Candidates that remove or
