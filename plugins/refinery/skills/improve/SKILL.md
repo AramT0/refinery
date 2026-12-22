@@ -200,7 +200,8 @@ In both modes each fix is made with the files it imports and the files that impo
 - Report engine errors accurately.
 - If the status is missing or unrecognized, explain that the result cannot be interpreted reliably.
 - Do not assume that an unknown status represents success.
-- Do not assume that a failed operation left the project unchanged.
+- Do not assume that a failed operation left the project unchanged. When the error names files that were already changed, tell the user which ones, and that the named backups undo them.
+- A run that the user stopped ends at its next step. Changes that earlier attempts applied stay; list_backups shows them.
 - Do not automatically retry the operation.
 
 ### User Approval (both modes)

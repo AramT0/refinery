@@ -29,11 +29,15 @@ def report_progress(message):
     reporter = _reporter.get()
 
     if reporter is not None:
+        # Between two steps is a safe moment to stop: a step that writes
+        # files undoes them when it is interrupted.
+        reporter.check_cancelled()
         reporter.send(message)
 
 class ProgressReporter:
-    def __init__(self, send_function):
+    def __init__(self, send_function, check_cancelled):
         self.send_function = send_function
+        self.check_cancelled = check_cancelled
         self.lock = threading.Lock()
         self.step = 0
         self.last_message = "Started."
@@ -56,10 +60,14 @@ class ProgressReporter:
         self.send(f"{self.last_message} (still working, {minutes} min elapsed)")
 
 @contextmanager
-def progress_reporter(send_function, heartbeat_seconds=HEARTBEAT_SECONDS):
-    """send_function(step, message) delivers one progress notification."""
+def progress_reporter(send_function, heartbeat_seconds=HEARTBEAT_SECONDS, check_cancelled=lambda: None):
+    """
+    send_function(step, message) delivers one progress notification.
+    check_cancelled raises when the user stopped the tool call; it is
+    called at every step, in the thread that reports it.
+    """
 
-    reporter = ProgressReporter(send_function)
+    reporter = ProgressReporter(send_function, check_cancelled)
     token = _reporter.set(reporter)
     stopped = threading.Event()
 

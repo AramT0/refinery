@@ -4,6 +4,7 @@ improve_code runs the same workflow for a single file of the project.
 """
 
 import logging
+from pathlib import Path
 from core.config import get_config
 from core.parallel import run_parallel
 from core.progress import report_progress
@@ -169,6 +170,39 @@ class ImprovementRun:
     def improve(self):
         """Returns the result of the whole run (see create_project_result)."""
 
+        try:
+            return self.run_attempts()
+        except Exception as error:
+            message = self.describe_changes_so_far()
+
+            if message is None:
+                raise
+
+            # Other errors are bugs; their details are only for the log.
+            is_for_user = isinstance(error, (RuntimeError, ValueError, OSError))
+            reason = str(error) if is_for_user else f"Unexpected error ({type(error).__name__})."
+
+            raise RuntimeError(f"{reason}\n{message}") from error
+
+    def describe_changes_so_far(self):
+        """What a run that fails now leaves behind, or None when no file is changed."""
+
+        if not self.details["backup_paths"]:
+            return None
+
+        changed_files = find_changed_files(self.project_root, self.start_manifest)
+
+        if not changed_files:
+            return None
+
+        backups = [Path(path).name for path in reversed(self.details["backup_paths"])]
+
+        return (
+            f"The run stopped, but these files were already changed and stay changed: {', '.join(changed_files)}. "
+            f"To undo that, restore these backups in this order: {', '.join(backups)}."
+        )
+
+    def run_attempts(self):
         while not self.is_done() and self.details["attempt"] < self.config["max_attempts"]:
             result = self.run_attempt()
 

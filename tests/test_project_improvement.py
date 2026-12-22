@@ -1191,3 +1191,54 @@ def test_tools_recover_before_they_run(tmp_path):
 
     mock_analysis.assert_called_once()
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+
+# ---------------------------------------------------------------------
+# A run that fails after it already changed files
+# ---------------------------------------------------------------------
+
+ONE_FILE_PER_ATTEMPT = {**CONFIG, "max_files_per_run": 1}
+CART_DONE_SCORES = {**TESTED_INITIAL_SCORES, "shop/cart.py": 100}
+
+def run_until_second_attempt_fails(tmp_path, error, second_answer, after_first_change):
+    with pytest.raises(type(error)) as raised:
+        run_improve_project(
+            tmp_path,
+            [CART_FIXED, second_answer],
+            [create_report(TESTED_INITIAL_SCORES), *after_first_change],
+            tests_pass=[True, True, error],
+            config=ONE_FILE_PER_ATTEMPT
+        )
+
+    return str(raised.value)
+
+def test_failed_run_names_the_changes_it_already_made(tmp_path):
+    message = run_until_second_attempt_fails(
+        tmp_path, RuntimeError("Docker stopped"), PRICING_FIXED, [create_report(CART_DONE_SCORES)]
+    )
+    backup, = (tmp_path / "project/.refinery/backups").iterdir()
+
+    assert "Docker stopped" in message
+    assert "shop/cart.py" in message
+    assert backup.name in message
+    assert (tmp_path / "project/shop/cart.py").read_text(encoding="utf-8") == CART_FIXED
+
+def test_failed_run_without_changes_keeps_its_message(tmp_path):
+    # The first change made the score worse and was undone.
+    message = run_until_second_attempt_fails(
+        tmp_path, RuntimeError("Docker stopped"), CART_FIXED,
+        [create_report(CART_DONE_SCORES, penalty=999), create_report(TESTED_INITIAL_SCORES)]
+    )
+
+    assert message == "Docker stopped"
+
+def test_unexpected_error_after_a_change_keeps_its_details_private(tmp_path):
+    with pytest.raises(RuntimeError, match="shop/cart.py") as raised:
+        run_improve_project(
+            tmp_path,
+            [CART_FIXED, PRICING_FIXED],
+            [create_report(TESTED_INITIAL_SCORES), create_report(CART_DONE_SCORES)],
+            tests_pass=[True, True, KeyError("internal detail")],
+            config=ONE_FILE_PER_ATTEMPT
+        )
+
+    assert "internal detail" not in str(raised.value)

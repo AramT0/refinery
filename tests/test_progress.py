@@ -65,3 +65,15 @@ def test_parallel_error_raised():
 
     with pytest.raises(ValueError, match="two"):
         run_parallel(fail_on_two, [1, 2, 3], max_workers=3)
+
+def test_heartbeat_never_checks_for_a_cancelled_call():
+    # The check works only in the tool's own thread, not in the heartbeat's.
+    threads = []
+
+    with progress_reporter(
+        lambda step, message: None, heartbeat_seconds=0.02, check_cancelled=lambda: threads.append(threading.current_thread())
+    ):
+        report_progress("Waiting for Claude.")
+        time.sleep(0.1)
+
+    assert threads == [threading.current_thread()]
