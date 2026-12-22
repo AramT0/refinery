@@ -225,3 +225,18 @@ def test_the_users_hooks_do_not_run(tmp_path):
         arguments = json.loads(call_llm("prompt", 30))
 
     assert json.loads(arguments[arguments.index("--settings") + 1]) == {"disableAllHooks": True}
+
+def test_issues_are_listed_briefly():
+    issues = [
+        {"rule": "python:S1481", "message": "Remove\n  this variable.", "line": 5, "status": "OPEN",
+         "impacts": [{"severity": "LOW"}], "url": "http://x", "effort_minutes": 5},
+        {"rule": "python:S104", "message": "Too many lines.", "line": None}
+    ]
+    prompt = create_project_fix_prompt("calc.py", "x = 1\n", issues, "none")
+
+    assert (
+        "<quality_report>\n"
+        "- line 5, python:S1481: Remove this variable.\n"
+        "- whole file, python:S104: Too many lines.\n"
+        "</quality_report>"
+    ) in prompt

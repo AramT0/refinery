@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Fewer wasted Claude requests, measured on real projects.
+
+### Changed
+- Claude gets the issues of a file as a short list, without severity and status. The fixes stayed the same in tests, with about 7% fewer input tokens.
+
+### Fixed
+- **A good fix is no longer thrown away because Claude shortened a line next to it.** When that line does not change and only one place in the file fits, Refinery completes it from the file. Before, all fixes of that file were refused and asked for again.
+
 ## 4.6.1 (2026-12-22)
 
 The fixes of an audit of 4.6.0.

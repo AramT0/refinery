@@ -13,13 +13,6 @@ from workflows.fix_checks import check_candidate, find_removed_comments
 
 logger = logging.getLogger(__name__)
 
-# The parts of an issue Claude needs to fix it. The rest of the report's
-# details (links, estimated times) is for people.
-PROMPT_ISSUE_FIELDS = ("rule", "message", "line", "status", "impacts")
-
-def get_prompt_issues(issues):
-    return [{name: issue[name] for name in PROMPT_ISSUE_FIELDS if name in issue} for issue in issues]
-
 def build_file_context(project_root, relative_path, graph, max_chars):
     """Describes a file's place in the project for the LLM prompt (see FixChecker.describe_context)."""
 
@@ -59,7 +52,7 @@ def create_candidate(project_root, path, report, graph, config, assistant, feedb
     prompt = create_project_fix_prompt(
         path,
         source_code,
-        get_prompt_issues(report["files"][path]["issues"]),
+        report["files"][path]["issues"],
         context,
         feedback,
         language.fix_checker.empty_values,
