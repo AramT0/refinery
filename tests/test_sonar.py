@@ -256,20 +256,19 @@ def test_scan_stops_when_sonarqube_unreachable(project):
 
     mock_run.assert_not_called()
 
-def test_scan_lock_released_after_scan(project, data_dir):
+def test_scan_lock_released_after_scan(project, monkeypatch):
+    monkeypatch.setattr("services.sonarqube.SCAN_TIMEOUT", 0)
+
+    run_scan(project, ["shop/cart.py"])
     run_scan(project, ["shop/cart.py"])
 
-    assert not list(data_dir.rglob("scan.lock"))
+def test_scan_waits_for_a_running_scan(project, monkeypatch):
+    from services.sonarqube import scan_lock
 
-def test_scan_waits_for_a_running_scan(project, data_dir, monkeypatch):
-    # Another engine process is scanning: the lock holds a live pid.
-    lock_path = data_dir / "scannerwork" / "scan.lock"
-    lock_path.parent.mkdir(parents=True)
-    lock_path.write_text("12345", encoding="utf-8")
-    monkeypatch.setattr("bootstrap.is_process_running", lambda pid: True)
     monkeypatch.setattr("services.sonarqube.SCAN_TIMEOUT", 0)
 
     with (
+        scan_lock(),
         patch("services.sonarqube.sonar_get"),
         patch("services.sonarqube.subprocess.run") as mock_run,
         pytest.raises(SetupError, match="another SonarQube scan"),
@@ -277,7 +276,6 @@ def test_scan_waits_for_a_running_scan(project, data_dir, monkeypatch):
         run_sonar_scan(["shop/cart.py"], "shop", str(project), "http://localhost:9000")
 
     mock_run.assert_not_called()
-    assert lock_path.read_text(encoding="utf-8") == "12345"
 
 
 # ---------------------------------------------------------------------
@@ -404,3 +402,68 @@ def test_sonarqube_scans_waits_and_reads_the_issues():
     wait.assert_called_once_with("task", 60, 10, 2)
     issues.assert_called_once_with("http://sonar", "shop", 10)
     details.assert_called_once_with("http://sonar", "shop", ["python:S1"], 10)
+
+def test_slow_analysis_names_the_setting_to_raise():
+    from services.sonarqube import wait_for_analysis
+
+    pending = MagicMock(**{"json.return_value": {"task": {"status": "PENDING"}}})
+
+    with (
+        patch("services.sonarqube.sonar_get", return_value=pending),
+        patch("services.sonarqube.time.sleep"),
+        pytest.raises(TimeoutError, match="0.01 seconds.*max_wait_time")
+    ):
+        wait_for_analysis("task", 0.01, 10, 0)
+
+def test_default_wait_fits_large_projects():
+    from core.config import get_default_config
+
+    assert get_default_config()["max_wait_time"] == 300
+
+def test_runs_with_the_same_key_get_their_own_results(data_dir):
+    # SonarQube keeps one result per project key, whichever folder it came from.
+    import threading
+    import time
+    from services.sonarqube import SonarQube
+
+    server = {}
+    results = {}
+    start = threading.Barrier(2)
+
+    def scan(sources, project_key, project_root, *args):
+        server["latest"] = project_root
+        return "task"
+
+    def run(folder):
+        sonar = SonarQube("http://sonar", 60, 10, 2)
+        start.wait()
+
+        with sonar.keep_results("shop"):
+            issues = sonar.find_issues(folder, "shop", ["a.py"])
+            results[folder] = (issues, sonar.get_details("shop", []))
+
+    with (
+        patch("services.sonarqube.run_sonar_scan", side_effect=scan),
+        patch("services.sonarqube.wait_for_analysis", side_effect=lambda *args: time.sleep(0.2)),
+        patch("services.sonarqube.get_sonar_issues", side_effect=lambda *args: server["latest"]),
+        patch("services.sonarqube.get_sonar_details", side_effect=lambda *args: server["latest"])
+    ):
+        threads = [threading.Thread(target=run, args=(folder,)) for folder in ("A", "B")]
+
+        for thread in threads:
+            thread.start()
+
+        for thread in threads:
+            thread.join()
+
+    assert results == {"A": ("A", "A"), "B": ("B", "B")}
+
+def test_other_keys_do_not_wait(data_dir, monkeypatch):
+    from services.sonarqube import SonarQube
+
+    monkeypatch.setattr("services.sonarqube.SCAN_TIMEOUT", 0)
+    sonar = SonarQube("http://sonar", 0, 10, 2)
+
+    with sonar.keep_results("shop"), sonar.keep_results("other"):
+        with pytest.raises(SetupError, match="same project key"), sonar.keep_results("shop"):
+            pass

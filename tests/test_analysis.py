@@ -202,3 +202,35 @@ def test_single_file_that_cannot_be_decoded_fails(tmp_path):
 
     assert report["passed"] is False
     assert report["parse_error"] is True
+
+@pytest.mark.parametrize("single_file", [True, False])
+def test_results_are_read_before_another_run_can_replace_them(tmp_path, single_file):
+    from contextlib import contextmanager
+    from workflows.analyze import run_analysis
+
+    project_root = tmp_path / "project"
+    create_shop_project(project_root)
+    sonar = fake_sonar()
+    details = sonar.get_details.return_value
+    kept = []
+    calls = []
+
+    @contextmanager
+    def keep_results(project_key):
+        kept.append(project_key)
+        yield
+        kept.clear()
+
+    def record(name, result):
+        return lambda *args, **kwargs: calls.append((name, list(kept))) or result
+
+    sonar.keep_results.side_effect = keep_results
+    sonar.find_issues.side_effect = record("issues", [])
+    sonar.get_details.side_effect = record("details", details)
+
+    if single_file:
+        run_analysis(str(project_root / "shop/cart.py"), "shop", str(project_root), sonar, CONFIG)
+    else:
+        run_project_analysis(str(project_root), "shop", sonar, CONFIG)
+
+    assert calls == [("issues", ["shop"]), ("details", ["shop"])]

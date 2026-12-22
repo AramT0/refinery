@@ -71,8 +71,8 @@ def encode_source_code(source_code, encoding, file_path):
             f"The new code has characters that {encoding} cannot store: {file_path}"
         ) from error
 
-def write_source_code(source_file_path, source_code, encoding=None):
-    encoding = encoding or choose_encoding(source_code, source_file_path)
+def write_source_code(source_file_path, source_code):
+    encoding = choose_encoding(source_code, source_file_path)
 
     # Encoded before the file is opened, so an encoding error never
     # leaves an empty file behind.
@@ -165,13 +165,11 @@ def calculate_file_hash(file_path):
 
     return hashlib.sha256(Path(file_path).read_bytes()).hexdigest()
 
-def create_backup_set(project_root, relative_paths, score=None, created=None):
+def create_backup_set(project_root, relative_paths, score=None):
     """
     Copies all given project files into one backup set:
     <project>/.refinery/backups/score_<n>.<timestamp>/
     The set contains a manifest.json, so it can be restored as a whole.
-    created: {relative_path: raw hash} of files the coming change will
-    create; see record_created_files.
     """
 
     score_label = score if score is not None else "unknown"
@@ -204,7 +202,8 @@ def create_backup_set(project_root, relative_paths, score=None, created=None):
         "score": score,
         "files": manifest,
         "raw_hashes": raw_hashes,
-        "created": dict(created or {})
+        # Filled in by record_created_files.
+        "created": {}
     })
 
     logger.info(
@@ -267,10 +266,11 @@ def write_bytes_atomically(file_path, data):
         if temporary_path.exists():
             temporary_path.unlink()
 
-def replace_file(file_path, content=None, source_path=None):
+def replace_file(file_path, source_path):
     """
-    Writes a file through a temporary file and os.replace, so a failure
-    while writing never leaves a half-written source file behind.
+    Replaces a file with a copy of source_path, through a temporary file
+    and os.replace, so a failure while writing never leaves a half-written
+    source file behind.
     """
 
     # A unique name never collides with an existing user file.
@@ -279,20 +279,7 @@ def replace_file(file_path, content=None, source_path=None):
     )
 
     try:
-        if source_path is not None:
-            shutil.copy2(source_path, temporary_path)
-        else:
-            write_source_code(
-                temporary_path,
-                content,
-                choose_encoding(content, file_path)
-            )
-
-            # Keeps permissions such as the executable bit of a script.
-            # (On Windows the mode is only the read-only flag.)
-            if os.name != "nt" and file_path.exists():
-                shutil.copymode(file_path, temporary_path)
-
+        shutil.copy2(source_path, temporary_path)
         os.replace(temporary_path, file_path)
     finally:
         if temporary_path.exists():
@@ -407,7 +394,7 @@ def restore_backup_set(backup_set_path, project_root, expected_current=None):
             file_path = resolve_project_path(project_root, relative_path)
             file_path.parent.mkdir(parents=True, exist_ok=True)
             touched.append(relative_path)
-            replace_file(file_path, source_path=resolve_project_path(backup_path, relative_path))
+            replace_file(file_path, resolve_project_path(backup_path, relative_path))
 
         for relative_path in to_remove:
             touched.append(relative_path)
@@ -524,17 +511,6 @@ def write_prepared_files(project_root, prepared, expected_hashes=None, written=N
     logger.info("Project files written: %s", sorted(written))
 
     return written
-
-def write_project_files(project_root, contents, expected_hashes=None, written=None):
-    """
-    Replaces several existing project files. contents: {relative_path: code}.
-    Callers must create a backup set first and restore it on failure.
-    Returns {relative_path: raw hash} of what was written.
-    """
-
-    prepared = prepare_project_files(project_root, contents, expected_hashes)
-
-    return write_prepared_files(project_root, prepared, expected_hashes, written)
 
 # ---------------------------------------------------------------------
 # A change that is being written (TX-10)

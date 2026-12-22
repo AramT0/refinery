@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from core.config import SetupError
 from core.services import Containers
-from services.sandbox import EXIT_CODES, TestRun
+from services.sandbox import CRASHED, EXIT_CODES, OUT_OF_MEMORY, TestRun
 
 logger = logging.getLogger(__name__)
 
@@ -85,15 +85,15 @@ def ensure_docker():
 
 def execute_container(command, container_name, test_timeout, sandbox_config, tag, read_output):
     """
-    Runs the test container and returns a TestRun (exit_code None on a
-    timeout). read_output(exit_code, output, tag) makes it from the output. Infrastructure errors (e.g. Docker is not running, or the
+    Runs the test container and returns a TestRun (exit_code None when the
+    tests did not finish). read_output(exit_code, output, tag) makes it from the output. Infrastructure errors (e.g. Docker is not running, or the
     container could not be removed) raise RuntimeError.
     """
 
     logger.debug("Sandbox container name: %s", container_name)
 
     try:
-        run = run_container(command, test_timeout, tag, read_output)
+        run = run_container(command, test_timeout, sandbox_config, tag, read_output)
     except BaseException:
         # The run's own error is the one to report; a cleanup problem on
         # top of it is only logged.
@@ -109,7 +109,7 @@ def execute_container(command, container_name, test_timeout, sandbox_config, tag
 
     return run
 
-def run_container(command, test_timeout, tag, read_output):
+def run_container(command, test_timeout, sandbox_config, tag, read_output):
     try:
         result = subprocess.run(
             command,
@@ -124,6 +124,15 @@ def run_container(command, test_timeout, tag, read_output):
 
     logger.debug("Sandbox return code: %s", result.returncode)
     logger.debug("Sandbox output:\n%s", result.stdout)
+
+    if result.returncode == OUT_OF_MEMORY:
+        return TestRun(None, (
+            f"The tests were stopped, most likely because they need more than {sandbox_config['memory']} of memory "
+            "(a memory setting under sandbox in your config.json)."
+        ))
+
+    if result.returncode == CRASHED:
+        return TestRun(None, "The test process crashed (segmentation fault).")
 
     if result.returncode not in EXIT_CODES:
         raise RuntimeError(

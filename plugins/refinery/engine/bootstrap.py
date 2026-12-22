@@ -23,7 +23,13 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 MINIMUM_PYTHON = (3, 12)
 ENGINE_ROOT = Path(__file__).resolve().parent
@@ -124,73 +130,57 @@ def find_venv_problem(venv):
 
     return None
 
-def is_process_running(pid):
-    if pid == os.getpid():
-        return True
-
-    if sys.platform == "win32":
-        # os.kill(pid, 0) would terminate the process on Windows.
-        import ctypes
-
-        process_query_limited_information = 0x1000
-        still_active = 259
-
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
-
-        if not handle:
-            return False
-
-        try:
-            exit_code = ctypes.c_ulong()
-            kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
-            return exit_code.value == still_active
-        finally:
-            kernel32.CloseHandle(handle)
+def try_lock_file(file):
+    """Locks the open file without waiting; False when another holder has it."""
 
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        if os.name == "nt":
+            file.seek(0)
+            # A lock on the first byte; Windows locks are per handle, so a
+            # second handle in the same process is refused too.
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            # flock locks belong to the open file, so a second open in the
+            # same process is refused too (unlike fcntl record locks).
+            fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
         return False
-    except PermissionError:
-        return True
 
     return True
 
-def read_lock_pid(lock_path):
-    try:
-        return int(lock_path.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        return None
+def unlock_file(file):
+    if os.name == "nt":
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(file.fileno(), fcntl.LOCK_UN)
 
-def acquire_lock(lock_path, timeout=None, busy_message="Another installation of the refinery environment is still running."):
+@contextmanager
+def file_lock(lock_path, timeout=None, busy_message="Another installation of the refinery environment is still running."):
     """
     One holder at a time, e.g. one installation while several sessions
-    start together. A lock whose process has ended (an interrupted
-    install) is taken over. Waits up to timeout seconds (default
-    INSTALL_TIMEOUT), then raises SetupFailed with busy_message.
+    start together. Waits up to timeout seconds (default INSTALL_TIMEOUT),
+    then raises SetupFailed with busy_message.
+
+    The operating system holds the lock and releases it when the process
+    ends, even after a crash. The file itself is never deleted: a second
+    process could then lock a new file while the first still holds this one.
     """
 
     deadline = time.monotonic() + (INSTALL_TIMEOUT if timeout is None else timeout)
 
-    while True:
-        try:
-            descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(descriptor, str(os.getpid()).encode())
-            os.close(descriptor)
-            return
-        except FileExistsError:
-            pid = read_lock_pid(lock_path)
-
-            # A lock without a pid may be one that is just being written.
-            if pid is not None and not is_process_running(pid):
-                lock_path.unlink(missing_ok=True)
-                continue
-
-            if time.monotonic() > deadline:
+    # "a" creates the file when needed and never truncates it.
+    with open(lock_path, "a+b") as file:
+        while not try_lock_file(file):
+            if time.monotonic() >= deadline:
                 raise SetupFailed(busy_message)
 
             time.sleep(1)
+
+        try:
+            yield
+        finally:
+            unlock_file(file)
 
 def run(command):
     try:
@@ -296,17 +286,13 @@ def prepare(data_dir):
     check_python()
     data_dir.mkdir(parents=True, exist_ok=True)
 
-    lock_path = data_dir / "venv.lock"
-    acquire_lock(lock_path)
-
-    try:
+    # Not venv.lock: older versions take that file itself for a lock.
+    with file_lock(data_dir / "install.lock"):
         # Another session may have finished the install while we waited.
         if not is_ready(venv):
             install(venv)
 
         return server_python(venv)
-    finally:
-        lock_path.unlink(missing_ok=True)
 
 def main():
     try:

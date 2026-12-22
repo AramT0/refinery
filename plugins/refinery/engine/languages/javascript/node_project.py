@@ -290,7 +290,9 @@ def parse_node_output(output, tag):
     types = None
     types_ok = True
 
-    for line in output.splitlines():
+    # Not splitlines(): it also splits at characters such as U+2028, which
+    # the JSON report may hold in a test name or an error message.
+    for line in output.split("\n"):
         if not line.startswith(tag):
             if types is None:
                 human.append(line)

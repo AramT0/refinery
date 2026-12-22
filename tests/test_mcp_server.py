@@ -303,3 +303,40 @@ def test_server_hands_in_the_real_services_with_the_projects_settings(tmp_path, 
     assert [type(service).__name__ for service in (services.analyzer, services.assistant, services.containers)] == [
         "SonarQube", "Claude", "Docker"
     ]
+
+# ---------------------------------------------------------------------
+# Cancelling a tool call (Esc in Claude Code)
+# ---------------------------------------------------------------------
+
+def test_cancelled_call_stops_before_it_changes_files(tmp_path):
+    import threading
+    from unittest.mock import AsyncMock, MagicMock
+    import anyio
+    from core.progress import report_progress
+    from mcp_server import improve_project
+
+    source_file = tmp_path / "cart.py"
+    source_file.write_text("original", encoding="utf-8")
+    started = threading.Event()
+    cancelled = threading.Event()
+
+    def workflow(*args, **kwargs):
+        started.set()
+        assert cancelled.wait(10)
+        report_progress("Applying 1 change(s).")
+        source_file.write_text("changed", encoding="utf-8")
+
+    async def call_and_cancel():
+        # The same way the MCP library runs a tool that is not async.
+        async with anyio.create_task_group() as group:
+            group.start_soon(anyio.to_thread.run_sync, lambda: improve_project(
+                project_root=str(tmp_path), project_key="shop", ctx=MagicMock(report_progress=AsyncMock())
+            ))
+            assert await anyio.to_thread.run_sync(started.wait, 10)
+            group.cancel_scope.cancel()
+            cancelled.set()
+
+    with patch("mcp_server.run_project_improvement", side_effect=workflow):
+        anyio.run(call_and_cancel)
+
+    assert source_file.read_text(encoding="utf-8") == "original"

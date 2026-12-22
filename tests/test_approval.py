@@ -390,3 +390,15 @@ def test_review_applied_before_a_crash_is_not_applied_again(tmp_path):
     mock_tests.assert_not_called()
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
     assert load_review(review_id, "project", project_root) is None
+
+def test_saved_tests_removed_when_the_call_is_cancelled(tmp_path):
+    def cancel(message):
+        if "saved generated tests" in message:
+            raise KeyboardInterrupt
+
+    with patch("workflows.saved_tests.report_progress", side_effect=cancel), pytest.raises(KeyboardInterrupt):
+        run_approval(tmp_path, config=SAVE_CONFIG)
+
+    # The approved change was written before; only the unfinished test files go.
+    assert not (tmp_path / "project/tests/test_shop_report.py").exists()
+    assert (tmp_path / "project/shop/cart.py").read_text(encoding="utf-8") == CART_FIXED

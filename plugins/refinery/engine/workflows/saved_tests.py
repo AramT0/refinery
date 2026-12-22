@@ -44,6 +44,13 @@ def save_generated_tests(project_root, generated_tests, config, containers):
     folder_existed = folder_path.is_dir()
     saved = []
 
+    def remove_saved():
+        for relative_path in saved:
+            resolve_project_path(project_root, relative_path).unlink(missing_ok=True)
+
+        if not folder_existed and folder_path.is_dir() and not any(folder_path.iterdir()):
+            folder_path.rmdir()
+
     try:
         folder_path.mkdir(parents=True, exist_ok=True)
 
@@ -81,13 +88,12 @@ def save_generated_tests(project_root, generated_tests, config, containers):
         # Also Docker or the sandbox failing (RuntimeError): saving tests
         # is optional and never fails the applied change (TX-04).
         note = f"The generated tests could not be saved: {error}"
+    except BaseException:
+        # The user stopped the run: unchecked tests never stay behind.
+        remove_saved()
+        raise
 
-    for relative_path in saved:
-        resolve_project_path(project_root, relative_path).unlink(missing_ok=True)
-
-    if not folder_existed and folder_path.is_dir() and not any(folder_path.iterdir()):
-        folder_path.rmdir()
-
+    remove_saved()
     logger.warning(note)
 
     return [], note

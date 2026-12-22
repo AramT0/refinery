@@ -40,6 +40,7 @@ def test_excluded_directories_skipped(tmp_path):
         "main.py",
         ".venv/lib/module.py",
         "venv/module.py",
+        "venv/pyvenv.cfg",
         ".git/hook.py",
         "__pycache__/main.py",
         "build/main.py",
@@ -160,3 +161,18 @@ def test_one_file_is_judged_like_in_the_scan(tmp_path):
     make_files(tmp_path, ["build/a.py"])
     assert "never scanned" in why_file_is_out_of_scope(tmp_path, tmp_path / "build/a.py")
     assert "outside" in why_file_is_out_of_scope(tmp_path / "web", tmp_path / "docs/conf.py")
+
+@pytest.mark.parametrize("name", ["env", "venv"])
+def test_code_folder_named_like_an_environment_is_scanned(tmp_path, name):
+    (tmp_path / name).mkdir()
+    (tmp_path / name / "world.py").write_text("x = 1\n", encoding="utf-8")
+
+    assert find_python_files(tmp_path).source_files == [f"{name}/world.py"]
+
+@pytest.mark.parametrize("marker", ["pyvenv.cfg", "conda-meta/history"])
+def test_real_environment_is_left_out(tmp_path, marker):
+    for path in ("env/Lib/module.py", f"env/{marker}"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("", encoding="utf-8")
+
+    assert find_python_files(tmp_path).source_files == []

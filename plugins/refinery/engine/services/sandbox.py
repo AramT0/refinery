@@ -27,13 +27,17 @@ logger = logging.getLogger(__name__)
 # 4 = usage error, which includes a conftest.py that cannot be loaded
 # All of them are results of the tests and their configuration: the
 # baseline run shows the project's configuration loads. Anything else
-# (Docker's 125-127, a killed container) is an infrastructure problem.
+# (such as Docker's 125-127) is an infrastructure problem, except a
+# container that the tests themselves brought down (see below).
 PASSED = 0
 SOME_FAILED = 1
 # The run was interrupted, e.g. because the code under test cannot be imported.
 COLLECTION_ERROR = 2
 NO_TESTS = 5
 EXIT_CODES = {0, 1, 2, 3, 4, 5}
+# Ended by a signal (128 + its number): the tests did not finish.
+OUT_OF_MEMORY = 137
+CRASHED = 139
 
 # Generated tests live here in the sandbox copy. Only saved_tests.py may save
 # approved ones into the project, and never into this folder.
@@ -125,7 +129,7 @@ def judge_run(run, no_tests_ok=False, known_failures=frozenset()):
     """
 
     if run.exit_code is None:
-        logger.warning("Sandbox tests %s", run.output.lower())
+        logger.warning("Sandbox tests did not finish: %s", run.output)
         return False
 
     if run.exit_code == PASSED:

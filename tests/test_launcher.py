@@ -220,23 +220,31 @@ def test_ready_needs_the_server_python(venv):
 
     assert not bootstrap.is_ready(venv)
 
-def test_lock_of_an_ended_process_is_taken_over(tmp_path, monkeypatch):
-    lock_path = tmp_path / "venv.lock"
-    lock_path.write_text("999999", encoding="utf-8")
-    monkeypatch.setattr(bootstrap, "is_process_running", lambda pid: False)
+@pytest.mark.parametrize("content", ["", str(os.getpid())])
+def test_lock_file_left_by_an_ended_process_does_not_block(tmp_path, content):
+    # Empty, or with the number of a process that runs (Windows reuses them).
+    lock_path = tmp_path / "test.lock"
+    lock_path.write_text(content, encoding="utf-8")
 
-    bootstrap.acquire_lock(lock_path)
+    with bootstrap.file_lock(lock_path, timeout=0):
+        pass
 
-    assert lock_path.read_text(encoding="utf-8") == str(os.getpid())
+    with bootstrap.file_lock(lock_path, timeout=0):
+        pass
 
-def test_lock_of_a_running_process_is_waited_for(tmp_path, monkeypatch):
-    lock_path = tmp_path / "venv.lock"
-    lock_path.write_text("12345", encoding="utf-8")
-    monkeypatch.setattr(bootstrap, "is_process_running", lambda pid: True)
+def test_held_lock_is_waited_for(tmp_path, monkeypatch):
     monkeypatch.setattr(bootstrap, "INSTALL_TIMEOUT", 0)
 
-    with pytest.raises(bootstrap.SetupFailed, match="still running"):
-        bootstrap.acquire_lock(lock_path)
+    with bootstrap.file_lock(tmp_path / "test.lock"):
+        with pytest.raises(bootstrap.SetupFailed, match="still running"), bootstrap.file_lock(tmp_path / "test.lock"):
+            pass
+
+def test_lock_is_free_after_an_error(tmp_path):
+    with pytest.raises(KeyError), bootstrap.file_lock(tmp_path / "test.lock"):
+        raise KeyError("boom")
+
+    with bootstrap.file_lock(tmp_path / "test.lock", timeout=0):
+        pass
 
 def test_too_old_python_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(bootstrap, "MINIMUM_PYTHON", (99, 0))

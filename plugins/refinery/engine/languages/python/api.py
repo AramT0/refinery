@@ -236,28 +236,25 @@ def get_assigned_names(target):
 
     return []
 
-def extract_public_api(source_code):
-    """
-    Returns the module-level public names of a module and their signatures.
-    Names starting with "_" are private and are not included.
-    """
+def extract_module_names(source_code):
+    """Returns every module-level name of a module and its signature."""
 
     tree = ast.parse(source_code)
-    public_api = {}
+    names = {}
 
     for node in iter_module_level_statements(tree.body):
         if isinstance(node, FUNCTION_TYPES):
-            public_api[node.name] = get_function_signature(node)
+            names[node.name] = get_function_signature(node)
 
         elif isinstance(node, ast.ClassDef):
-            public_api[node.name] = get_class_signature(node)
+            names[node.name] = get_class_signature(node)
 
         elif isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
 
             for target in targets:
                 for name in get_assigned_names(target):
-                    public_api[name] = "variable"
+                    names[name] = "variable"
 
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             # Imported names can be re-exported and used by other modules.
@@ -266,11 +263,19 @@ def extract_public_api(source_code):
                     continue
 
                 local_name = alias.asname or alias.name.split(".")[0]
-                public_api[local_name] = "import"
+                names[local_name] = "import"
+
+    return names
+
+def extract_public_api(source_code):
+    """
+    Returns the module-level public names of a module and their signatures.
+    Names starting with "_" are private and are not included.
+    """
 
     return {
         name: signature
-        for name, signature in public_api.items()
+        for name, signature in extract_module_names(source_code).items()
         if not name.startswith("_")
     }
 
@@ -281,13 +286,14 @@ def find_api_breaks(original_code, candidate_code, used_names, used_members=froz
     attribute names other files use (see DependencyGraph.used_members).
     """
 
-    original_api = extract_public_api(original_code)
-    candidate_api = extract_public_api(candidate_code)
+    original_api = extract_module_names(original_code)
+    candidate_api = extract_module_names(candidate_code)
+
+    # A name starting with "_" is protected too once another file uses it.
+    protected_names = used_names & set(original_api)
 
     if ALL_NAMES in used_names:
-        protected_names = set(original_api)
-    else:
-        protected_names = used_names & set(original_api)
+        protected_names |= set(extract_public_api(original_code))
 
     api_breaks = []
 

@@ -200,7 +200,8 @@ In both modes each fix is made with the files it imports and the files that impo
 - Report engine errors accurately.
 - If the status is missing or unrecognized, explain that the result cannot be interpreted reliably.
 - Do not assume that an unknown status represents success.
-- Do not assume that a failed operation left the project unchanged.
+- Do not assume that a failed operation left the project unchanged. When the error names files that were already changed, tell the user which ones, and that the named backups undo them.
+- A run that the user stopped ends at its next step. Changes that earlier attempts applied stay; list_backups shows them.
 - Do not automatically retry the operation.
 
 ### User Approval (both modes)
@@ -287,7 +288,7 @@ Issues that need the user's decision:
 - Use this section when the user asks to undo, revert, or restore changes that the engine applied.
 - Determine the project root as in the Project Root Resolution section. Backups are kept in the project's .refinery folder.
 - Call list_backups with the project root to list the backups, newest first. It does not change any project file.
-- Present the backups: backup_id, time, score, and files.
+- Present the backups: backup_id, time, score, and files. Say which ones are damaged (damaged is true): they cannot be restored, so do not offer them.
 - Ask the user which backup to restore, unless the request clearly names one (for example "undo the last change"). Then confirm the choice: name the backup and the files it will overwrite, and ask for explicit confirmation.
 - Call restore_backup with project_root and the chosen backup_id only after explicit confirmation.
 - Report the restored files and the safety_backup_id. Explain that the files as they were before the restore were backed up under safety_backup_id, so the restore can be undone too.

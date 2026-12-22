@@ -17,6 +17,13 @@ class CodeAnalyzer(ABC):
     url: str
 
     @abstractmethod
+    def keep_results(self, project_key):
+        """
+        A context manager around find_issues and get_details: while it is
+        open, no other run replaces the results of this project key.
+        """
+
+    @abstractmethod
     def find_issues(self, project_root, project_key, sources, tests=None):
         """
         Analyzes the files and returns their issues. sources: one absolute

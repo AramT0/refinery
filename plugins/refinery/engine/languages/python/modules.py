@@ -8,6 +8,7 @@ import ast
 import configparser
 import keyword
 import logging
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -63,13 +64,6 @@ class ModuleGraph:
     # Modules without code (e.g. an empty __init__.py) need no tests.
     empty_modules: set[str] = field(default_factory=set)
 
-    def module_for_path(self, relative_path):
-        for module_name, path in self.modules.items():
-            if path == relative_path:
-                return module_name
-
-        return None
-
     def used_members(self, module_name):
         """
         The attribute names other files use, on any object. Without type
@@ -121,12 +115,6 @@ class ModuleGraph:
         names = {self.importable_name(module) for module in self.modules}
 
         return sorted({self.import_name_roots[name] for name in names if name in self.import_name_roots})
-
-    def untested_modules(self):
-        return sorted(
-            module for module in self.modules
-            if not self.tests_for[module] and module not in self.empty_modules
-        )
 
 # ---------------------------------------------------------------------
 # Module names
@@ -327,6 +315,27 @@ def add_import_names(graph, import_roots):
             graph.import_name_roots[name] = roots[name]
         else:
             logger.debug("Import name %s is ambiguous: %s", name, sorted(module_names))
+
+def get_names_from_folder(graph, relative_path, names_by_folder):
+    """
+    {import name: module name} of the files next to relative_path and below
+    it: Python puts a script's own folder on sys.path, so tools/run.py can
+    import tools/helpers.py as "helpers". names_by_folder: cache.
+    """
+
+    folder = PurePosixPath(relative_path).parent.as_posix()
+
+    if folder not in names_by_folder:
+        names_by_folder[folder] = {
+            name: module_name
+            for module_name, path in graph.modules.items()
+            if path.startswith(f"{folder}/")
+            and (name := get_module_name(path, [folder]))
+            # Inside a package, "import json" means the standard library.
+            and name.split(".")[0] not in sys.stdlib_module_names
+        }
+
+    return names_by_folder[folder]
 
 def get_package_name(module_name, relative_path):
     # The package used as the starting point of relative imports.
@@ -716,6 +725,8 @@ def build_module_graph(project_root, project_files):
         graph.tests_for[module_name] = set()
         graph.used_names[module_name] = set()
 
+    names_by_folder = {}
+
     for relative_path in project_files.all_files:
         tree = parse_project_file(project_root, relative_path, graph)
 
@@ -739,7 +750,8 @@ def build_module_graph(project_root, project_files):
             module_name,
             package_name,
             graph.modules,
-            graph.import_names
+            # The project's own import names win over files next to this one.
+            {**get_names_from_folder(graph, relative_path, names_by_folder), **graph.import_names}
         )
 
         if has_dynamic_import:

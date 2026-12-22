@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap
 
 SERVER_SCRIPT = Path(__file__).resolve().parent / "mcp_server.py"
-SERVER_NAME = "Python Code Analyzer"
+SERVER_NAME = "Refinery"
 HANDSHAKE_ID = "refinery-launcher-initialize"
 SERVER_START_TIMEOUT = 120
 

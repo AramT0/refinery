@@ -109,11 +109,11 @@ def test_failed_write_puts_back_the_files_already_written(project):
     real_replace = file_manager.replace_file
     calls = []
 
-    def fail_second(file_path, content=None, source_path=None):
+    def fail_second(file_path, source_path):
         calls.append(file_path)
         if len(calls) == 2:
             raise OSError("disk full")
-        return real_replace(file_path, content=content, source_path=source_path)
+        return real_replace(file_path, source_path)
 
     with patch("services.file_manager.replace_file", side_effect=fail_second), pytest.raises(OSError):
         file_manager.restore_backup_set(backup, project)
@@ -185,3 +185,16 @@ def test_created_file_edited_since_is_kept(project):
     # Undoing that restore brings back nothing it did not touch.
     restore_backup(str(project), result["safety_backup_id"])
     assert "# mine" in (project / "tests/test_new.py").read_text(encoding="utf-8")
+
+@pytest.mark.parametrize("manifest", ["", "not json", "[]", '{"files": 1}'])
+def test_damaged_backup_does_not_hide_the_others(project, manifest):
+    good = Path(create_backup_set(project, ["shop/cart.py"], score=80))
+    damaged = Path(create_backup_set(project, ["shop/pricing.py"], score=90))
+    (damaged / "manifest.json").write_text(manifest, encoding="utf-8")
+
+    backups = {backup["backup_id"]: backup for backup in list_backups(project)}
+
+    assert backups[good.name]["files"] == ["shop/cart.py"]
+    assert backups[good.name]["damaged"] is False
+    assert backups[damaged.name]["files"] == []
+    assert backups[damaged.name]["damaged"] is True

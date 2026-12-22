@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+The fixes of a quality audit of 4.3.2.
+
+### Fixed
+- **A fix can no longer break a file that uses a `_private` name.** Such a name is protected as soon as another file uses it. Scripts that import a file next to them (`from helpers import load`) are seen now, so those names are protected too.
+- **Stopping a run (Esc) stops it.** The run ends at its next step and changes no more files. A Claude call or test run that is already going finishes first.
+- **A run that fails halfway says what it already changed:** the files, and the backups that undo it.
+- **A misspelled setting in your `config.json` is reported,** with the setting you probably meant. It used to be ignored, so `review_all_change` did not turn on the review.
+- Two folders with the same SonarQube project key no longer get each other's results.
+- The time limit of a Claude call also works with an npm install of Claude Code on Windows.
+- A lock file left by a crash no longer blocks scans or the first install.
+- A fix that uses too much memory is rejected; it no longer ends the whole Python run as a Docker problem.
+- `analyze_code` finds the same syntax errors as `analyze_project`, such as `return` outside a function.
+- One damaged backup no longer hides the others; `list_backups` marks it with `damaged`.
+- A code folder named `env` or `venv` is analyzed; only real environments (venv, conda) are left out.
+- A test name with a rare character such as U+2028 no longer breaks the JavaScript and TypeScript test report.
+
+### Changed
+- `max_wait_time` is 300 seconds instead of 60, and the message for a slow SonarQube names it.
+- The README says that `exclude` leaves out JavaScript and TypeScript tests, but never Python tests.
+
+### Removed
+- Functions and options that only tests used.
+
 ## 4.3.2 (2026-12-22)
 
 Internal: the last step of the rework in `docs/ARCHITECTURE.md`. Refinery works as before; no settings or tool arguments changed.

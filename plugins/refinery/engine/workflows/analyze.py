@@ -76,8 +76,10 @@ def run_analysis(
     relative_path = Path(source_file_path).resolve().relative_to(Path(project_root).resolve()).as_posix()
     language = find_language(relative_path)
 
-    issues = analyzer.find_issues(project_root, project_key, source_file_path)
-    details = analyzer.get_details(project_key, [issue["rule"] for issue in issues])
+    with analyzer.keep_results(project_key):
+        issues = analyzer.find_issues(project_root, project_key, source_file_path)
+        details = analyzer.get_details(project_key, [issue["rule"] for issue in issues])
+
     final_report = {
         **score_file(issues, config["severity_weights"], config["threshold"]),
         "threshold": config["threshold"],
@@ -269,14 +271,16 @@ def run_project_analysis(
     source_files = selected.collect("source_files")
 
     report_progress(f"Running the SonarQube scanner on {len(source_files)} source file(s).")
-    issues = analyzer.find_issues(
-        project_root, project_key, source_files, tests=selected.collect("test_files")
-    )
 
-    details = analyzer.get_details(
-        project_key,
-        [issue["rule"] for issue in issues if get_issue_file_path(issue, project_key) in set(source_files)]
-    )
+    with analyzer.keep_results(project_key):
+        issues = analyzer.find_issues(
+            project_root, project_key, source_files, tests=selected.collect("test_files")
+        )
+        details = analyzer.get_details(
+            project_key,
+            [issue["rule"] for issue in issues if get_issue_file_path(issue, project_key) in set(source_files)]
+        )
+
     unanalyzed, coverage_problem = find_unanalyzed_files(project_root, source_files, details)
     selected.not_analyzed.update(unanalyzed)
 

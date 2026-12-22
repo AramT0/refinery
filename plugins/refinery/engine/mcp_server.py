@@ -101,7 +101,8 @@ def locked(operation):
     """
     Runs a tool while holding the project's run lock, so two runs never
     work on the same project at the same time, and sends the workflow's
-    progress messages to the client while it runs.
+    progress messages to the client while it runs. A call the user
+    cancelled stops at the workflow's next step.
     """
 
     def decorator(function):
@@ -134,7 +135,9 @@ def locked(operation):
                 def send(step, message):
                     anyio.from_thread.run(ctx.report_progress, step, None, message, token=token)
 
-                with progress_reporter(send):
+                # A thread cannot be stopped from outside, so the workflow
+                # looks at every step whether the user cancelled the call.
+                with progress_reporter(send, check_cancelled=anyio.from_thread.check_cancelled):
                     return function(*args, **kwargs)
 
         return wrapper
@@ -383,7 +386,8 @@ def list_backups(project_root: str) -> dict:
     """
     List the backups the engine made for a project before changing files,
     newest first. Each backup has a backup_id, the time it was made, the
-    score at that time and the files it contains. Backups are kept in the
+    score at that time and the files it contains; damaged is true for one
+    that cannot be read and so cannot be restored. Backups are kept in the
     project's .refinery folder.
     Does not modify any project file.
 
