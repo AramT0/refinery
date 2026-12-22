@@ -1,6 +1,6 @@
 import pytest
+from languages.javascript.fixes import ScriptFixChecker
 from languages.javascript.code import (
-    find_added_suppressions,
     find_script_api_breaks,
     get_script_comment_block,
     get_script_comments,
@@ -157,9 +157,29 @@ def test_comment_block(line, block):
     assert get_script_comment_block(COMMENTS, line, "a.js") == block
 
 def test_added_suppressions():
+    find_added_suppressions = ScriptFixChecker().find_added_suppressions
     original = "// eslint-disable-next-line\nf();\n"
 
     assert find_added_suppressions(original, original, "a.ts") == []
     assert find_added_suppressions(original, original + "g(); // NOSONAR\n", "a.ts") == ["// NOSONAR"]
     assert find_added_suppressions(original, original + original, "a.ts") == ["// eslint-disable-next-line"]
     assert find_added_suppressions("", "const a = 'NOSONAR';", "a.ts") == []
+
+@pytest.mark.parametrize("original, candidate, problem", [
+    ("export namespace Tax { export function rate(a: number): void {} const x = 1 }", "export namespace Tax { const x = 1 }",
+     "Tax.rate was removed"),
+    ("export namespace Tax { export const f = (a) => a; }", "export namespace Tax { export const f = (a, b) => a; }",
+     "Tax.f changed from arrow( a ) to arrow( a , b )"),
+    ("export namespace A { export namespace B { export const c = 1 } }", "export namespace A { export namespace B { } }",
+     "A.B.c was removed"),
+    ("if (typeof module !== 'undefined') { module.exports = { f }; }\nfunction f(a) {}", "function f(a) {}", "f was removed"),
+    ("if (x) exports.f = 1; else { exports.g = 2; }", "if (x) exports.f = 1;", "g was removed"),
+])
+def test_exports_inside_a_namespace_or_condition_are_kept(original, candidate, problem):
+    assert problem in find_script_api_breaks(original, candidate, "a.ts")
+    assert find_script_api_breaks(original, original, "a.ts") == []
+
+def test_inner_names_of_a_namespace_may_change():
+    original = "export namespace Tax { const x = 1; export const y = 2 }"
+
+    assert find_script_api_breaks(original, original.replace("const x = 1; ", ""), "a.ts") == []

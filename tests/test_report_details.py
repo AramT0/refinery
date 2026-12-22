@@ -341,3 +341,42 @@ def test_claude_gets_only_what_it_needs_to_fix_an_issue():
     issue = {"rule": "r", "message": "m", "line": 1, "status": "OPEN", "impacts": [], "url": "http://x", "effort_minutes": 5}
 
     assert get_prompt_issues([issue]) == [{"rule": "r", "message": "m", "line": 1, "status": "OPEN", "impacts": []}]
+
+# Older Python files have a form feed (a page break) between their parts.
+# Editors, Python and SonarQube do not count it as a new line.
+FORM_FEED = "import os\n\f\n# def a():\n#     pass\n\x85x = 1\r\ny = 2\n"
+
+@pytest.mark.parametrize("line, code", [(1, "import os"), (3, "# def a():"), (6, "y = 2"), (7, None)])
+def test_code_line_after_a_form_feed(tmp_path, line, code):
+    from workflows.report_details import get_code_line, read_lines
+
+    (tmp_path / "a.py").write_bytes(FORM_FEED.encode("utf-8"))
+
+    assert get_code_line(read_lines(tmp_path, "a.py"), line) == code
+
+@pytest.mark.parametrize("path, code", [
+    ("a.py", FORM_FEED), ("a.js", "const a = '\u2028';\nf();\n// old();\n// old2();\nlet b = 1;\n")
+])
+def test_comment_block_after_an_unusual_character(path, code):
+    from languages import find_language
+
+    checker = find_language(path).fix_checker
+
+    assert checker.get_comment_block(code, 3, path) == {3, 4}
+    assert checker.get_comment_block(code, 5, path) == set()
+
+def test_only_files_with_something_to_say_go_into_the_answer():
+    from workflows.report_details import leave_out_clean_files
+
+    files = {
+        "clean.py": {"status": "clean", "issues": []},
+        "small.py": {"status": "clean", "issues": [{"rule": "r"}]},
+        "bad.py": {"status": "needs_attention", "issues": []}
+    }
+    report = {"project_score": 99, "files": files}
+    answer = leave_out_clean_files(report)
+
+    assert answer == {
+        "project_score": 99, "files": {"small.py": files["small.py"], "bad.py": files["bad.py"]}, "clean_files_left_out": 1
+    }
+    assert len(report["files"]) == 3

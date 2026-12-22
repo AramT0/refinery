@@ -498,7 +498,7 @@ def test_review_required_for_untested_file(tmp_path):
     # The change set is kept under its review id for apply_approved_changes.
     from services.pending_reviews import load_review
 
-    saved = load_review(result["review_id"], "project", project_root)
+    saved = load_review(result["review_id"], project_root)
     assert saved["changes"] == result["changes"]
     assert saved["generated_tests"] == result["generated_tests"]
     assert saved["project_key"] == "shop"
@@ -954,7 +954,7 @@ def test_import_only_tests_lead_to_review(tmp_path):
         patch("workflows.generated_tests.generate_tests", side_effect=[REPORT_TESTS] * 6),
         patch("workflows.improve.run_project_baseline", side_effect=no_passing)
     ):
-        claude = fake_claude(as_edits([CART_FIXED, PRICING_FIXED, REPORT_FIXED]))
+        claude = fake_claude(as_edits([REPORT_FIXED]))
         result = improve_project(str(project_root), "shop", fake_services(claude=claude))
 
     assert result["status"] in ("review_required", "no_eligible_files")
@@ -1186,7 +1186,7 @@ def test_tools_recover_before_they_run(tmp_path):
 
     project_root = kill_after_first_write(tmp_path)
 
-    with patch("mcp_server.run_project_analysis", return_value={}) as mock_analysis:
+    with patch("mcp_server.run_project_analysis", return_value={"files": {}}) as mock_analysis:
         analyze_project(project_root=str(project_root.resolve()), project_key="shop")
 
     mock_analysis.assert_called_once()

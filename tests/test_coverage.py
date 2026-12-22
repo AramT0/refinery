@@ -146,3 +146,18 @@ def test_invalid_setting(tmp_path, data_dir, value):
 
     with pytest.raises(SetupError, match="coverage_report"):
         get_config(tmp_path)
+
+def test_src_folder_of_tests_that_ran_in_a_container(project):
+    (project / "src/shop").mkdir(parents=True)
+    (project / "src/shop/cart.py").write_text("a = 1\nb = 2\n", encoding="utf-8")
+    report = coverage_xml({"shop/cart.py": LINES}, sources=("/app/src",))
+
+    coverage, summary = read(project, report, sources=["src/shop/cart.py"])
+
+    assert summary["problem"] is None
+    assert set(sent_lines(coverage)) == {"src/shop/cart.py"}
+
+def test_unknown_encoding_does_not_stop_the_analysis(project):
+    report = coverage_xml({"shop/cart.py": LINES}).replace('version="1.0"', 'version="1.0" encoding="foo"')
+
+    assert "cannot be read as Cobertura XML" in read(project, report)[1]["problem"]

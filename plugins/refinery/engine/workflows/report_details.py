@@ -7,7 +7,7 @@ the open issues and shows small steps the ratings do not.
 """
 
 from collections import defaultdict
-from services.file_manager import SourceEncodingError, read_source_code, resolve_project_path
+from services.file_manager import SourceEncodingError, read_source_code, resolve_project_path, split_lines
 from services.sonar_data import QUALITIES, get_issue_url, parse_effort
 from languages import find_language, get_display_names, get_language
 from project.scoring import SEVERITY_ORDER, calculate_project_score, get_scored_severity
@@ -73,7 +73,7 @@ def get_file_status(file_report, ratings, threshold):
 
 def read_lines(project_root, path):
     try:
-        return read_source_code(resolve_project_path(project_root, path)).splitlines()
+        return split_lines(read_source_code(resolve_project_path(project_root, path)))
     except (OSError, ValueError, SourceEncodingError):
         return []
 
@@ -222,3 +222,16 @@ def add_language_details(report, selected, coverage_problem):
         "passed": report["passed"] and complete,
         "status": get_group_status(files.values(), complete)
     }
+
+def leave_out_clean_files(report):
+    """
+    The report for the conversation, without the clean files that have no
+    issue: they fill it with text nobody needs. The saved report has them.
+    """
+
+    files = {
+        path: item for path, item in report["files"].items()
+        if item["status"] != CLEAN or item["issues"]
+    }
+
+    return {**report, "files": files, "clean_files_left_out": len(report["files"]) - len(files)}

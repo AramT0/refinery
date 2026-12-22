@@ -365,3 +365,35 @@ def test_old_setting_in_the_users_file_still_loads(data_dir, caplog):
 
     assert get_config()["project_test_timeout"] == 120
     assert "test_timeout is no longer used" in caplog.text
+
+@pytest.mark.parametrize("settings, message", [
+    ({"sandbox": {"memory": 512}}, 'sandbox.memory must be text in quotes, such as "256m", not 512.'),
+    ({"sandbox": {"cpus": 1}}, 'sandbox.cpus must be text in quotes, such as "0.5", not 1.'),
+    ({"sandbox": {"cleanup_timeout": "10"}}, "sandbox.cleanup_timeout must be a whole number above 0, not '10'."),
+    ({"sandbox": {"pids_limit": 0}}, "sandbox.pids_limit must be a whole number above 0, not 0."),
+    ({"sandbox": {"pids_limit": True}}, "sandbox.pids_limit must be a whole number above 0, not True."),
+    ({"sandbox": {"node": {"memory": 2}}}, 'sandbox.node.memory must be text in quotes, such as "2g", not 2.'),
+    ({"sandbox": "large"}, "sandbox must be a group of settings in { }, not 'large'."),
+    ({"sandbox": {"node": None}}, "sandbox.node must be a group of settings in { }, not None."),
+    ({"report_dir": 5}, 'report_dir must be text in quotes, such as "reports", not 5.'),
+    ({"llm_model": 5}, "llm_model must be the name of a model in quotes, or null, not 5."),
+])
+def test_wrong_type_of_a_user_setting_is_explained(data_dir, settings, message):
+    write_json(data_dir / "config.json", settings)
+
+    with pytest.raises(SetupError) as raised:
+        get_config()
+
+    assert message in str(raised.value)
+
+def test_no_model_is_a_valid_setting(data_dir):
+    write_json(data_dir / "config.json", {"llm_model": None})
+
+    assert get_config()["llm_model"] is None
+
+def test_settings_file_with_a_byte_order_mark(data_dir):
+    # As Windows PowerShell 5.1 writes it with "-Encoding utf8".
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "config.json").write_text('{"threshold": 90}', encoding="utf-8-sig")
+
+    assert get_config()["threshold"] == 90

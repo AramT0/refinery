@@ -10,6 +10,7 @@ from languages import LANGUAGES, join_names
 from core.progress import progress_reporter
 from core.logger_config import setup_logging
 from workflows.analyze import run_analysis, run_project_analysis
+from workflows.report_details import leave_out_clean_files
 from workflows.improve import improve_project as run_project_improvement
 from workflows.approve import apply_approved_changes as apply_changes
 from core.config import (
@@ -261,7 +262,8 @@ def analyze_project(
     Returns SonarQube's A to E ratings next to the engine's 0 to 100
     score for the project and per file, each file's status, the details
     of every issue, the files each file imports and is imported by, and
-    dependency graph findings. readable_report_path is the same report
+    dependency graph findings. Clean files without issues are only counted
+    (clean_files_left_out); report_path has them all. readable_report_path is the same report
     as a page to read.
     Does not modify any project file; the report is saved in the
     project's .refinery folder.
@@ -282,12 +284,12 @@ def analyze_project(
 
     config = get_config(str(root_path))
 
-    return run_project_analysis(
+    return leave_out_clean_files(run_project_analysis(
         str(root_path),
         project_key,
         create_services(root_path).analyzer,
         config
-    )
+    ))
 
 
 @mcp.tool()

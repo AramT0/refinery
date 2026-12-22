@@ -22,7 +22,7 @@ Claude Code ──► Skill (analyze / improve) ──► refinery MCP server
 
 1. **Scan.** The engine finds the project's Python, JavaScript and TypeScript source and test files. It also builds a dependency graph (imports, dependents, tests per file, cycles) over all of them: Python is read with the `ast` module, JavaScript and TypeScript with tree-sitter.
 2. **Score.** SonarQube reports issues. Each file starts at 100 and loses points per issue: BLOCKER 20, HIGH 10, MEDIUM 5, LOW 2, INFO 0. The project score is the mean of the file scores, rounded down. The report shows this score next to SonarQube's own A to E ratings (see [The report](#the-report)). Improvement runs work on files below the target score (default 96).
-3. **Improve.** For each failing file, Claude gets the file, its issues, and the files it imports and is imported by. It answers with only the lines it changes, and the engine builds the whole new file from them, so every later check sees the complete file. Proposals that cannot be applied, break syntax or remove names other files use are rejected.
+3. **Improve.** For each failing file, Claude gets the file, its issues, and the files it imports and is imported by. It answers with only the lines it changes, and the engine builds the whole new file from them, so every later check sees the complete file. Proposals that cannot be applied, break syntax, hide an issue with a comment such as `# NOSONAR`, or remove or change a public name are rejected.
 4. **Verify.** The project's tests run in a Docker container with no network, a read-only file system, and no Linux capabilities. They run first on the current code (baseline), then with each proposal, then with all accepted proposals together.
 5. **Apply.** Files are backed up, written atomically in their original encoding and line endings, and re-analyzed. If the total penalty goes up, everything is restored.
 
@@ -296,7 +296,17 @@ SonarQube does not run tests, so without a coverage file it counts all code as u
 
 The report says whether the coverage was sent, and from how many files.
 
-- Refinery does not run your tests for this. Run step 1 again after you change the code: a coverage file that is older than a Python file is left out, and the report says so. This includes changes made by an improvement run.
+**The analyze Skill can do both steps for you.** When you ask it to analyze a Python project and the coverage file is missing or older than the code, it offers to run your tests with coverage first:
+
+- **It asks first,** and shows the commands. This runs the project's code on your computer, outside of the Docker sandbox. Your yes is kept in the plugin's data folder (`coverage-approved.txt`) for this project and these commands; delete the line to be asked again. A `coverage_report` setting that comes with a cloned project does not count as a yes.
+- It uses the project's own Python environment, and asks each time before it installs the `coverage` package there.
+- Without a `coverage_report` setting, it writes the file to `.refinery/coverage.xml`, which git ignores, and adds the setting to `.refinery.json`.
+- If you say no, or the tests cannot run, it analyzes without coverage and says why. Failing tests are named in the answer.
+- For a single file it does not run the tests; it uses a coverage file that is already current.
+
+Good to know:
+
+- The `analyze_project` tool itself never runs your tests. A coverage file that is older than a Python file is left out, and the report says so. This includes changes made by an improvement run.
 - Only the line and branch numbers of the analyzed files are sent, never the coverage file itself.
 - Coverage does not change the ratings or the Refinery score.
 - JavaScript and TypeScript coverage is not sent yet, so SonarQube counts those files as untested.
@@ -332,7 +342,7 @@ This tool runs AI-written code and changes your files. It limits the risk as fol
 
 - **Sandboxed tests.** Tests run in Docker with `--network none`, a read-only file system, all capabilities dropped, a non-root user, and memory, CPU, process and time limits. Only the dependency image build has network access, and it only installs the packages the project declares. npm packages are installed without running their install scripts.
 - **Isolated scanner.** The SonarQube scanner runs on a temporary copy that holds only the source files, so project files cannot change scanner settings. The token is only sent to the configured SonarQube server.
-- **Isolated inner Claude.** The inner Claude call has no tools, no MCP servers and no slash commands. It gets its prompt on stdin and runs in an empty temporary folder.
+- **Isolated inner Claude.** The inner Claude call has no tools, no MCP servers, no slash commands and none of your hooks. It gets its prompt on stdin and runs in an empty temporary folder.
 - **Path checks.** Paths are checked to stay inside the project root, and the payloads of the `apply_*` tools are treated as untrusted input.
 - **Review ids.** An approval only applies the exact proposal that was reviewed.
 - **Backups.** Every write is backed up, written atomically, and rolled back if the result gets worse.
@@ -371,6 +381,8 @@ Start with `check_setup`. It names the failing part and the fix.
 | `Claude Code is not signed in` | Run `claude` in a terminal and sign in. If `claude` is not on the PATH of the MCP server, set `CLAUDE_PATH` to its full path. |
 | `baseline_failed` | Read `failed_tests` and `test_output` in the result. Tests that need services or the network cannot pass in the sandbox. Tests that simply fail before any change are accepted as known failures (`known_test_failures`). |
 | Dependency image build fails | Check the project's `requirements*.txt`. Set `install_project_dependencies` to `false` to skip it. For JavaScript and TypeScript, `npm ci` must work with the project's `package-lock.json`; run `npm install` to update it. |
+| `The project lists its packages for Poetry` | Export them to a `requirements.txt` as the message says. |
+| Docker uses much disk space | Every new list of packages gets a sandbox image of its own, and old ones stay. `docker image prune --all --filter label=refinery.sandbox=1` removes them; the next run builds the one it needs. |
 | `The project has no package-lock.json` / `does not use Vitest or Jest` | See [Improving JavaScript and TypeScript](#improving-javascript-and-typescript). Such a project can still be analyzed. |
 | `Another ... is already working on this project` | Wait for the other run. A lock left by a crashed run is removed automatically. |
 | A tool call stops after a long time | Long runs report progress every few minutes. If your MCP client still times out, lower `max_files_per_run`. |
@@ -384,7 +396,8 @@ Logs go to stderr. In Claude Code they are in the MCP server log (`claude --debu
 - **Tests that need services** (databases, network) cannot pass in the sandbox, because it has no network.
 - **JavaScript and TypeScript files without tests are not improved,** and the project must use npm with Jest or Vitest (see [Improving JavaScript and TypeScript](#improving-javascript-and-typescript)).
 - **Up to 200 files per language by default.**
-- **Class members are protected by name.** If another file uses a method called `total` on any object, no fix may remove or change a `total` method in a module that other files import. Some harmless changes are rejected because of this.
+- **Public Python names are always kept,** because code outside of the project may use them: functions, classes and variables that do not start with `_`, what `__all__` lists, and what an `__init__.py` imports. An issue that can only be fixed by changing one, such as an unused parameter of a public function, stays for you to decide.
+- **Class members are protected by name.** Only those that project code uses are protected: if another file uses a method called `total` on any object, no fix may remove or change a `total` method in a module that other files import. Some harmless changes are rejected because of this.
 - **Dynamic imports are not followed.** `importlib.import_module` and `__import__` calls are reported but not resolved.
 
 ## Development
@@ -399,7 +412,7 @@ py -3.12 -m venv .venv
 
 The unit tests in `tests/` mock SonarQube, Claude and Docker, and run in a few seconds. Each test gets its own data folder. The integration scripts in `tests/integration/` need a real SonarQube: put `SONAR_TOKEN=...` (and `SONAR_HOST_URL=...` if it is not `http://localhost:9000`) in a `.env` file in the repository root, which they read. The engine itself never reads `.env` files, so a plugin started with `--plugin-dir` takes the token from its plugin settings.
 
-This project sends its own coverage to SonarQube. Run this before you analyze it, and again after every code change:
+This project sends its own coverage to SonarQube. The analyze Skill offers to run this when the code changed; you can also run it by hand:
 
 ```powershell
 .venv\Scripts\python -m coverage run --branch --source=plugins/refinery/engine -m pytest -q

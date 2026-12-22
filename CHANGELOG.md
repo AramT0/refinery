@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+The analyze Skill can measure the test coverage itself, and the fixes of two more quality audits.
+
+### Added
+- **The analyze Skill offers to run your Python tests with coverage** before it analyzes a project, when the coverage file is missing or older than the code. It asks first, because this runs the project's code on your computer, and remembers the answer per project and command. See "Test coverage" in the README.
+- **A Python fix can no longer hide an issue.** A change that adds a comment such as `# NOSONAR`, `# noqa` or `# type: ignore` is refused, as in JavaScript and TypeScript.
+- A project that lists its packages only for Poetry gets a message that says what to do. Its tests used to fail without a reason.
+- The README has a command that removes old sandbox images.
+
+### Changed
+- **Every public Python name is kept,** with its signature, whether a project file uses it or not: users of a library, or a command in `pyproject.toml`, may need it. An issue that only such a change could fix stays for you to decide.
+- `analyze_project` leaves clean files without issues out of its answer and counts them in `clean_files_left_out`. The saved report still has every file.
+- SonarQube from `compose.yaml` starts again after a restart of the computer.
+
+### Fixed
+- **`requirements.txt` files with hashes work,** as `pip-compile --generate-hashes` and `poetry export` write them. So do files that Windows PowerShell saved as UTF-16 or with a byte order mark; their packages were left out silently.
+- **Hooks of your own Claude Code plugins no longer run in Refinery's Claude calls.** They could change the answers and cost extra tokens in every call.
+- Python names made by `type`, a loop, `with`, `match` or `except*` are protected when another file uses them.
+- JavaScript and TypeScript exports in a `namespace`, and `module.exports` inside an `if`, are protected.
+- A setting under `sandbox` with the wrong type, such as `"memory": 512`, is explained. A `config.json` with a byte order mark is read.
+- The report shows the right code line in files with a form feed (a page break).
+- A Python environment is left out whatever its folder is called.
+- A fix in a file with mixed line endings keeps the ones most lines have.
+- Coverage from tests that ran in a container is found in projects with a `src` folder, and a coverage file with an unknown encoding no longer stops the analysis.
+
 ## 4.5.0 (2026-12-22)
 
 SonarQube gets the test coverage of Python projects, so its quality gate can judge real numbers.

@@ -192,7 +192,8 @@ def merge_settings(base, override):
 
 def read_json_settings(settings_path):
     try:
-        settings = json.loads(settings_path.read_text(encoding="utf-8"))
+        # "-sig": Windows PowerShell 5.1 starts UTF-8 files with a byte order mark.
+        settings = json.loads(settings_path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise SetupError(f"Settings file cannot be read: {settings_path} ({error})") from error
 
@@ -272,6 +273,36 @@ def find_unknown_settings(settings, known, prefix=""):
 
     return problems
 
+def find_type_problems(settings, known, prefix=""):
+    """
+    A sentence for each value of settings of another type than in known,
+    the engine's defaults. Docker takes its limits as text or as numbers,
+    and fails without a clear reason when one is the other.
+    """
+
+    problems = []
+
+    for key, default in known.items():
+        if key not in settings:
+            continue
+
+        name = f"{prefix}{key}"
+        value = settings[key]
+
+        if isinstance(default, dict):
+            if isinstance(value, dict):
+                problems.extend(find_type_problems(value, default, f"{name}."))
+            else:
+                problems.append(f"{name} must be a group of settings in {{ }}, not {value!r}.")
+
+        elif isinstance(default, str) and not isinstance(value, str):
+            problems.append(f'{name} must be text in quotes, such as "{default}", not {value!r}.')
+
+        elif isinstance(default, int) and not is_whole_number(value, 1):
+            problems.append(f"{name} must be a whole number above 0, not {value!r}.")
+
+    return problems
+
 def find_config_problems(config):
     """Every problem of the merged settings, as short sentences."""
 
@@ -305,6 +336,9 @@ def find_config_problems(config):
         problems.append(
             f"coverage_report must be a path inside the project, such as \"coverage.xml\", not {coverage_report!r}."
         )
+
+    if not isinstance(config.get("llm_model"), (str, type(None))):
+        problems.append(f"llm_model must be the name of a model in quotes, or null, not {config['llm_model']!r}.")
 
     if config.get("log_level", "INFO") not in LOG_LEVELS:
         problems.append(f"log_level must be one of {', '.join(LOG_LEVELS)}, not {config.get('log_level')!r}.")
@@ -383,11 +417,14 @@ def get_config(project_root=None):
 
     user_config = get_data_dir() / "config.json"
 
-    unknown = []
+    user_problems = []
 
     if user_config.is_file():
         user_settings = read_json_settings(user_config)
-        unknown = find_unknown_settings(user_settings, config)
+        user_problems = find_unknown_settings(user_settings, config) + find_type_problems(
+            # The other settings have checks of their own (see find_config_problems).
+            user_settings, {key: config[key] for key in ("sandbox", "report_dir")}
+        )
         config = merge_settings(config, user_settings)
 
     # The plugin settings are the easy way to change the score settings,
@@ -406,7 +443,7 @@ def get_config(project_root=None):
 
         config = merge_settings(config, project_settings)
 
-    problems = unknown + find_config_problems(config)
+    problems = user_problems + find_config_problems(config)
 
     if problems:
         raise SetupError(

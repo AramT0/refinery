@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import json
 import codecs
 import tokenize
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 BACKUP_DIR = "backups"
 MANIFEST_NAME = "manifest.json"
+LINE_END = re.compile(r"\r\n|\r|\n")
 
 class SourceEncodingError(ValueError):
     pass
@@ -46,6 +48,18 @@ def read_source_code(source_file_path):
             f"File cannot be read: {source_file_path} ({error}). "
             "Save it as UTF-8 or declare its encoding (# -*- coding: ... -*-)."
         ) from error
+
+def split_lines(source_code):
+    """
+    The lines as editors, Python and SonarQube count them. splitlines()
+    also splits at a form feed and other rare characters, which would move
+    every line number after one.
+    """
+
+    lines = LINE_END.split(source_code)
+
+    # The end of the last line starts no new one.
+    return lines if lines[-1] else lines[:-1]
 
 def choose_encoding(source_code, existing_path=None):
     """
@@ -90,9 +104,12 @@ def get_backup_root(project_root):
     return get_project_data_dir(project_root, BACKUP_DIR)
 
 def match_line_endings(new_code, reference_code):
-    normalized_code = new_code.replace("\r\n", "\n")
+    """new_code with the line endings that most lines of reference_code have."""
 
-    if "\r\n" in reference_code:
+    normalized_code = new_code.replace("\r\n", "\n")
+    windows_lines = reference_code.count("\r\n")
+
+    if windows_lines and windows_lines * 2 >= reference_code.count("\n"):
         return normalized_code.replace("\n", "\r\n")
 
     return normalized_code

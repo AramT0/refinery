@@ -170,8 +170,9 @@ def test_code_folder_named_like_an_environment_is_scanned(tmp_path, name):
     assert find_python_files(tmp_path).source_files == [f"{name}/world.py"]
 
 @pytest.mark.parametrize("marker", ["pyvenv.cfg", "conda-meta/history"])
-def test_real_environment_is_left_out(tmp_path, marker):
-    for path in ("env/Lib/module.py", f"env/{marker}"):
+@pytest.mark.parametrize("name", ["env", "myenv", "py312"])
+def test_real_environment_is_left_out(tmp_path, marker, name):
+    for path in (f"{name}/Lib/module.py", f"{name}/{marker}"):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text("", encoding="utf-8")
 

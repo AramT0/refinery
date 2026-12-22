@@ -12,6 +12,7 @@ from pathlib import PurePosixPath
 import tree_sitter_javascript
 import tree_sitter_typescript
 from tree_sitter import Language, Parser
+from services.file_manager import split_lines
 
 JAVASCRIPT = Language(tree_sitter_javascript.language())
 TYPESCRIPT = Language(tree_sitter_typescript.language_typescript())
@@ -28,6 +29,8 @@ CLASSES = {"class_declaration", "abstract_class_declaration", "class"}
 VARIABLES = {"lexical_declaration", "variable_declaration"}
 # Types are compared as a whole: every part of them is their API.
 TYPES = {"interface_declaration", "type_alias_declaration", "enum_declaration"}
+# "namespace X { }" and "declare module X { }".
+NAMESPACES = {"internal_module", "module"}
 FIELDS = {"field_definition", "public_field_definition", "property_signature"}
 # "(x)", "x as T" and "x satisfies T" have the value of x.
 WRAPPERS = {"parenthesized_expression", "as_expression", "satisfies_expression"}
@@ -37,9 +40,6 @@ MOCK_CALLS = {
 }
 # A mock that still loads the real module does not replace all of it.
 REAL_MODULE = re.compile(r"\b(importActual|importOriginal|requireActual)\b")
-
-# Comments that switch a check off. A fix may not hide an issue with one.
-SUPPRESSION = re.compile(r"NOSONAR|eslint-disable|@ts-(ignore|nocheck|expect-error)|biome-ignore|oxlint-disable", re.IGNORECASE)
 
 @dataclass(frozen=True)
 class Signature:
@@ -159,7 +159,7 @@ def get_script_header_end(source_code, path):
         if node.type not in ("comment", "hash_bang_line", "html_comment"):
             return node.start_point[0] + 1
 
-    return len(source_code.splitlines()) + 1
+    return len(split_lines(source_code)) + 1
 
 def get_script_comment_block(source_code, line, path):
     """
@@ -167,7 +167,7 @@ def get_script_comment_block(source_code, line, path):
     block of commented-out code. Comments next to code are no part of it.
     """
 
-    lines = source_code.splitlines()
+    lines = split_lines(source_code)
     blocks = [
         (node.start_point[0] + 1, node.end_point[0] + 1)
         for node in walk(parse(source_code, path))
@@ -187,23 +187,6 @@ def get_script_comment_block(source_code, line, path):
         return {start for start, _ in current}
 
     return set()
-
-def find_added_suppressions(source_code, candidate_code, path):
-    """Comments in the candidate that switch a check off and are not in the original."""
-
-    remaining = [text for _, text in get_script_comments(source_code, path) if SUPPRESSION.search(text)]
-    added = []
-
-    for _, text in get_script_comments(candidate_code, path):
-        if not SUPPRESSION.search(text):
-            continue
-
-        if text in remaining:
-            remaining.remove(text)
-        else:
-            added.append(text)
-
-    return added
 
 # ---------------------------------------------------------------------
 # Signatures
@@ -420,7 +403,27 @@ def get_declared_signatures(node, declared, overloads=None):
     if node.type in TYPES:
         return {name: {name: Signature(normalized(node))}}
 
+    if node.type in NAMESPACES:
+        return {name: {name: Signature("value"), **get_namespace_signatures(name, node, declared)}}
+
     return {name: {name: Signature("value")}}
+
+def get_namespace_signatures(name, node, declared):
+    """What a namespace exports, as "Tax.rate"."""
+
+    signatures = {}
+    body = node.child_by_field_name("body")
+
+    for statement in body.named_children if body is not None else ():
+        declaration = statement.child_by_field_name("declaration") if statement.type == "export_statement" else None
+
+        if declaration is None:
+            continue
+
+        for found in get_declared_signatures(declaration, declared).values():
+            signatures.update({add_prefix(name, key): signature for key, signature in found.items()})
+
+    return signatures
 
 # ---------------------------------------------------------------------
 # Imports and exports
@@ -601,6 +604,19 @@ def add_commonjs_exports(module, expression, declared):
 
         expression = value
 
+def find_conditional_expressions(statement):
+    """The expressions in an "if" and its "else", e.g. "if (...) { module.exports = f }"."""
+
+    stack = [statement]
+
+    while stack:
+        node = stack.pop()
+
+        if node.type == "expression_statement":
+            yield node.named_children[0]
+        elif node.type in ("if_statement", "else_clause", "statement_block"):
+            stack.extend(reversed(node.named_children))
+
 def read_script(source_code, path):
     """The imports and exports of a file. Raises SyntaxError."""
 
@@ -647,6 +663,9 @@ def read_script(source_code, path):
             add_export_statement(module, statement, declared, bindings)
         elif expression is not None and expression.type == "assignment_expression":
             add_commonjs_exports(module, expression, declared)
+        elif statement.type == "if_statement":
+            for inner in find_conditional_expressions(statement):
+                add_commonjs_exports(module, inner, declared)
 
         if in_directives and expression is not None and expression.type == "string":
             # "use client" or "use strict" decides how the whole file runs.

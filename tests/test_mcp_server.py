@@ -144,7 +144,7 @@ def test_analyze_project_success(tmp_path):
     from mcp_server import analyze_project
 
     project_root = str(tmp_path.resolve())
-    expected_report = {"project_score": 100, "passed": True}
+    expected_report = {"project_score": 100, "passed": True, "files": {}, "clean_files_left_out": 0}
 
     with (
         patch("mcp_server.get_config", return_value={}),

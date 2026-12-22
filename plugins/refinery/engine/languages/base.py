@@ -20,6 +20,33 @@ class FixChecker(ABC):
     # More instructions for Claude, as full lines.
     prompt_rules = ""
 
+    # Matches comments that switch a check off (a compiled pattern).
+    suppression = None
+
+    def find_added_suppressions(self, source_code, candidate_code, path):
+        """Comments in the candidate that switch a check off and are not in the original."""
+
+        def find(code):
+            return [text for _, text in self.get_comments(code, path) if self.suppression.search(text)]
+
+        remaining = find(source_code)
+        added = []
+
+        for text in find(candidate_code):
+            if text in remaining:
+                remaining.remove(text)
+            else:
+                added.append(text)
+
+        return added
+
+    def find_hidden_issues(self, source_code, candidate_code, path):
+        """Why the candidate hides an issue instead of fixing it, or None (see find_problem)."""
+
+        added = self.find_added_suppressions(source_code, candidate_code, path)
+
+        return f"suppression_added: {'; '.join(added[:3])}" if added else None
+
     @abstractmethod
     def is_valid_code(self, source_code, path):
         """Whether the code has no syntax error."""

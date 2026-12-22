@@ -11,7 +11,7 @@ v1.0 analyzes and improves a single Python file. v2.0 treats all Python files in
 - All source and test files in the project folder are found automatically.
 - The `import` relations between files become a dependency graph.
 - When a file is improved, Claude also sees the files it uses and the files that use it.
-- The signatures of functions and classes that other files use are kept. The engine checks this with Python's `ast` module.
+- The signatures of public functions and classes, and of private ones that other files use, are kept. The engine checks this with Python's `ast` module.
 - Changes are applied **all or nothing**. The whole project's test suite runs on them together. If anything goes wrong, every file is restored.
 
 The v1.0 tools (`analyze_code`, `improve_code`, `apply_approved_code`) stay as they are. v2.0 adds three project tools next to them. **Later:** `improve_code` runs the project workflow limited to one file, and `apply_approved_code` is gone; one code path instead of two, and a single file is checked against the project's whole test suite (3.0).
@@ -67,7 +67,7 @@ discover_project_files(project_root) -> ProjectFiles
 # ProjectFiles: source_files, test_files (lists of Paths relative to project_root)
 ```
 
-- **Excluded folders:** `.venv`, `venv` and `env` when they hold a Python environment (`pyvenv.cfg` or `conda-meta`), `.git`, `__pycache__`, `.scannerwork`, `backups`, `reports`, `build`, `dist`, `node_modules`, `site-packages`, and every folder whose name starts with `.`.
+- **Excluded folders:** every Python environment (a folder with `pyvenv.cfg` or `conda-meta`), `.git`, `__pycache__`, `.scannerwork`, `backups`, `reports`, `build`, `dist`, `node_modules`, `site-packages`, and every folder whose name starts with `.`.
 - **Test files:** `test_*.py`, `*_test.py`, `conftest.py`, and every file under a `tests/` or `test/` folder.
 - **Limits:**
   - `max_project_files` (default 200). Above it, a `project_too_large` error is returned.
@@ -107,7 +107,7 @@ find_api_breaks(original_code, candidate_code, used_names) -> list[str]
 - **Clashing module names are reported.** When two files get the same module name, such as `app.py` and `src/app.py`, the first is kept and the other is listed in `duplicate_modules`. Files without an import name, such as an `__init__.py` in the root, are listed in `unnamed_files`.
 - **An original file with a syntax error** cannot be parsed, so `extract_public_api` raises `SyntaxError`. The caller (stage 2.4) leaves such files out of improvement; they are listed in `parse_errors`.
 
-**API compatibility rule:** if a name that another project file uses is removed from a candidate, or its signature changes, that candidate is rejected. `async`, `@staticmethod`, `@classmethod`, `@contextmanager` and the fields of a dataclass are part of the signature. The same rule covers the members of the module's classes, and a class that other files use also keeps its special methods (`__len__`) and base classes. A method may move into a base class of the same file. Public names that nothing uses may change freely.
+**API compatibility rule:** if a name that another project file uses is removed from a candidate, or its signature changes, that candidate is rejected. `async`, `@staticmethod`, `@classmethod`, `@contextmanager` and the fields of a dataclass are part of the signature. The same rule covers the members of the module's classes, and a class that other files use also keeps its special methods (`__len__`) and base classes. A method may move into a base class of the same file. Every public name of a module is kept, whether a project file uses it or not (`get_public_names`): a library's users and the commands in `pyproject.toml` are not in the graph. Imports only count in an `__init__.py` or `__all__`, and names from loops or under `if __name__ == "__main__"` do not count. Members of classes that nothing uses may still change.
 
 **Later:** a test that imports a package also covers the modules its `__init__.py` imports (2.7, found on python-attrs/attrs).
 
