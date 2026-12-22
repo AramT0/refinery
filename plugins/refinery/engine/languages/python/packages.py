@@ -11,16 +11,20 @@ Dependencies are read from:
 - pyproject.toml: [project] dependencies, the test and dev groups of
   [project.optional-dependencies] and [dependency-groups]
 
+Poetry's own lists ([tool.poetry.dependencies]) are not read; a project
+that has only those is told to export them.
+
 Options such as --index-url, editable installs and local paths are not
 used, so packages only come from the default package index.
 """
 
+import codecs
 import logging
 import posixpath
 import re
 import tomllib
 from pathlib import Path
-from core.config import ENGINE_ROOT
+from core.config import ENGINE_ROOT, SetupError
 from services.file_manager import resolve_project_path
 from services.sandbox import get_dependency_image_tag
 
@@ -66,6 +70,49 @@ def clean_requirement(line):
 
     return line
 
+def decode_requirements(content):
+    """
+    Like pip: a byte order mark decides. Windows PowerShell 5.1 writes one,
+    for UTF-16 with "pip freeze > requirements.txt". Without it the file is
+    UTF-8, or an older encoding, which only matters for comments.
+    """
+
+    if content.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return content.decode("utf-16", "replace")
+
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return content.decode("latin-1")
+
+def split_requirement_lines(text):
+    """
+    The lines as pip reads them: "\\" at the end continues a line, except
+    in a comment. Options after a requirement, such as its --hash, are cut
+    off: the versions are kept, but the image installs without hashes.
+    """
+
+    lines = []
+    continued = ""
+
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            lines.append(continued)
+            continued = ""
+            continue
+
+        line = continued + line
+        continued = ""
+
+        if line.endswith("\\"):
+            continued = line[:-1] + " "
+        else:
+            lines.append(line)
+
+    lines.append(continued)
+
+    return [line if line.lstrip().startswith("-") else re.split(r"\s--", line, maxsplit=1)[0] for line in lines]
+
 def read_requirements_file(project_root, relative_path, seen):
     # "requirements/../requirements.txt" is the same file as
     # "requirements.txt", so cycles are found on the normalized path.
@@ -78,8 +125,8 @@ def read_requirements_file(project_root, relative_path, seen):
 
     try:
         file_path = resolve_project_path(project_root, relative_path)
-        lines = file_path.read_text(encoding="utf-8").splitlines()
-    except (OSError, ValueError, UnicodeDecodeError) as error:
+        lines = split_requirement_lines(decode_requirements(file_path.read_bytes()))
+    except (OSError, ValueError) as error:
         logger.warning("Requirements file skipped: %s (%s)", relative_path, error)
         return []
 
@@ -108,18 +155,33 @@ def read_requirements_file(project_root, relative_path, seen):
 
     return requirements
 
-def read_pyproject_requirements(project_root):
+def read_pyproject(project_root):
     pyproject_path = Path(project_root) / "pyproject.toml"
 
     if not pyproject_path.is_file():
-        return []
+        return {}
 
     try:
-        pyproject = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        return tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         logger.warning("pyproject.toml could not be read: %s", error)
-        return []
+        return {}
 
+def has_poetry_packages(pyproject):
+    def get_table(parent, name):
+        value = parent.get(name)
+        return value if isinstance(value, dict) else {}
+
+    poetry = get_table(get_table(pyproject, "tool"), "poetry")
+    groups = get_table(poetry, "group")
+    names = {*get_table(poetry, "dependencies"), *get_table(poetry, "dev-dependencies")}
+
+    for group in groups:
+        names |= set(get_table(get_table(groups, group), "dependencies"))
+
+    return bool(names - {"python"})
+
+def read_pyproject_requirements(pyproject):
     project = pyproject.get("project", {})
     lines = list(project.get("dependencies", []))
 
@@ -152,7 +214,18 @@ def collect_project_requirements(project_root):
         if (Path(project_root) / name).is_file():
             requirements += read_requirements_file(project_root, name, seen)
 
-    requirements += read_pyproject_requirements(project_root)
+    pyproject = read_pyproject(project_root)
+    requirements += read_pyproject_requirements(pyproject)
+
+    # Without its packages the tests would fail with "No module named ...",
+    # which does not say what is wrong.
+    if not requirements and has_poetry_packages(pyproject):
+        raise SetupError(
+            "The project lists its packages for Poetry, which Refinery cannot read yet. Write them to a "
+            "requirements.txt next to the pyproject.toml, for example with 'poetry export --with dev -o "
+            "requirements.txt' (it needs the poetry-plugin-export), or set install_project_dependencies to false "
+            "if the tests do not need them."
+        )
 
     return sorted(set(requirements))
 

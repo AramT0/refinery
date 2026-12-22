@@ -191,3 +191,73 @@ def test_clean_requirement_specifiers(line, expected):
 
 def test_clean_requirement_long_line():
     assert clean_requirement("a" * 50_000 + "[" + " " * 50_000) is None
+
+# What "pip-compile --generate-hashes" and "poetry export" write.
+HASHED = (
+    "# This file is generated \\\n"
+    "certifi==2024.8.30 \\\n"
+    "    --hash=sha256:aaa \\\n"
+    "    --hash=sha256:bbb\n"
+    "    # via requests\n"
+    "idna==3.10 ; python_version >= '3.12' \\\n"
+    "    --hash=sha256:ccc\n"
+    "six==1.16.0 --hash=sha256:ddd\n"
+)
+
+def test_requirements_with_hashes(tmp_path):
+    write(tmp_path, "requirements.txt", HASHED)
+
+    assert collect_project_requirements(tmp_path) == [
+        "certifi==2024.8.30", "idna==3.10 ; python_version >= '3.12'", "six==1.16.0"
+    ]
+
+def test_joined_line_cannot_hide_an_option(tmp_path):
+    write(tmp_path, "requirements.txt", "six \\\n--index-url https://example.com/simple\n--extra-index-url \\\nhttps://example.com\n")
+
+    assert collect_project_requirements(tmp_path) == ["six"]
+
+# PowerShell 5.1 writes UTF-16 with ">" and a UTF-8 BOM with "-Encoding utf8".
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+def test_requirements_in_the_encodings_of_windows(tmp_path, encoding):
+    (tmp_path / "requirements.txt").write_bytes("requests==2.34.2\r\nsix\r\n".encode(encoding))
+
+    assert collect_project_requirements(tmp_path) == ["requests==2.34.2", "six"]
+
+def test_requirements_with_a_comment_in_an_old_encoding(tmp_path):
+    (tmp_path / "requirements.txt").write_bytes("# für Tests\nrequests==2.34.2\n".encode("cp1252"))
+
+    assert collect_project_requirements(tmp_path) == ["requests==2.34.2"]
+
+POETRY = """
+[tool.poetry.dependencies]
+python = "^3.12"
+requests = "^2.3"
+"""
+
+@pytest.mark.parametrize("content", [
+    POETRY,
+    "[tool.poetry.group.dev.dependencies]\npytest-mock = '*'\n",
+    "[tool.poetry.dev-dependencies]\npytest-mock = '*'\n",
+])
+def test_poetry_packages_are_not_left_out_silently(tmp_path, content):
+    write(tmp_path, "pyproject.toml", content)
+
+    with pytest.raises(SetupError, match="Poetry"):
+        collect_project_requirements(tmp_path)
+
+def test_poetry_project_with_a_requirements_file(tmp_path):
+    write(tmp_path, "pyproject.toml", POETRY)
+    write(tmp_path, "requirements.txt", "requests==2.34.2\n")
+
+    assert collect_project_requirements(tmp_path) == ["requests==2.34.2"]
+
+@pytest.mark.parametrize("content", ["[tool.poetry.dependencies]\npython = '^3.12'\n", "[tool]\npoetry = 1\n"])
+def test_poetry_project_without_packages(tmp_path, content):
+    write(tmp_path, "pyproject.toml", content)
+
+    assert collect_project_requirements(tmp_path) == []
+
+def test_comment_and_tab_end_a_requirement(tmp_path):
+    write(tmp_path, "requirements.txt", "attrs==1 \\\n# note\nsix==1.16.0\t--index-url https://example.com/simple\n")
+
+    assert collect_project_requirements(tmp_path) == ["attrs==1", "six==1.16.0"]
