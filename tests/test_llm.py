@@ -1,3 +1,7 @@
+import os
+import subprocess
+import sys
+import time
 from unittest.mock import patch, MagicMock
 from services.claude import strip_code_fences, call_llm
 from services.prompts import create_project_fix_prompt
@@ -15,7 +19,7 @@ def test_plain_code_unchanged():
 def test_prompt_sent_through_stdin():
     llm_result = MagicMock(stdout="def add(a, b):\n    return a + b\n")
 
-    with patch("services.claude.subprocess.run", return_value=llm_result) as mock_run:
+    with patch("services.claude.run_claude", return_value=llm_result) as mock_run:
         call_llm("Fix this code", 120)
 
     command = mock_run.call_args.args[0]
@@ -71,7 +75,7 @@ def test_not_signed_in_explained():
     error = subprocess.CalledProcessError(1, ["claude"], output="Invalid API key · Please run /login", stderr="")
 
     with (
-        patch("services.claude.subprocess.run", side_effect=error),
+        patch("services.claude.run_claude", side_effect=error),
         pytest.raises(SetupError, match="not signed in")
     ):
         call_llm("prompt", 10)
@@ -80,7 +84,7 @@ def test_other_llm_errors_unchanged():
     error = subprocess.CalledProcessError(1, ["claude"], output="overloaded", stderr="")
 
     with (
-        patch("services.claude.subprocess.run", side_effect=error),
+        patch("services.claude.run_claude", side_effect=error),
         pytest.raises(subprocess.CalledProcessError)
     ):
         call_llm("prompt", 10)
@@ -106,14 +110,14 @@ def test_long_response_without_closing_fence():
     assert strip_code_fences(response) == response
 
 def test_model_passed_to_claude():
-    with patch("services.claude.subprocess.run", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
+    with patch("services.claude.run_claude", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
         call_llm("prompt", 10, "haiku")
 
     command = mock_run.call_args.args[0]
     assert command[command.index("--model") + 1] == "haiku"
 
 def test_no_model_uses_claude_default():
-    with patch("services.claude.subprocess.run", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
+    with patch("services.claude.run_claude", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
         call_llm("prompt", 10)
 
     assert "--model" not in mock_run.call_args.args[0]
@@ -145,7 +149,7 @@ def test_fix_prompt_asks_for_edits():
     assert "complete corrected source code" not in prompt
 
 def test_system_prompt_chosen_per_call():
-    with patch("services.claude.subprocess.run", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
+    with patch("services.claude.run_claude", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
         call_llm("prompt", 10)
         call_llm("prompt", 10, None, prompts.get_editor_prompt("Python"))
 
@@ -159,19 +163,46 @@ def test_system_prompt_chosen_per_call():
     subprocess.CalledProcessError(1, "claude", stderr="overloaded")
 ])
 def test_one_failed_request_is_an_assistant_error(error):
-    with patch("services.claude.subprocess.run", side_effect=error), pytest.raises(AssistantError):
+    with patch("services.claude.run_claude", side_effect=error), pytest.raises(AssistantError):
         Claude(120).ask("prompt", "system prompt")
 
 def test_missing_sign_in_stays_a_setup_error():
     error = subprocess.CalledProcessError(1, "claude", stderr="Please run /login")
 
-    with patch("services.claude.subprocess.run", side_effect=error), pytest.raises(SetupError):
+    with patch("services.claude.run_claude", side_effect=error), pytest.raises(SetupError):
         Claude(120).ask("prompt", "system prompt")
 
 def test_claude_uses_its_own_settings():
-    with patch("services.claude.subprocess.run", return_value=MagicMock(stdout="fixed\n")) as mock_run:
+    with patch("services.claude.run_claude", return_value=MagicMock(stdout="fixed\n")) as mock_run:
         assert Claude(7, "opus").ask("prompt", "system prompt") == "fixed\n"
 
     assert mock_run.call_args.kwargs["timeout"] == 7
     assert mock_run.call_args.kwargs["input"] == "prompt"
     assert mock_run.call_args.args[0][-4:] == ["--system-prompt", "system prompt", "--model", "opus"]
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows starts Claude through a .cmd wrapper")
+def test_time_limit_also_ends_what_a_cmd_wrapper_started(tmp_path):
+    # npm installs Claude as claude.cmd, which starts the real program.
+    marker = tmp_path / "finished"
+    (tmp_path / "slow.py").write_text(
+        f"import time, pathlib\ntime.sleep(6)\npathlib.Path({str(marker)!r}).touch()\n", encoding="utf-8"
+    )
+    wrapper = tmp_path / "claude.cmd"
+    wrapper.write_text(f'@echo off\n"{sys.executable}" "{tmp_path / "slow.py"}"\n', encoding="utf-8")
+    started = time.monotonic()
+
+    with patch("services.claude.find_claude", return_value=str(wrapper)), pytest.raises(subprocess.TimeoutExpired):
+        call_llm("prompt", 1)
+
+    assert time.monotonic() - started < 5
+    time.sleep(max(0, 7 - (time.monotonic() - started)))
+    assert not marker.exists()
+
+def test_failed_command_keeps_its_output(tmp_path):
+    from services.claude import run_claude
+
+    with pytest.raises(subprocess.CalledProcessError) as raised:
+        run_claude([sys.executable, "-c", "import sys; print(input()); sys.exit('bad')"], "çok", 30, tmp_path)
+
+    assert raised.value.returncode == 1
+    assert "bad" in raised.value.stderr

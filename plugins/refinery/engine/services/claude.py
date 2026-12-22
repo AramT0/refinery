@@ -90,6 +90,51 @@ def get_claude_command(model=None, system_prompt=SYSTEM_PROMPT):
 
     return command
 
+def run_claude(command, input, timeout, cwd):
+    """
+    Like subprocess.run with check=True, but the time limit also ends the
+    programs the command started. On Windows an npm install starts Claude
+    through claude.cmd: subprocess.run would end only that wrapper and
+    then wait for Claude itself, without any limit.
+    """
+
+    process = subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        cwd=cwd
+    )
+
+    try:
+        stdout, stderr = process.communicate(input, timeout=timeout)
+    except BaseException:
+        end_process_tree(process)
+        raise
+
+    if process.returncode != 0:
+        raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
+
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+def end_process_tree(process):
+    if os.name == "nt":
+        try:
+            # Before the wrapper is gone: its children are found through it.
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            logger.warning("Claude's processes could not be ended: %s", error)
+
+    process.kill()
+
+    try:
+        # Collects the ended process and closes its pipes.
+        process.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        logger.warning("Claude did not end after its time limit (process %s).", process.pid)
+
 def call_llm(prompt, llm_timeout, model=None, system_prompt=SYSTEM_PROMPT):
     logger.info("Sending request to LLM. Model: %s", model or "Claude Code default")
 
@@ -101,16 +146,7 @@ def call_llm(prompt, llm_timeout, model=None, system_prompt=SYSTEM_PROMPT):
     # the inner session.
     with tempfile.TemporaryDirectory() as empty_dir:
         try:
-            result = subprocess.run(
-                command,
-                input=prompt,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=True,
-                timeout=llm_timeout,
-                cwd=empty_dir
-            )
+            result = run_claude(command, input=prompt, timeout=llm_timeout, cwd=empty_dir)
         except subprocess.CalledProcessError as error:
             logger.error(
                 "LLM request failed. Return code: %s",
