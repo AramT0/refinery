@@ -3,7 +3,9 @@ import subprocess
 from unittest.mock import patch, MagicMock
 import pytest
 from pathlib import Path
-from sandbox import copy_project, run_project_tests, get_python_path
+from languages.python.pytest_runner import get_python_path
+from project.test_runs import run_project_tests
+from sandbox import copy_project
 from project_files import find_python_files
 
 # The report plugin's tag for every run in these tests (see report()).
@@ -11,7 +13,7 @@ TAG = "@@refinery-test@@"
 
 @pytest.fixture(autouse=True)
 def fixed_report_tag():
-    with patch("sandbox.new_report_tag", return_value=TAG):
+    with patch("languages.python.pytest_runner.new_report_tag", return_value=TAG):
         yield
 
 def report(passed=(), failed=(), collect_errors=(), skipped=(), done=0):
@@ -26,6 +28,7 @@ def report(passed=(), failed=(), collect_errors=(), skipped=(), done=0):
     return "\n".join(lines) + "\n"
 
 SANDBOX_CONFIG = {
+    "language": "python",
     "image": "python-test-sandbox",
     "memory": "256m",
     "cpus": "0.5",
@@ -254,6 +257,7 @@ def test_project_without_tests_skips_suite(tmp_path):
 
 def test_large_data_files_not_copied(tmp_path):
     import sandbox
+    from languages.python import pytest_runner
 
     project_root = tmp_path / "project"
     target_dir = tmp_path / "sandbox"
@@ -298,7 +302,7 @@ def run_with(project_root, project_files, overrides, results, call):
         return call(project_root, project_files, overrides)
 
 def test_parse_pytest_output():
-    from sandbox import parse_pytest_output
+    from languages.python.pytest_runner import parse_pytest_output
 
     failed, passed = parse_pytest_output(SUITE_OUTPUT + "ERROR tests/test_x.py::test_y - fixture\n")
 
@@ -315,7 +319,7 @@ def test_parse_pytest_output():
     "toolz/tests/test_a.py: 2\ntoolz/tests/test_b.py: 1\n\n3 tests collected in 0.1s\n"
 ])
 def test_collected_test_files(tmp_path, output):
-    from sandbox import collect_test_files
+    from languages.python.pytest_runner import collect_test_files
 
     project_root = tmp_path / "project"
     project_files = create_project(project_root)
@@ -330,7 +334,7 @@ def test_collected_test_files(tmp_path, output):
 # pytest 9 exits with 4 when a conftest.py cannot be loaded (BUG-08).
 @pytest.mark.parametrize("return_code", [1, 4])
 def test_baseline_shows_why_pytest_could_not_start(tmp_path, return_code):
-    from sandbox import run_project_baseline
+    from project.test_runs import run_project_baseline
 
     project_root = tmp_path / "project"
     project_files = create_project(project_root)
@@ -349,7 +353,7 @@ def test_baseline_shows_why_pytest_could_not_start(tmp_path, return_code):
     assert "PluginValidationError" in baseline["output"]
 
 def test_baseline_accepts_known_failures(tmp_path):
-    from sandbox import run_project_baseline
+    from project.test_runs import run_project_baseline
 
     project_root = tmp_path / "project"
     project_files = create_project(project_root)
@@ -368,7 +372,7 @@ def test_baseline_accepts_known_failures(tmp_path):
     ]
 
 def test_baseline_strict_when_disabled(tmp_path):
-    from sandbox import run_project_baseline
+    from project.test_runs import run_project_baseline
 
     project_root = tmp_path / "project"
     project_files = create_project(project_root)
@@ -388,7 +392,7 @@ def test_baseline_strict_when_disabled(tmp_path):
     (1, "FAILED tests/test_cart.py::test_a - x\n1 failed in 0.1s\n")
 ])
 def test_baseline_never_accepts_errors_or_nothing_passing(tmp_path, code, output):
-    from sandbox import run_project_baseline
+    from project.test_runs import run_project_baseline
 
     project_root = tmp_path / "project"
     project_files = create_project(project_root)
@@ -402,7 +406,7 @@ def test_baseline_never_accepts_errors_or_nothing_passing(tmp_path, code, output
     assert baseline["ok"] is False
 
 def test_known_failures_allowed_but_new_ones_not(tmp_path):
-    from sandbox import with_known_failures
+    from project.test_runs import with_known_failures
 
     project_root = tmp_path / "project"
     project_files = create_project(project_root)
@@ -425,7 +429,7 @@ def test_known_failures_allowed_but_new_ones_not(tmp_path):
     assert run_with(project_root, project_files, {}, [pytest_result(1, new_failure)], check) is False
 
 def test_generated_tests_get_no_known_failures(tmp_path):
-    from sandbox import with_known_failures
+    from project.test_runs import with_known_failures
 
     project_root = tmp_path / "project"
     project_files = create_project(project_root)
@@ -443,7 +447,7 @@ def test_generated_tests_get_no_known_failures(tmp_path):
     assert passed is False
 
 def test_parse_failed_line_edge_cases():
-    from sandbox import parse_failed_line
+    from languages.python.pytest_runner import parse_failed_line
 
     assert parse_failed_line("FAILED a.py::t - x - y") == "a.py::t"
     assert parse_failed_line("ERROR a.py") == "a.py"
@@ -452,7 +456,7 @@ def test_parse_failed_line_edge_cases():
     assert parse_failed_line("PASSED a.py::t") is None
 
 def test_passed_count_with_long_digit_runs():
-    from sandbox import parse_pytest_output
+    from languages.python.pytest_runner import parse_pytest_output
 
     failed, passed = parse_pytest_output("1" * 50_000 + " failed\n3 passed in 0.1s\n")
 
@@ -478,7 +482,7 @@ def test_sandbox_directory_is_private(tmp_path):
 # ---------------------------------------------------------------------
 
 def check_known(tmp_path, known, stdout, code=1):
-    from sandbox import with_known_failures
+    from project.test_runs import with_known_failures
 
     project_root = tmp_path / "project"
     project_files = create_project(project_root)
@@ -540,7 +544,7 @@ def test_forged_report_lines_are_ignored(tmp_path):
     assert check_known(tmp_path, known, forged) is False
 
 def test_parse_report_reads_only_tagged_lines():
-    from sandbox import parse_report
+    from languages.python.pytest_runner import parse_report
 
     output = (
         "....\n"
@@ -563,6 +567,7 @@ def test_parse_report_reads_only_tagged_lines():
 def test_report_plugin_reports_exact_ids(tmp_path):
     # Runs the real plugin source in a local pytest (no Docker).
     import sandbox
+    from languages.python import pytest_runner
 
     project = tmp_path / "project"
     project.mkdir()
@@ -573,17 +578,17 @@ def test_report_plugin_reports_exact_ids(tmp_path):
         "@pytest.mark.skip\ndef test_skipped():\n    pass\n",
         encoding="utf-8"
     )
-    plugin_dir = sandbox.write_report_plugin(project)
+    plugin_dir = pytest_runner.write_report_plugin(project)
 
     env = {**os.environ, "PYTHONPATH": str(plugin_dir), "REFINERY_REPORT_TAG": TAG}
     env.pop("PYTEST_ADDOPTS", None)
     result = subprocess.run(
         [os.sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider",
-         "-p", sandbox.REPORT_PLUGIN_NAME, "test_p.py"],
+         "-p", pytest_runner.REPORT_PLUGIN_NAME, "test_p.py"],
         cwd=project, capture_output=True, text=True, env=env, timeout=120
     )
 
-    run = sandbox.run_from_output(result.returncode, result.stdout + result.stderr, TAG)
+    run = pytest_runner.run_from_output(result.returncode, result.stdout + result.stderr, TAG)
 
     assert run.report_complete is True
     assert run.failed_tests == {"test_p.py::test_total[price - case0]"}
@@ -615,7 +620,7 @@ def test_generated_tests_must_run_and_pass(tmp_path, generated_stdout):
     assert passed is False
 
 def test_tests_that_passed_before_must_pass_again(tmp_path):
-    from sandbox import with_known_failures
+    from project.test_runs import with_known_failures
 
     project_root = tmp_path / "project"
     project_files = create_project(project_root)
@@ -638,7 +643,7 @@ def test_tests_that_passed_before_must_pass_again(tmp_path):
     assert check("2 passed\n") is False
 
 def test_baseline_reports_passed_tests(tmp_path):
-    from sandbox import run_project_baseline
+    from project.test_runs import run_project_baseline
 
     project_root = tmp_path / "project"
     project_files = create_project(project_root)

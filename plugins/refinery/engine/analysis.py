@@ -223,7 +223,9 @@ def scan_project(project_root, config, scan=None):
     language = get_language_by_key(config["target"])
     project_files = select_for_improvement(project_root, scan, language, config["max_project_files"])
     graph = build_graph(project_root, [(language, project_files)])
-    project_files.generated_test_roots = language.get_test_import_roots(graph)
+
+    if language.test_writer is not None:
+        project_files.generated_test_roots = language.test_writer.get_import_roots(graph)
 
     return project_files, graph
 

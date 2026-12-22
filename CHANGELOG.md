@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.3.0 (2026-12-22)
+
+A new language can now also be improved by adding its own files, not only analyzed. Improving Python, JavaScript and TypeScript works as before; no settings or tool arguments changed.
+
+### Changed
+- **Checking a fix, running the project's tests and writing new tests are parts of a language** (`FixChecker`, `TestRunner` and `TestWriter` in `engine/languages/base.py`). The rest of the engine names no language any more, and a test keeps it that way.
+- A new language's changes always need approval, unless it says otherwise.
+- The tools' descriptions list what the installed languages can do.
+- `known_type_errors` is in every improvement result; it is null when nothing checks the project's types.
+
 ## 4.2.0 (2026-12-22)
 
 A language is now one file or folder in `engine/languages/`, and an analysis shows the links between the files of every language. No settings or tool arguments changed.

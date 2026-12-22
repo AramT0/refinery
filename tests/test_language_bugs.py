@@ -13,7 +13,7 @@ from languages.python.modules import get_importable_name
 from languages.python.syntax import validate_code, validate_test_code
 from project.graph import find_cycles
 from improvement import build_file_context, check_candidate, select_target_files, generate_project_tests
-from sandbox import get_python_path
+from languages.python.pytest_runner import get_python_path
 from validation import validate_file_path
 
 CONFIG = {"max_project_files": 200, "target": "python"}

@@ -5,50 +5,34 @@ improve_code runs the same workflow for a single file of the project.
 """
 
 import hashlib
-import io
+import posixpath
 import re
 import logging
-import tokenize
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from progress import report_progress
 import os
 import subprocess
-from sandbox_image import prepare_sandbox
 from config import get_sonar_properties, get_config
 from edits import apply_edits
 from llm import (
-    FIX_SYSTEM_PROMPT,
-    SCRIPT_FIX_SYSTEM_PROMPT,
     create_project_fix_prompt,
+    get_editor_prompt,
+    get_generator_prompt,
     call_llm,
-    generate_tests,
     find_claude
 )
 from core.scan import SOURCE
 from languages import LANGUAGES, find_language, get_language_by_key, join_names
 from project.scanner import scan_files
-from languages.javascript.code import (
-    find_added_suppressions,
-    find_script_api_breaks,
-    get_script_comment_block,
-    get_script_comments,
-    get_script_header_end,
-    is_valid_script
-)
-from languages.javascript.files import KEY as SCRIPTS, is_script
-from languages.javascript.imports import build_script_context
-from languages.python.api import extract_public_api, find_api_breaks, get_protected_members
-from languages.python.modules import KEY as PYTHON, get_importable_name, get_used_members
-from languages.python.syntax import validate_code, validate_test_code
 from pending_reviews import save_review
-from sandbox import (
+from project.test_runs import (
+    prepare_sandbox,
     run_project_tests_with_output,
     run_project_baseline,
-    with_known_failures,
-    has_passing_test,
-    GENERATED_TESTS_DIR
+    with_known_failures
 )
+from sandbox import has_passing_test, GENERATED_TESTS_DIR
 from analysis import NOT_ANALYZED, run_project_analysis, scan_project, without_file_limit
 from file_manager import (
     read_source_code,
@@ -78,67 +62,14 @@ def read_project_file(project_root, relative_path):
     return read_source_code(resolve_project_path(project_root, relative_path))
 
 def build_file_context(project_root, relative_path, graph, max_chars):
-    """
-    Describes a file's place in the project for the LLM prompt:
-    - the public API of the project modules it imports
-    - the names other files (including tests) use from it
-    Full source code of other files is not included, to save tokens.
-    """
-
-    if is_script(relative_path):
-        return shorten_context(build_script_context(project_root, relative_path, graph), max_chars)
+    """Describes a file's place in the project for the LLM prompt (see FixChecker.describe_context)."""
 
     if relative_path not in graph.files:
         return "No project context is available for this file."
 
-    lines = ["Project modules used by this file:"]
+    context = find_language(relative_path).fix_checker.describe_context(project_root, relative_path, graph)
 
-    for imported_path in sorted(graph.imports[relative_path]):
-        try:
-            public_api = extract_public_api(
-                read_project_file(project_root, imported_path)
-            )
-        except SyntaxError:
-            public_api = {}
-
-        signatures = "; ".join(
-            name if signature in ("variable", "import") else signature
-            for name, signature in sorted(public_api.items())
-        )
-
-        lines.append(f"- {imported_path}: {signatures or 'no public names'}")
-
-    if len(lines) == 1:
-        lines.append("- none")
-
-    used_names = sorted(graph.used_names[relative_path])
-    dependents = sorted(graph.dependents[relative_path])
-    tests = sorted(graph.tests_for[relative_path])
-
-    lines.append(
-        "Files that use this file: "
-        + (", ".join(dependents + tests) or "none")
-    )
-    lines.append(
-        "Names used by other files (keep them and their signatures): "
-        + (", ".join(used_names) or "none")
-    )
-
-    try:
-        members = get_protected_members(
-            read_project_file(project_root, relative_path),
-            get_used_members(graph, relative_path)
-        )
-    except SyntaxError:
-        members = []
-
-    if members:
-        lines.append(
-            "Class members other files may use (keep them and their signatures): "
-            + "; ".join(members)
-        )
-
-    return shorten_context("\n".join(lines), max_chars)
+    return shorten_context(context, max_chars)
 
 def shorten_context(context, max_chars):
     if len(context) > max_chars:
@@ -233,10 +164,9 @@ def select_target_files(
             skipped[path] = "file_too_large"
         elif was_left_unfixed(path, report, attempted_issues) and path in followed_up:
             skipped[path] = "left_unfixed"
-        elif is_script(path) and get_test_origin(
+        elif find_language(path).test_writer is None and get_test_origin(
             path, graph, config["sandbox"].get("baseline_passed")
         ) == "generated":
-            # Tests are generated for Python only so far.
             skipped[path] = "no_tests"
         elif path in unavailable:
             skipped[path] = "test_generation_failed"
@@ -250,7 +180,9 @@ def select_target_files(
 def needs_import_name(path, graph):
     """True for a file without tests that no generated test could import."""
 
-    return not is_script(path) and not graph.tests_for[path] and get_importable_name(graph, path) is None
+    writer = find_language(path).test_writer
+
+    return writer is not None and not graph.tests_for[path] and writer.get_import_name(graph, path) is None
 
 def get_test_origin(path, graph, passed_tests=None):
     """
@@ -270,33 +202,48 @@ def get_test_origin(path, graph, passed_tests=None):
 
     return "generated"
 
-def get_generated_test_path(module_name, project_files, taken=()):
-    # e.g. "shop.checkout" → "tests_generated/test_shop_checkout.py"
+def get_generated_test_path(file_name, project_files, taken=()):
     # taken: paths already chosen in this run; "shop.checkout" and
     # "shop_checkout" would otherwise get the same file.
-    # Only letters, digits and "_", so pytest can import the test itself.
-    base_name = "test_" + re.sub(r"\W", "_", module_name)
-    test_path = f"{GENERATED_TESTS_DIR}/{base_name}.py"
-
+    test_path = posixpath.join(GENERATED_TESTS_DIR, file_name)
     counter = 1
 
     while test_path in project_files.all_files or test_path in taken:
-        test_path = f"{GENERATED_TESTS_DIR}/{base_name}_{counter}.py"
+        test_path = posixpath.join(GENERATED_TESTS_DIR, number_file_name(file_name, counter))
         counter += 1
 
     return test_path
 
+def number_file_name(file_name, number):
+    """("test_cart.py", 2) → "test_cart_2.py"; the whole ending stays, as in "cart_2.test.ts"."""
+
+    stem, dot, ending = file_name.partition(".")
+
+    return f"{stem}_{number}{dot}{ending}"
+
+def generate_tests(source_code, import_name, language, config, feedback=None):
+    logger.info("Generating functional tests.")
+
+    return call_llm(
+        language.test_writer.create_prompt(source_code, import_name, feedback),
+        config["llm_timeout"],
+        config.get("llm_model"),
+        get_generator_prompt(join_names(language.names.values(), "and"))
+    )
+
 def generate_project_tests(project_root, project_files, path, graph, config, test_path):
     """
     Generates tests for one untested project file into test_path. The
-    tests must import the module and pass with the original code in the
+    tests must import the file and pass with the original code in the
     sandbox. Returns (test_path, test_code) or None.
     """
 
+    language = find_language(path)
+    writer = language.test_writer
     # Also the name the approval step looks for in the tests.
-    module_name = get_importable_name(graph, path)
+    import_name = writer.get_import_name(graph, path)
 
-    if module_name is None:
+    if import_name is None:
         logger.warning("No test can import %s: its path is no valid import name.", path)
         return None
 
@@ -313,22 +260,13 @@ def generate_project_tests(project_root, project_files, path, graph, config, tes
         )
 
         try:
-            test_code = generate_tests(
-                source_code,
-                module_name,
-                config["llm_timeout"],
-                config.get("llm_model"),
-                feedback
-            )
+            test_code = generate_tests(source_code, import_name, language, config, feedback)
         except LLM_ERRORS:
             logger.warning("Test generation request failed.")
             continue
 
-        if not validate_test_code(test_code, module_name):
-            feedback = (
-                "The answer was not usable pytest code: it must be valid Python, "
-                f"contain test functions and import the {module_name} module."
-            )
+        if not writer.is_valid_test(test_code, import_name):
+            feedback = f"The answer was not usable: {writer.describe_valid_test(import_name)}"
             continue
 
         # Generated tests describe the current behavior, so they must
@@ -347,7 +285,7 @@ def generate_project_tests(project_root, project_files, path, graph, config, tes
         logger.warning("Generated tests fail on the original code: %s", path)
         feedback = (
             "The tests failed when run against the original code, so they expect "
-            "behavior the code does not have. The end of the pytest output:\n" + output
+            "behavior the code does not have. The end of the test output:\n" + output
         )
 
     return None
@@ -426,7 +364,7 @@ def describe_rejection(reason):
 def get_retry_feedback(path, rejected, test_outputs=None):
     """
     The reason this file's last candidate was rejected, or None. A
-    candidate whose tests failed alone also gets the end of pytest's output.
+    candidate whose tests failed alone also gets the end of the test output.
     """
 
     for item in reversed(rejected):
@@ -450,6 +388,7 @@ def create_candidate(project_root, path, report, graph, config, feedback=None):
 
     source_code = read_project_file(project_root, path)
 
+    language = find_language(path)
     context = build_file_context(
         project_root,
         path,
@@ -462,7 +401,9 @@ def create_candidate(project_root, path, report, graph, config, feedback=None):
         source_code,
         get_prompt_issues(report["files"][path]["issues"]),
         context,
-        feedback
+        feedback,
+        language.fix_checker.empty_values,
+        language.fix_checker.prompt_rules
     )
 
     try:
@@ -470,7 +411,7 @@ def create_candidate(project_root, path, report, graph, config, feedback=None):
             prompt,
             config["llm_timeout"],
             config.get("llm_model"),
-            SCRIPT_FIX_SYSTEM_PROMPT if is_script(path) else FIX_SYSTEM_PROMPT
+            get_editor_prompt(join_names(language.names.values(), "and"))
         )
     except LLM_ERRORS:
         return None, "llm_failed"
@@ -500,75 +441,18 @@ def create_candidate(project_root, path, report, graph, config, feedback=None):
 
     return candidate_code, reason
 
-# The comment functions below read Python unless path names a JavaScript
-# or TypeScript file.
-def get_comments(source_code, path=""):
-    """(line, text) of every comment in the code."""
-
-    if is_script(path):
-        return get_script_comments(source_code, path)
-
-    try:
-        return [
-            (token.start[0], token.string.strip())
-            for token in tokenize.generate_tokens(io.StringIO(source_code).readline)
-            if token.type == tokenize.COMMENT
-        ]
-    except (tokenize.TokenError, SyntaxError):
-        return []
-
 # Comments that are never removed without the user's review: a file's
 # header (shebang, encoding, license) and any license or copyright note.
 LICENSE_WORDS = re.compile(r"copyright|licen[cs]e|spdx-license|\(c\)", re.IGNORECASE)
 
-def get_header_end(source_code, path=""):
-    """The line of the first code token: comments above it are the file's header."""
-
-    if is_script(path):
-        return get_script_header_end(source_code, path)
-
-    try:
-        for token in tokenize.generate_tokens(io.StringIO(source_code).readline):
-            if token.type not in (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.ENCODING):
-                return token.start[0]
-    except (tokenize.TokenError, SyntaxError):
-        return 1
-
-    return len(source_code.splitlines()) + 1
-
-def get_comment_block(source_code, line, path=""):
-    """
-    The lines of the run of comment-only lines around line, e.g. one
-    block of commented-out code (S125), whose issue names its first line.
-    """
-
-    if is_script(path):
-        return get_script_comment_block(source_code, line, path)
-
-    lines = source_code.splitlines()
-
-    def is_comment_line(number):
-        return 1 <= number <= len(lines) and lines[number - 1].lstrip().startswith("#")
-
-    if not is_comment_line(line):
-        return set()
-
-    start = end = line
-
-    while is_comment_line(start - 1):
-        start -= 1
-
-    while is_comment_line(end + 1):
-        end += 1
-
-    return set(range(start, end + 1))
-
 def is_protected_comment(line, text, header_end):
     return line < header_end or bool(LICENSE_WORDS.search(text))
 
-COMMENTED_CODE_RULES = {"python:S125", "javascript:S125", "typescript:S125"}
+# "Sections of code should not be commented out". The number is the same
+# in every language, e.g. "java:S125".
+COMMENTED_CODE_RULE = "S125"
 
-def find_removed_comments(source_code, candidate_code, issues, path=""):
+def find_removed_comments(source_code, candidate_code, issues, path):
     """
     Comments of the original that the candidate drops. Tests and SonarQube
     never see comments, so a dropped license header would otherwise be
@@ -578,13 +462,14 @@ def find_removed_comments(source_code, candidate_code, issues, path=""):
     or copyright note (BUG-06).
     """
 
-    header_end = get_header_end(source_code, path)
+    checker = find_language(path).fix_checker
+    header_end = checker.get_header_end(source_code, path)
     issue_lines = [issue["line"] for issue in issues if issue.get("line")]
     commented_code = set()
 
     for issue in issues:
-        if issue.get("rule") in COMMENTED_CODE_RULES and issue.get("line"):
-            commented_code |= get_comment_block(source_code, issue["line"], path)
+        if issue.get("rule", "").rpartition(":")[2] == COMMENTED_CODE_RULE and issue.get("line"):
+            commented_code |= checker.get_comment_block(source_code, issue["line"], path)
 
     def may_go(line, text):
         if LICENSE_WORDS.search(text):
@@ -600,14 +485,14 @@ def find_removed_comments(source_code, candidate_code, issues, path=""):
 
     return removed_comments(source_code, candidate_code, may_go, path)
 
-def find_removed_protected_comments(source_code, candidate_code, path=""):
+def find_removed_protected_comments(source_code, candidate_code, path):
     """
     The header and license comments the candidate drops. Checked again
     when an approved change set is applied, where the issues that
     allowed other comments to go are no longer known.
     """
 
-    header_end = get_header_end(source_code, path)
+    header_end = find_language(path).fix_checker.get_header_end(source_code, path)
 
     return removed_comments(
         source_code,
@@ -616,11 +501,12 @@ def find_removed_protected_comments(source_code, candidate_code, path=""):
         path
     )
 
-def removed_comments(source_code, candidate_code, may_go, path=""):
-    remaining = Counter(text for _, text in get_comments(candidate_code, path))
+def removed_comments(source_code, candidate_code, may_go, path):
+    checker = find_language(path).fix_checker
+    remaining = Counter(text for _, text in checker.get_comments(candidate_code, path))
     removed = []
 
-    for line, text in get_comments(source_code, path):
+    for line, text in checker.get_comments(source_code, path):
         if remaining[text] > 0:
             remaining[text] -= 1
         elif not may_go(line, text):
@@ -634,33 +520,19 @@ def check_candidate(source_code, candidate_code, path, graph):
     Returns (candidate_code, rejection_reason); exactly one is None.
     """
 
-    script = is_script(path)
+    checker = find_language(path).fix_checker
 
-    if not (is_valid_script(candidate_code, path) if script else validate_code(candidate_code)):
+    if not checker.is_valid_code(candidate_code, path):
         return None, "invalid_syntax"
 
     if candidate_code.replace("\r\n", "\n") == source_code.replace("\r\n", "\n"):
         return None, "unchanged"
 
-    if script:
-        suppressions = find_added_suppressions(source_code, candidate_code, path)
+    problem = checker.find_problem(source_code, candidate_code, path, graph)
 
-        if suppressions:
-            logger.warning("Candidate for %s switches checks off: %s", path, suppressions)
-            return None, "suppression_added: " + "; ".join(suppressions[:3])
-
-        api_breaks = find_script_api_breaks(source_code, candidate_code, path)
-    else:
-        api_breaks = find_api_breaks(
-            source_code,
-            candidate_code,
-            graph.used_names[path],
-            get_used_members(graph, path)
-        )
-
-    if api_breaks:
-        logger.warning("Candidate for %s breaks the API: %s", path, api_breaks)
-        return None, "api_break: " + "; ".join(api_breaks)
+    if problem is not None:
+        logger.warning("Candidate for %s rejected: %s", path, problem)
+        return None, problem
 
     return candidate_code, None
 
@@ -678,7 +550,7 @@ def select_passing_candidates(
     together. If it fails, each candidate is tested alone, failing ones
     are dropped and the remaining ones are tested together again.
     Returns the candidates that pass together (may be empty).
-    test_outputs: filled with path -> the end of pytest's output for
+    test_outputs: filled with path -> the end of the test output for
     each candidate that failed alone, for the retry prompt.
     """
 
@@ -1016,7 +888,8 @@ def prepare_attempt_targets(project_root, project_files, graph, targets, config,
         test_paths = {}
 
         for path in new_paths:
-            test_paths[path] = get_generated_test_path(graph.names[path], project_files, taken)
+            file_name = find_language(path).test_writer.get_file_name(graph, path)
+            test_paths[path] = get_generated_test_path(file_name, project_files, taken)
             taken.add(test_paths[path])
 
         results = run_parallel(
@@ -1084,9 +957,13 @@ def choose_target(scan, only, language):
         other_files = 0
     else:
         counts = {item.key: len(scan.paths(SOURCE, item.names)) for item in LANGUAGES}
-        # Python first, as before there were others; then what there is.
-        candidates = [PYTHON, *(item.key for item in LANGUAGES if item.can_improve)]
-        target = language or next((key for key in candidates if counts[key]), PYTHON)
+        found = [item for item in LANGUAGES if item.can_improve and counts[item.key]]
+
+        if language is None and not found:
+            names = join_names([name for item in LANGUAGES if item.can_improve for name in item.names.values()], "or")
+            raise ValueError(f"No {names} source files found in project.")
+
+        target = language or max(found, key=lambda item: item.improve_first).key
         other_files = sum(count for key, count in counts.items() if key != target)
 
     if not get_language_by_key(target).can_improve:
@@ -1095,7 +972,7 @@ def choose_target(scan, only, language):
 
     return target, other_files
 
-def check_scripts_analyzed(report, only):
+def check_files_analyzed(report, only):
     """
     Stops the run when SonarQube did not analyze the files it is about:
     without their issues there is nothing to fix or to compare with.
@@ -1112,8 +989,9 @@ def check_scripts_analyzed(report, only):
 def get_review_reason(config, details, candidates):
     """Why the candidates need the user's approval, or None when they do not."""
 
-    if any(is_script(path) for path in candidates):
-        return "javascript_typescript"
+    for path in candidates:
+        if find_language(path).always_review:
+            return find_language(path).key
 
     if any(details["test_origins"][path] == "generated" for path in candidates):
         return "generated_tests"
@@ -1129,8 +1007,8 @@ def improve_project(project_root, project_key, only=None, language=None):
     The changes of one attempt are applied together or not at all.
     Files covered by existing tests are applied automatically; when an
     accepted change relies on generated tests, nothing is applied and
-    the whole change set is returned for user review.
-    JavaScript and TypeScript changes are always returned for review.
+    the whole change set is returned for user review. Some languages'
+    changes always are (see Language.always_review).
     language: the key of a language; None chooses by the files.
     """
 
@@ -1144,6 +1022,7 @@ def improve_project(project_root, project_key, only=None, language=None):
     scan = scan_files(project_root, config.get("exclude", []))
     target, other_files = choose_target(scan, only, language)
     config = prepare_sandbox(project_root, {**config, "target": target})
+    changed_language = get_language_by_key(target)
 
     if only is not None:
         # The file limit keeps whole-project runs affordable; a run on
@@ -1158,7 +1037,7 @@ def improve_project(project_root, project_key, only=None, language=None):
         if not_source:
             raise ValueError(
                 "Not a source file of the project (a test file, excluded by the exclude setting, "
-                f"or part of a folder with its own package.json): {', '.join(not_source)}"
+                f"or part of a folder with a project of its own): {', '.join(not_source)}"
             )
 
     def is_done(report):
@@ -1189,7 +1068,7 @@ def improve_project(project_root, project_key, only=None, language=None):
         config, baseline["known_failures"], baseline["passed_tests"], baseline.get("type_errors")
     )
 
-    # Files Python cannot read are never targets (see select_target_files)
+    # Files that cannot be read are never targets (see select_target_files)
     # and are left out, so one of them does not stop the run (BUG-09).
     start_manifest = create_manifest(
         project_root,
@@ -1208,8 +1087,8 @@ def improve_project(project_root, project_key, only=None, language=None):
 
     report = initial_report
 
-    if target == SCRIPTS:
-        check_scripts_analyzed(initial_report, only)
+    if not changed_language.knows_syntax_errors:
+        check_files_analyzed(initial_report, only)
 
     # source path → (test path, test code), or None when generation failed
     generated_tests = {}
@@ -1239,10 +1118,9 @@ def improve_project(project_root, project_key, only=None, language=None):
         result["passed"] = is_done(report)
         result["other_language_files"] = other_files
 
-        if target == SCRIPTS:
-            # None: the project has no TypeScript, or its compiler failed.
-            known_errors = config["sandbox"].get("known_type_errors")
-            result["known_type_errors"] = None if known_errors is None else len(known_errors)
+        # None: nothing checks the types of this project, or the check failed.
+        known_errors = config["sandbox"].get("known_type_errors")
+        result["known_type_errors"] = None if known_errors is None else len(known_errors)
 
         return result
 
@@ -1251,7 +1129,7 @@ def improve_project(project_root, project_key, only=None, language=None):
     attempted_issues = {}
     # Files that had their one follow-up try for issues left unfixed.
     followed_up = set()
-    # path -> the end of pytest's output when its candidate failed alone
+    # path -> the end of the test output when its candidate failed alone
     test_outputs = {}
 
     while not is_done(report) and details["attempt"] < config["max_attempts"]:

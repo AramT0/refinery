@@ -144,9 +144,9 @@ def test_fix_prompt_asks_for_edits():
 def test_system_prompt_chosen_per_call():
     with patch("llm.subprocess.run", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
         call_llm("prompt", 10)
-        call_llm("prompt", 10, None, llm.FIX_SYSTEM_PROMPT)
+        call_llm("prompt", 10, None, llm.get_editor_prompt("Python"))
 
     first, second = (call.args[0] for call in mock_run.call_args_list)
 
     assert first[first.index("--system-prompt") + 1] == llm.SYSTEM_PROMPT
-    assert second[second.index("--system-prompt") + 1] == llm.FIX_SYSTEM_PROMPT
+    assert second[second.index("--system-prompt") + 1] == llm.get_editor_prompt("Python")

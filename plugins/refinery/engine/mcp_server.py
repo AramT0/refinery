@@ -6,7 +6,7 @@ import anyio.from_thread
 import anyio.lowlevel
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from languages import LANGUAGES
+from languages import LANGUAGES, join_names
 from progress import progress_reporter
 from logger_config import setup_logging
 from analysis import run_analysis, run_project_analysis
@@ -39,6 +39,26 @@ mcp = MCPServer("Refinery")
 
 # The keys improve_project accepts, straight from the languages.
 IMPROVABLE = tuple(language.key for language in LANGUAGES if language.can_improve)
+
+def list_languages(condition=lambda language: True):
+    names = sorted(name for language in LANGUAGES if condition(language) for name in language.names.values())
+
+    return join_names(names, "and") if names else "none"
+
+# Placeholders in the tools' descriptions, so that these always tell what
+# the installed languages can do.
+LANGUAGE_FACTS = {
+    "{languages}": list_languages(),
+    "{improvable}": list_languages(lambda language: language.can_improve),
+    "{automatic}": list_languages(lambda language: language.can_improve and not language.always_review),
+    "{generated}": list_languages(lambda language: language.can_improve and language.test_writer is not None)
+}
+
+def describe_languages(function):
+    for placeholder, text in LANGUAGE_FACTS.items():
+        function.__doc__ = function.__doc__.replace(placeholder, text)
+
+    return function
 
 # Errors whose message tells the user what to do. The MCP library hides
 # the message of any other exception, so these are passed on as ToolError.
@@ -105,6 +125,7 @@ def locked(operation):
 @mcp.tool()
 @user_errors
 @locked("analysis")
+@describe_languages
 def analyze_code(
     source_file_path: str,
     project_key: str,
@@ -112,7 +133,7 @@ def analyze_code(
     ctx: Context | None = None
 ) -> dict:
     """
-    Analyze a Python, JavaScript or TypeScript source file using SonarQube.
+    Analyze one source file using SonarQube. Languages: {languages}.
 
     Args:
         source_file_path: Absolute path to the source file.
@@ -150,6 +171,7 @@ def analyze_code(
 @mcp.tool()
 @user_errors
 @locked("improvement")
+@describe_languages
 def improve_code(
     source_file_path: str,
     project_key: str,
@@ -157,17 +179,18 @@ def improve_code(
     ctx: Context | None = None
 ) -> dict:
     """
-    Improve one Python, JavaScript or TypeScript source file of a project
-    using SonarQube and LLM.
+    Improve one source file of a project using SonarQube and LLM.
+    Languages: {improvable}.
 
     Runs the improve_project workflow on this file only: the project's
-    full test suite must pass. For a Python file no project test imports,
-    tests are generated; a JavaScript or TypeScript file needs a passing
-    test of its own. Returns the same result as improve_project.
+    full test suite must pass. When no project test imports the file,
+    tests are generated for these languages: {generated}; in others the
+    file needs a passing test of its own. Returns the same result as
+    improve_project.
     A review_required result is applied with apply_approved_changes.
 
-    May modify a Python file when existing tests cover it. JavaScript and
-    TypeScript changes always need approval first.
+    May modify the file when existing tests cover it, in these languages:
+    {automatic}. Changes in others always need approval first.
 
     Args:
         source_file_path: Absolute path to the source file.
@@ -199,13 +222,14 @@ def improve_code(
 @mcp.tool()
 @user_errors
 @locked("analysis")
+@describe_languages
 def analyze_project(
     project_root: str,
     project_key: str,
     ctx: Context | None = None
 ) -> dict:
     """
-    Analyze all files of a project in the supported languages.
+    Analyze all files of a project. Languages: {languages}.
 
     Discovers source and test files, builds the import dependency graph
     and analyzes every source file with SonarQube in a single run.
@@ -247,6 +271,7 @@ def analyze_project(
 @mcp.tool()
 @user_errors
 @locked("improvement")
+@describe_languages
 def improve_project(
     project_root: str,
     project_key: str,
@@ -254,8 +279,8 @@ def improve_project(
     ctx: Context | None = None
 ) -> dict:
     """
-    Improve all failing files of a project as one connected codebase:
-    either its Python files, or its JavaScript and TypeScript files.
+    Improve all failing files of a project as one connected codebase,
+    in one language per run. Languages: {improvable}.
 
     Files are fixed by the LLM with context about the files they import
     and the names other files use from them. Candidates that remove or
@@ -264,18 +289,20 @@ def improve_project(
     attempt are applied together or not at all, and are rolled back
     when the project's total penalty increases.
 
-    Only Python files covered by existing tests are changed automatically.
-    JavaScript and TypeScript changes always need approval, and files
-    without a passing Jest or Vitest test are skipped.
+    Only files covered by existing tests are changed automatically, and
+    only in these languages: {automatic}. Changes in others always need
+    approval. Tests are generated for these languages: {generated}; in
+    others, files without a passing test are skipped.
     May modify source files of the project.
 
     Args:
-        project_root: Absolute path to the project directory. For
-            JavaScript and TypeScript, the folder with the package.json.
+        project_root: Absolute path to the project directory: the
+            folder with the project's own settings and package files.
         project_key: SonarQube project identifier.
-        language: Which files to improve. Without it, the Python files,
-            or the others when there are none; other_language_files in
-            the result counts the files that were left alone.
+        language: Which files to improve. Name it when the project has
+            several languages; otherwise the engine chooses one.
+            other_language_files in the result counts the files that
+            were left alone.
     """
 
     logger.info("Project improvement tool requested.")

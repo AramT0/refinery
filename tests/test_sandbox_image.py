@@ -1,14 +1,12 @@
 from unittest.mock import MagicMock, patch
 import pytest
 from config import SetupError
-from sandbox_image import (
-    clean_requirement,
-    collect_project_requirements,
-    get_dependency_image_tag,
-    prepare_sandbox
-)
+from languages.python.packages import clean_requirement, collect_project_requirements
+from project.test_runs import prepare_sandbox
+from sandbox_image import get_dependency_image_tag
 
 CONFIG = {
+    "target": "python",
     "install_project_dependencies": True,
     "sandbox": {"image": "python-test-sandbox", "build_timeout": 60}
 }

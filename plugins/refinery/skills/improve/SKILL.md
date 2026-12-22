@@ -111,7 +111,7 @@ In both modes each fix is made with the files it imports and the files that impo
 - Pass the following arguments:
   - project_root: Absolute path of the project root directory.
   - project_key: Validated SonarQube project key.
-  - language: "javascript_typescript" to improve JavaScript and TypeScript, "python" for Python. Leave it out when the project has only one of them.
+  - language: which language to improve; the tool lists the possible values ("javascript_typescript" covers both). Leave it out when the project has only one of them.
 - The engine selects the failing files, finds or generates their tests, and retries on its own. Do not list or pass files.
 - Do not call analyze_project before improve_project.
 - Call improve_project once per improvement request.
@@ -143,7 +143,7 @@ In both modes each fix is made with the files it imports and the files that impo
 
 #### review_required
 
-- Inform the user that explicit approval is required: review_reason says why. generated_tests: at least one proposed change relies on tests that the engine generated. javascript_typescript: changes to these languages always need approval, also when the project's tests pass. review_all_changes: the setting asks to review every change.
+- Inform the user that explicit approval is required: review_reason says why. generated_tests: at least one proposed change relies on tests that the engine generated. The key of a language, such as javascript_typescript: its changes always need approval, also when the project's tests pass. review_all_changes: the setting asks to review every change.
 - Explain that the proposed changes in this change set have not been applied.
 - If any file has changed set to true, explain that those files were already improved automatically in an earlier attempt, using the project's existing tests, and are not part of this review.
 - Keep the review_id returned by the engine; it is all apply_approved_changes needs.
@@ -162,7 +162,7 @@ In both modes each fix is made with the files it imports and the files that impo
   - parse_error: the file has a syntax error and must be fixed by hand first.
   - no_module_name: the file cannot be imported by name, so its tests cannot be checked.
   - no_import_name: the file has no tests, and its path (for example a folder with a hyphen) gives no name a generated test could import it by. Its own tests, or running the improvement from the nested project's folder, solve this.
-  - no_tests: a JavaScript or TypeScript file that no passing Jest or Vitest test imports. The engine does not generate tests for these languages yet; a test for the file solves this.
+  - no_tests: no passing test imports the file, and the engine does not generate tests for its language yet (for example JavaScript and TypeScript). A test for the file solves this.
   - max_files_per_run: the per-run file limit was reached; another run can continue.
   - file_too_large: the file is larger than the max_file_size_kb setting.
   - left_unfixed: Claude left the file's remaining issues unfixed (by returning the file unchanged, or after an applied change and one follow-up try), because fixing them would change the behavior. Asking again would only push toward such a change, so they need a decision by hand. Name the remaining issues from the file's row.

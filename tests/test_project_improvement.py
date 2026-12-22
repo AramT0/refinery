@@ -241,8 +241,8 @@ def test_comment_next_to_an_issue_may_go():
     source = "x = 1\n# TODO: remove\ny = 2\n"
     issues = [{"rule": "python:S1135", "line": 2}]
 
-    assert find_removed_comments(source, "x = 1\ny = 2\n", issues) == []
-    assert find_removed_comments(source, "x = 1\ny = 2\n", []) == ["# TODO: remove"]
+    assert find_removed_comments(source, "x = 1\ny = 2\n", issues, "a.py") == []
+    assert find_removed_comments(source, "x = 1\ny = 2\n", [], "a.py") == ["# TODO: remove"]
 
 @pytest.mark.parametrize("answer, expected_reason", [
     ("RATE = 0.1\n", "invalid_edits"),
@@ -826,34 +826,34 @@ def test_s125_allows_only_its_own_comment_block():
     without_header = "import os\n\nx = 1\n\nz = 3\n# why z is 3\n"
     without_reason = "# Copyright example\nimport os\n\nx = 1\n\nz = 3\n"
 
-    assert find_removed_comments(S125_SOURCE, without_code, issues) == []
-    assert find_removed_comments(S125_SOURCE, without_header, issues) == ["# Copyright example"]
-    assert find_removed_comments(S125_SOURCE, without_reason, issues) == ["# why z is 3"]
+    assert find_removed_comments(S125_SOURCE, without_code, issues, "a.py") == []
+    assert find_removed_comments(S125_SOURCE, without_header, issues, "a.py") == ["# Copyright example"]
+    assert find_removed_comments(S125_SOURCE, without_reason, issues, "a.py") == ["# why z is 3"]
 
 def test_header_is_kept_next_to_an_issue():
     source = "#!/usr/bin/env python\n# Shop tools\nimport os\n"
     issues = [{"rule": "python:S1128", "line": 3}]
 
-    assert find_removed_comments(source, "#!/usr/bin/env python\n", issues) == ["# Shop tools"]
+    assert find_removed_comments(source, "#!/usr/bin/env python\n", issues, "a.py") == ["# Shop tools"]
 
 def test_header_todo_named_by_its_issue_may_go():
     source = "# TODO: rename\nimport os\n"
     issues = [{"rule": "python:S1135", "line": 1}]
 
-    assert find_removed_comments(source, "import os\n", issues) == []
+    assert find_removed_comments(source, "import os\n", issues, "a.py") == []
 
 def test_license_note_is_never_removed():
     source = "x = 1\n# SPDX-License-Identifier: MIT\n# old = 1\n"
     issues = [{"rule": "python:S125", "line": 2}, {"rule": "python:S1135", "line": 2}]
 
-    assert find_removed_comments(source, "x = 1\n", issues) == ["# SPDX-License-Identifier: MIT"]
+    assert find_removed_comments(source, "x = 1\n", issues, "a.py") == ["# SPDX-License-Identifier: MIT"]
 
 def test_protected_comments_checked_without_issues():
     from improvement import find_removed_protected_comments
 
-    assert find_removed_protected_comments(S125_SOURCE, "import os\n\nx = 1\n\nz = 3\n") == ["# Copyright example"]
+    assert find_removed_protected_comments(S125_SOURCE, "import os\n\nx = 1\n\nz = 3\n", "a.py") == ["# Copyright example"]
     assert find_removed_protected_comments(
-        S125_SOURCE, "# Copyright example\nimport os\n\nx = 1\n\nz = 3\n"
+        S125_SOURCE, "# Copyright example\nimport os\n\nx = 1\n\nz = 3\n", "a.py"
     ) == []
 
 

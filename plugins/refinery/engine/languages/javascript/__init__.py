@@ -8,13 +8,16 @@ from languages.javascript.files import (
     is_script_test_file,
     why_script_is_skipped
 )
+from languages.javascript.fixes import ScriptFixChecker
 from languages.javascript.imports import read_script_graph
+from languages.javascript.node_runner import NodeRunner
 
 class JavaScript(Language):
     key = KEY
     names = {"javascript": "JavaScript", "typescript": "TypeScript"}
     extensions = SCRIPT_EXTENSIONS
-    can_improve = True
+    fix_checker = ScriptFixChecker()
+    test_runner = NodeRunner()
     exclude_tests = True
 
     def is_test_file(self, path):

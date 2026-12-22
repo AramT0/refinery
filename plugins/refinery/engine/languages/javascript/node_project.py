@@ -1,8 +1,7 @@
 """
 How a JavaScript or TypeScript project's tests run in the sandbox: which
 test tool it uses, which packages its image needs, and what the tools
-reported. This module starts nothing itself (see sandbox.py and
-sandbox_image.py).
+reported. This module starts nothing itself (see node_runner.py).
 """
 
 import json

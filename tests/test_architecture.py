@@ -17,7 +17,7 @@ LAYERS = {
         "analysis", "improvement", "approval", "backups", "setup_check", "report_details", "reporting", "validation"
     },
     "project": {"scoring"},
-    "languages": {"node_project"},
+    "languages": set(),
     "services": {
         "sonar", "sonar_details", "llm", "edits", "sandbox", "sandbox_image", "file_manager", "pending_reviews",
         "run_lock"
@@ -31,10 +31,6 @@ ORDER = list(LAYERS)
 # Uses of a higher layer from before the rework. Each step removes some;
 # none may be added.
 KNOWN_VIOLATIONS = {
-    ("llm", "languages.javascript.files"),
-    ("sandbox", "node_project"),
-    ("sandbox_image", "languages.javascript.files"),
-    ("sandbox_image", "node_project"),
     ("sonar", "reporting")
 }
 
