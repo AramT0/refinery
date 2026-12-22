@@ -6,7 +6,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 from core.paths import get_project_folder_name
-from reporting import save_report
+from workflows.reporting import save_report
 
 @pytest.mark.parametrize(
     "project_key, expected",
@@ -71,7 +71,7 @@ def test_every_run_gets_its_own_report(tmp_path):
 def test_report_name_collision(tmp_path):
     source = write_source(tmp_path / "example.py")
 
-    with patch("reporting.datetime") as mock_datetime:
+    with patch("workflows.reporting.datetime") as mock_datetime:
         mock_datetime.now.return_value = datetime(2026, 12, 2, 10, 30)
 
         first_path = Path(save_report({"score": 98, "issues": ["A"]}, str(tmp_path), str(source), "reports"))

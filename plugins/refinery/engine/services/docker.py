@@ -11,7 +11,7 @@ import logging
 import subprocess
 import tempfile
 from pathlib import Path
-from config import SetupError
+from core.config import SetupError
 from core.services import Containers
 from services.sandbox import EXIT_CODES, TestRun
 

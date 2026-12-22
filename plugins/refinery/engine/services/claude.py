@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import logging
 from pathlib import Path
-from config import SetupError
+from core.config import SetupError
 from core.services import Assistant, AssistantError
 from services.prompts import DATA_RULE
 

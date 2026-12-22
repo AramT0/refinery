@@ -26,7 +26,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-ENGINE_ROOT = Path(__file__).resolve().parent
+ENGINE_ROOT = Path(__file__).resolve().parent.parent
 
 APP_FOLDER_NAME = ".refinery"
 PROJECT_CONFIG_NAME = ".refinery.json"

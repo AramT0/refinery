@@ -1,8 +1,8 @@
 import threading
 import time
 import pytest
-from improvement import run_parallel
-from progress import progress_reporter, report_progress
+from core.parallel import run_parallel
+from core.progress import progress_reporter, report_progress
 
 def test_messages_sent_in_order():
     sent = []

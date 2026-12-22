@@ -20,7 +20,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from config import get_project_data_dir
+from core.config import get_project_data_dir
 from bootstrap import is_process_running
 
 if os.name == "nt":

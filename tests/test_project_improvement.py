@@ -1,21 +1,17 @@
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 import pytest
-from analysis import scan_project
+from workflows.analyze import scan_project
 from core.graph import DependencyGraph
 from core.services import AssistantError
 from services.file_manager import create_manifest
-from improvement import (
-    build_file_context,
-    select_target_files,
-    create_candidate,
-    select_passing_candidates,
-    apply_project_changes,
-    prepare_attempt_targets,
-    find_removed_comments,
-    describe_rejection,
-    improve_project
-)
+from workflows.apply_changes import apply_project_changes
+from workflows.candidates import build_file_context, create_candidate, select_passing_candidates
+from workflows.feedback import describe_rejection
+from workflows.fix_checks import find_removed_comments
+from workflows.improve import improve_project
+from workflows.targets import select_target_files, prepare_attempt_targets
 from stand_ins import fake_claude, fake_docker, fake_services, fake_sonar
 
 def as_edits(responses):
@@ -301,7 +297,7 @@ def test_all_candidates_pass_together(tmp_path):
     candidates = {"shop/cart.py": CART_FIXED, "shop/pricing.py": PRICING_FIXED}
     rejected = []
 
-    with patch("improvement.run_project_tests_with_output", return_value=(True, "")) as mock_tests:
+    with patch("workflows.candidates.run_project_tests_with_output", return_value=(True, "")) as mock_tests:
         passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, fake_docker(), rejected)
 
     assert passing == candidates
@@ -316,7 +312,7 @@ def test_failing_candidate_dropped(tmp_path):
     def tests_pass(project_root, files, overrides, timeout, sandbox, containers):
         return overrides.get("shop/pricing.py") != "broken", "E   assert 0 == 1"
 
-    with patch("improvement.run_project_tests_with_output", side_effect=tests_pass):
+    with patch("workflows.candidates.run_project_tests_with_output", side_effect=tests_pass):
         passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, fake_docker(), rejected)
 
     assert passing == {"shop/cart.py": CART_FIXED}
@@ -330,7 +326,7 @@ def test_candidates_failing_only_in_combination(tmp_path):
     def tests_pass(project_root, files, overrides, timeout, sandbox, containers):
         return len(overrides) == 1, ""
 
-    with patch("improvement.run_project_tests_with_output", side_effect=tests_pass):
+    with patch("workflows.candidates.run_project_tests_with_output", side_effect=tests_pass):
         passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, fake_docker(), rejected)
 
     assert passing == {}
@@ -341,7 +337,7 @@ def test_candidates_failing_only_in_combination(tmp_path):
 # ---------------------------------------------------------------------
 
 def apply(tmp_path, candidates, manifest, analysis_results):
-    with patch("improvement.run_project_analysis", side_effect=analysis_results) as mock_analysis:
+    with patch("workflows.apply_changes.run_project_analysis", side_effect=analysis_results) as mock_analysis:
         result = apply_project_changes(
             tmp_path / "project",
             "shop",
@@ -428,6 +424,22 @@ REPORT_TESTS = (
     "    assert summary() == 'ok'\n"
 )
 
+# The files of the improvement workflow that use each function.
+USERS = {
+    "run_project_tests_with_output": ("candidates", "generated_tests"),
+    "run_project_analysis": ("improve", "apply_changes")
+}
+
+@contextmanager
+def patch_everywhere(name, side_effect):
+    """Replaces a function in every file of the workflow with one and the same mock."""
+
+    mock = MagicMock(side_effect=side_effect)
+    first, second = USERS[name]
+
+    with patch(f"workflows.{first}.{name}", mock), patch(f"workflows.{second}.{name}", mock):
+        yield mock
+
 def run_improve_project(
     tmp_path,
     llm_responses,
@@ -448,15 +460,12 @@ def run_improve_project(
     claude = fake_claude(as_edits(llm_responses))
 
     with (
-        patch("improvement.get_config", return_value=config),
-        patch(
-            "improvement.run_project_tests_with_output",
-            side_effect=lambda *args: (mock_tests(*args), "1 failed")
-        ),
-        patch("improvement.run_project_analysis", side_effect=analysis_results),
-        patch("improvement.generate_tests", side_effect=generated_tests or []) as mock_generate
+        patch("workflows.improve.get_config", return_value=config),
+        patch_everywhere("run_project_tests_with_output", lambda *args: (mock_tests(*args), "1 failed")),
+        patch_everywhere("run_project_analysis", analysis_results),
+        patch("workflows.generated_tests.generate_tests", side_effect=generated_tests or []) as mock_generate
     ):
-        with baseline_through("improvement", mock_tests):
+        with baseline_through("workflows.improve", mock_tests):
             result = improve_project(str(project_root), "shop", fake_services(claude=claude), only)
 
     return result, claude.ask, mock_generate, mock_tests, project_root
@@ -696,7 +705,7 @@ def test_generated_test_paths_unique_within_a_run(tmp_path):
     generated_tests = {}
 
     with patch(
-        "improvement.generate_project_tests",
+        "workflows.targets.generate_project_tests",
         side_effect=lambda root, files, path, graph, config, services, test_path: (test_path, "")
     ):
         ready = prepare_attempt_targets(tmp_path, project_files, graph, targets, CONFIG, fake_services(), details, generated_tests)
@@ -847,7 +856,7 @@ def test_license_note_is_never_removed():
     assert find_removed_comments(source, "x = 1\n", issues, "a.py") == ["# SPDX-License-Identifier: MIT"]
 
 def test_protected_comments_checked_without_issues():
-    from improvement import find_removed_protected_comments
+    from workflows.fix_checks import find_removed_protected_comments
 
     assert find_removed_protected_comments(S125_SOURCE, "import os\n\nx = 1\n\nz = 3\n", "a.py") == ["# Copyright example"]
     assert find_removed_protected_comments(
@@ -881,7 +890,7 @@ def test_failed_test_generation_frees_its_place(tmp_path):
 def test_target_refill_is_bounded(tmp_path):
     # Every file needs generated tests and none can be generated: test
     # generation stops once more than max_files_per_run files failed.
-    from improvement import choose_attempt_targets, select_target_files
+    from workflows.targets import choose_attempt_targets, select_target_files
 
     report = create_report({"a.py": 50, "b.py": 60, "c.py": 70, "d.py": 80})
     graph = MagicMock()
@@ -896,7 +905,7 @@ def test_target_refill_is_bounded(tmp_path):
             details["skipped"][path] = "test_generation_failed"
         return []
 
-    with patch("improvement.prepare_attempt_targets", side_effect=prepare) as mock_prepare:
+    with patch("workflows.targets.prepare_attempt_targets", side_effect=prepare) as mock_prepare:
         targets = choose_attempt_targets(
             None, None, report, graph, {**CONFIG, "max_files_per_run": 2},
             fake_services(), details, generated_tests, None, {}, set()
@@ -913,7 +922,7 @@ def test_target_refill_is_bounded(tmp_path):
 # ---------------------------------------------------------------------
 
 def test_test_origin_needs_a_passing_test(tmp_path):
-    from improvement import get_test_origin
+    from workflows.targets import get_test_origin
 
     _, graph = create_project(tmp_path)
     test_files = sorted(graph.tests_for["shop/pricing.py"])
@@ -939,11 +948,11 @@ def test_import_only_tests_lead_to_review(tmp_path):
         return {"ok": True, "known_failures": [], "passed_tests": [], "failed_tests": [], "output": ""}
 
     with (
-        patch("improvement.get_config", return_value=CONFIG),
-        patch("improvement.run_project_tests_with_output", side_effect=lambda *args: (mock_tests(*args), "")),
-        patch("improvement.run_project_analysis", side_effect=[create_report(INITIAL_SCORES)]),
-        patch("improvement.generate_tests", side_effect=[REPORT_TESTS] * 6),
-        patch("improvement.run_project_baseline", side_effect=no_passing)
+        patch("workflows.improve.get_config", return_value=CONFIG),
+        patch_everywhere("run_project_tests_with_output", lambda *args: (mock_tests(*args), "")),
+        patch_everywhere("run_project_analysis", [create_report(INITIAL_SCORES)]),
+        patch("workflows.generated_tests.generate_tests", side_effect=[REPORT_TESTS] * 6),
+        patch("workflows.improve.run_project_baseline", side_effect=no_passing)
     ):
         claude = fake_claude(as_edits([CART_FIXED, PRICING_FIXED, REPORT_FIXED]))
         result = improve_project(str(project_root), "shop", fake_services(claude=claude))
@@ -958,9 +967,9 @@ def test_import_only_tests_lead_to_review(tmp_path):
 # ---------------------------------------------------------------------
 
 def test_regressions_found_with_real_scores():
-    from improvement import find_regression
-    from scoring import score_file
-    from reporting import create_project_report
+    from project.scoring import find_regression
+    from project.scoring import score_file
+    from workflows.reporting import create_project_report
 
     weights = {"BLOCKER": 20, "HIGH": 10, "MEDIUM": 5, "LOW": 2, "INFO": 0}
 
@@ -985,7 +994,7 @@ def test_regressions_found_with_real_scores():
     assert "score fell" in find_regression(before, after)
 
 def test_newly_failing_file_and_new_blocker_are_regressions():
-    from improvement import find_regression
+    from project.scoring import find_regression
 
     before = create_report({"a.py": 50, "b.py": 100}, penalty=50)
     after = create_report({"a.py": 100, "b.py": 90}, penalty=10)
@@ -1000,7 +1009,7 @@ def test_newly_failing_file_and_new_blocker_are_regressions():
     assert find_regression(before, after) == "The change added a BLOCKER issue."
 
 def test_real_improvement_is_no_regression():
-    from improvement import find_regression
+    from project.scoring import find_regression
 
     assert find_regression(create_report(INITIAL_SCORES), create_report(FIXED_SCORES)) is None
 
@@ -1059,17 +1068,17 @@ def project_with_candidates(tmp_path):
     return project_root, candidates, create_manifest(project_root, candidates)
 
 def test_edit_saved_right_after_the_backup_is_not_overwritten(tmp_path):
-    import improvement
+    from workflows import apply_changes
 
     project_root, candidates, manifest = project_with_candidates(tmp_path)
-    real_backup = improvement.create_backup_set
+    real_backup = apply_changes.create_backup_set
 
     def backup_then_edit(*args, **kwargs):
         path = real_backup(*args, **kwargs)
         (project_root / "shop/cart.py").write_text(CART + USER_EDIT, encoding="utf-8", newline="")
         return path
 
-    with patch("improvement.create_backup_set", side_effect=backup_then_edit):
+    with patch("workflows.apply_changes.create_backup_set", side_effect=backup_then_edit):
         (status, _, _), mock_analysis = apply(tmp_path, candidates, manifest, [])
 
     assert status == "source_changed"

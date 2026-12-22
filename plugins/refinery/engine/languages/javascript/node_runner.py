@@ -6,7 +6,7 @@ sandbox, and TypeScript's type check after it.
 import logging
 import uuid
 from pathlib import Path
-from config import SetupError
+from core.config import SetupError
 from languages.base import TestRunner
 from languages.javascript.node_project import (
     create_node_dockerfile,
@@ -15,7 +15,7 @@ from languages.javascript.node_project import (
     parse_node_output,
     read_node_project
 )
-from progress import report_progress
+from core.progress import report_progress
 from services.sandbox import (
     COLLECTION_ERROR,
     PASSED,

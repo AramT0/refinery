@@ -1,7 +1,7 @@
 """The files and graphs of a test project, picked the way the workflows pick them."""
 
 import sys
-from analysis import scan_project
+from workflows.analyze import scan_project
 from core.scan import EXCLUDED, SOURCE, TEST, ProjectFiles
 from languages.javascript.files import KEY as SCRIPTS
 from languages.python.modules import KEY as PYTHON

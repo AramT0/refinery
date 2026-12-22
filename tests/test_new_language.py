@@ -10,16 +10,16 @@ import re
 from pathlib import Path
 import pytest
 import languages
-from approval import apply_approved_changes
+from workflows.approve import apply_approved_changes
 from core.graph import DependencyGraph
-from improvement import improve_project
+from workflows.improve import improve_project
 from languages.base import FixChecker, Language, TestRunner, TestWriter
 from project_files import find_files
 from services.sandbox import TestRun
 from stand_ins import fake_claude, fake_services, fake_sonar
 from test_script_improvement import CONFIG
 from test_languages import analyze, analyzed, create
-from validation import validate_file_path
+from workflows.validation import validate_file_path
 
 ENGINE = Path(languages.__file__).resolve().parent.parent
 
@@ -102,7 +102,7 @@ def test_file_sonarqube_cannot_analyze_is_named(tmp_path, add_language):
 def test_analyze_only_language_is_not_improved(tmp_path, add_language, monkeypatch):
     add_language(Toy())
     create_project(tmp_path)
-    monkeypatch.setattr("improvement.get_config", lambda root: {"exclude": []})
+    monkeypatch.setattr("workflows.improve.get_config", lambda root: {"exclude": []})
 
     assert validate_file_path(str(tmp_path / "lib/a.toy"), tmp_path.resolve()).name == "a.toy"
 
@@ -245,7 +245,7 @@ def improve(tmp_path, add_language, monkeypatch):
     # The sandbox config is prepared as in a real run.
     from project.test_runs import prepare_sandbox
 
-    for module in ("improvement", "approval"):
+    for module in ("workflows.improve", "workflows.approve"):
         monkeypatch.setattr(f"{module}.prepare_sandbox", prepare_sandbox)
         monkeypatch.setattr(f"{module}.get_config", lambda *args: TOY_CONFIG)
 
@@ -329,7 +329,7 @@ def test_language_contract(tmp_path, language):
 # except what is about the Python that runs the engine itself.
 OWN_PYTHON = {"bootstrap", "launcher", "setup_check", "sonarqube"}
 SHARED = [
-    *(path for folder in ("", "core", "project", "services") for path in (ENGINE / folder).glob("*.py")
+    *(path for folder in ("", "core", "project", "services", "workflows") for path in (ENGINE / folder).glob("*.py")
       if path.stem not in OWN_PYTHON), ENGINE / "languages/__init__.py", ENGINE / "languages/base.py"
 ]
 LANGUAGE_NAME = re.compile("|".join([

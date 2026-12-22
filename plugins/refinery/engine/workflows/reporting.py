@@ -2,8 +2,8 @@ import json
 import logging
 from pathlib import Path
 from datetime import datetime
-from config import get_project_data_dir
-from scoring import calculate_project_score
+from core.config import get_project_data_dir
+from project.scoring import calculate_project_score
 
 logger = logging.getLogger(__name__)
 

@@ -49,7 +49,7 @@ def run_project_baseline(
     known_failures, type_errors (see
     with_known_failures), passed_tests (exact ids of the project's tests that
     ran and passed: the evidence that a file's tests really run, see
-    improvement.get_test_origin), failed_tests and output (the end of
+    targets.get_test_origin), failed_tests and output (the end of
     the test output).
 
     Some tests fail in any sandbox, for example tests that read the

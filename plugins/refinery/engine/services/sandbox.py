@@ -35,7 +35,7 @@ COLLECTION_ERROR = 2
 NO_TESTS = 5
 EXIT_CODES = {0, 1, 2, 3, 4, 5}
 
-# Generated tests live here in the sandbox copy. Only approval.py may save
+# Generated tests live here in the sandbox copy. Only saved_tests.py may save
 # approved ones into the project, and never into this folder.
 GENERATED_TESTS_DIR = "tests_generated"
 

@@ -1,6 +1,6 @@
 import json
 import pytest
-from config import (
+from core.config import (
     get_config,
     get_data_dir,
     get_project_data_dir,
@@ -92,7 +92,7 @@ def test_data_dir_is_the_plugin_folder(monkeypatch, tmp_path):
 def test_data_dir_outside_the_plugin(monkeypatch, tmp_path):
     monkeypatch.delenv("REFINERY_HOME")
     monkeypatch.setenv("CLAUDE_PLUGIN_DATA", "${CLAUDE_PLUGIN_DATA}")
-    monkeypatch.setattr("config.Path.home", lambda: tmp_path)
+    monkeypatch.setattr("core.config.Path.home", lambda: tmp_path)
 
     assert get_data_dir() == tmp_path / ".refinery"
 
@@ -135,7 +135,7 @@ def test_sonar_host_from_environment(monkeypatch):
 
 def test_project_cannot_raise_user_limits(tmp_path):
     import json
-    from config import get_config
+    from core.config import get_config
 
     project = tmp_path / "project"
     project.mkdir()
@@ -154,7 +154,7 @@ def test_project_cannot_raise_user_limits(tmp_path):
 
 def test_exclude_from_user_and_project(tmp_path, monkeypatch):
     import json
-    from config import get_config, get_data_dir
+    from core.config import get_config, get_data_dir
 
     get_data_dir().mkdir(parents=True, exist_ok=True)
     (get_data_dir() / "config.json").write_text(json.dumps({"exclude": ["docs"]}), encoding="utf-8")
@@ -177,7 +177,7 @@ def test_exclude_from_user_and_project(tmp_path, monkeypatch):
 ])
 def test_invalid_exclude_rejected(tmp_path, patterns):
     import json
-    from config import get_config, SetupError
+    from core.config import get_config, SetupError
 
     project = tmp_path / "project"
     project.mkdir()
@@ -189,7 +189,7 @@ def test_invalid_exclude_rejected(tmp_path, patterns):
 
 @pytest.mark.parametrize("value", ["", "   ", "${user_config.sonar_token}"])
 def test_empty_plugin_option_counts_as_unset(monkeypatch, tmp_path, value):
-    from config import initialize_environment, SetupError
+    from core.config import initialize_environment, SetupError
 
     monkeypatch.setenv("SONAR_TOKEN", value)
 
@@ -264,7 +264,7 @@ def test_plugin_options_match_the_engine():
     # Every score option in plugin.json reaches the engine through .mcp.json
     # under a variable the engine reads.
     from pathlib import Path
-    from config import PLUGIN_SCORE_OPTIONS
+    from core.config import PLUGIN_SCORE_OPTIONS
 
     plugin = Path(__file__).resolve().parents[1] / "plugins" / "refinery"
     options = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["userConfig"]
@@ -294,7 +294,7 @@ import pytest
 ])
 def test_invalid_user_settings_refused(user_settings, message):
     import json
-    from config import get_config, get_data_dir, SetupError
+    from core.config import get_config, get_data_dir, SetupError
 
     get_data_dir().mkdir(parents=True, exist_ok=True)
     (get_data_dir() / "config.json").write_text(json.dumps(user_settings), encoding="utf-8")
@@ -303,8 +303,8 @@ def test_invalid_user_settings_refused(user_settings, message):
         get_config()
 
 def test_scores_stay_between_0_and_100_with_valid_settings():
-    from config import get_config
-    from scoring import score_file
+    from core.config import get_config
+    from project.scoring import score_file
 
     config = get_config()
     issue = {"rule": "r", "message": "m", "status": "OPEN", "line": 1,
@@ -314,7 +314,7 @@ def test_scores_stay_between_0_and_100_with_valid_settings():
 
 def test_project_weight_above_100_refused(tmp_path):
     import json
-    from config import get_config, SetupError
+    from core.config import get_config, SetupError
 
     (tmp_path / ".refinery.json").write_text(json.dumps({"severity_weights": {"LOW": 101}}), encoding="utf-8")
 
@@ -323,7 +323,7 @@ def test_project_weight_above_100_refused(tmp_path):
 
 def test_old_test_timeout_setting_still_loads(tmp_path, caplog):
     import json
-    from config import get_config
+    from core.config import get_config
 
     (tmp_path / ".refinery.json").write_text(json.dumps({"test_timeout": 5}), encoding="utf-8")
 

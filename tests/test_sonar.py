@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 import pytest
 import requests
-from config import SetupError
+from core.config import SetupError
 from services.sonar_data import get_issue_file_path
 from services.sonarqube import run_sonar_scan, get_sonar_issues, redact
 

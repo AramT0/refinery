@@ -11,7 +11,7 @@ import uuid
 import requests
 from bootstrap import MINIMUM_PYTHON
 from services.sonarqube import get_scanner_path
-from config import (
+from core.config import (
     SetupError,
     get_config,
     get_data_dir,

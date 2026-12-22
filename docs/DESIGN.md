@@ -48,7 +48,7 @@ improve_project(project_root, project_key)
 
 ## 4. Components
 
-**Module layout (after the v2.2 merge):**
+**Module layout (after the v2.2 merge).** Since 4.3.2 these files are in `workflows/`, one per job, with `scoring.py` in `project/` and `config.py` in `core/`. [ARCHITECTURE.md](ARCHITECTURE.md), section 9, shows where each one went.
 
 | Module | Responsibility |
 |---|---|

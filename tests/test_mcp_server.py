@@ -250,7 +250,7 @@ def test_check_setup_tool():
 
 def test_tools_report_missing_token(tmp_path, monkeypatch):
     from mcp_server import analyze_project
-    from config import SetupError
+    from core.config import SetupError
 
     monkeypatch.delenv("SONAR_TOKEN", raising=False)
 

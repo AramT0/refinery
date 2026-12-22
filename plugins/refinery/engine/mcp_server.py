@@ -7,31 +7,31 @@ import anyio.lowlevel
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from languages import LANGUAGES, join_names
-from progress import progress_reporter
-from logger_config import setup_logging
-from analysis import run_analysis, run_project_analysis
-from improvement import improve_project as run_project_improvement
-from approval import apply_approved_changes as apply_changes
-from config import (
+from core.progress import progress_reporter
+from core.logger_config import setup_logging
+from workflows.analyze import run_analysis, run_project_analysis
+from workflows.improve import improve_project as run_project_improvement
+from workflows.approve import apply_approved_changes as apply_changes
+from core.config import (
     get_config,
     get_default_config,
     get_sonar_properties,
     initialize_environment,
     SetupError
 )
-from setup_check import check_setup as run_setup_check
+from workflows.setup_check import check_setup as run_setup_check
 from core.services import Services
 from services.claude import Claude
 from services.docker import Docker
 from services.sonarqube import SonarQube
 from services.run_lock import project_lock, ProjectBusyError
 from services.file_manager import recover_interrupted_change
-from backups import (
+from workflows.backups import (
     BackupError,
     list_backups as find_backups,
     restore_backup as restore_from_backup
 )
-from validation import (
+from workflows.validation import (
     validate_project_key,
     validate_project_root,
     validate_file_path

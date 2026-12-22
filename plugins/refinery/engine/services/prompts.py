@@ -34,7 +34,7 @@ def describe_previous_attempt(feedback):
 def create_project_fix_prompt(file_path, source_code, issues, context, feedback=None, empty_values="null", rules=""):
     """
     Prompt for one file of a project. context (see
-    improvement.build_file_context) describes the project modules this
+    candidates.build_file_context) describes the project modules this
     file uses and the names other files use from it. feedback says why
     the previous answer for this file was rejected. empty_values and rules
     come from the file's language (see languages.base.FixChecker).

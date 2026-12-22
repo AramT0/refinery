@@ -1,7 +1,7 @@
 import json
 import pytest
-from analysis import run_project_analysis, group_issues_by_file
-from scoring import calculate_project_score
+from workflows.analyze import run_project_analysis, group_issues_by_file
+from project.scoring import calculate_project_score
 from stand_ins import fake_sonar
 
 CONFIG = {
@@ -149,7 +149,7 @@ def test_project_without_sources(tmp_path):
 # ---------------------------------------------------------------------
 
 def analyze_single(project_root, relative_path, config=CONFIG, issues=()):
-    from analysis import run_analysis
+    from workflows.analyze import run_analysis
 
     sonar = fake_sonar(issues)
     report = run_analysis(str(project_root / relative_path), "shop", str(project_root), sonar, config)

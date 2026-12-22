@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock, patch
-from config import SetupError
-import setup_check
-from setup_check import check, check_setup
+from core.config import SetupError
+from workflows import setup_check
+from workflows.setup_check import check, check_setup
 
 def test_check_reports_setup_errors():
     def failing():
@@ -21,7 +21,7 @@ def test_check_never_raises():
 def test_all_checks_pass(monkeypatch):
     for name in ("check_python", "check_data_dir", "check_token", "check_sonarqube", "check_ratings",
                  "check_scanner", "check_docker", "check_claude", "check_claude_sign_in"):
-        monkeypatch.setattr(f"setup_check.{name}", lambda: "fine")
+        monkeypatch.setattr(f"workflows.setup_check.{name}", lambda: "fine")
 
     result = check_setup()
 
@@ -33,14 +33,14 @@ def test_all_checks_pass(monkeypatch):
 
 def test_missing_token_skips_server_and_sign_in_optional(monkeypatch):
     for name in ("check_python", "check_data_dir", "check_scanner", "check_docker", "check_claude"):
-        monkeypatch.setattr(f"setup_check.{name}", lambda: "fine")
+        monkeypatch.setattr(f"workflows.setup_check.{name}", lambda: "fine")
 
     def no_token():
         raise SetupError("SONAR_TOKEN is not configured.")
 
-    monkeypatch.setattr("setup_check.check_token", no_token)
+    monkeypatch.setattr("workflows.setup_check.check_token", no_token)
     sign_in = MagicMock()
-    monkeypatch.setattr("setup_check.check_claude_sign_in", sign_in)
+    monkeypatch.setattr("workflows.setup_check.check_claude_sign_in", sign_in)
 
     result = check_setup(include_claude_sign_in=False)
     checks = {item["name"]: item for item in result["checks"]}
@@ -53,14 +53,14 @@ def test_sonarqube_check(monkeypatch):
     monkeypatch.setenv("SONAR_TOKEN", "token")
     responses = [MagicMock(json=lambda: {"status": "UP", "version": "26.1"}), MagicMock(json=lambda: {"valid": True})]
 
-    with patch("setup_check.sonar_get", side_effect=responses):
+    with patch("workflows.setup_check.sonar_get", side_effect=responses):
         assert "token accepted" in setup_check.check_sonarqube()
 
 def test_sonarqube_rejects_token(monkeypatch):
     monkeypatch.setenv("SONAR_TOKEN", "token")
     responses = [MagicMock(json=lambda: {"status": "UP"}), MagicMock(json=lambda: {"valid": False})]
 
-    with patch("setup_check.sonar_get", side_effect=responses):
+    with patch("workflows.setup_check.sonar_get", side_effect=responses):
         result = check("SonarQube server", setup_check.check_sonarqube)
 
     assert result["ok"] is False
@@ -78,32 +78,32 @@ def docker_ps(stdout):
     return MagicMock(return_value=MagicMock(returncode=0, stdout=stdout))
 
 def test_unreachable_with_running_container_says_still_starting(monkeypatch):
-    monkeypatch.setattr("setup_check.subprocess.run", docker_ps("sonarqube\tsonarqube:community\trunning\n"))
+    monkeypatch.setattr("workflows.setup_check.subprocess.run", docker_ps("sonarqube\tsonarqube:community\trunning\n"))
 
-    with patch("setup_check.sonar_get", side_effect=unreachable):
+    with patch("workflows.setup_check.sonar_get", side_effect=unreachable):
         result = check("SonarQube server", setup_check.check_sonarqube)
 
     assert "still starting" in result["detail"]
 
 def test_unreachable_with_stopped_container_says_how_to_start(monkeypatch):
-    monkeypatch.setattr("setup_check.subprocess.run", docker_ps("other\tpostgres:17\trunning\nshop-sonarqube-1\tsonarqube:community\texited\n"))
+    monkeypatch.setattr("workflows.setup_check.subprocess.run", docker_ps("other\tpostgres:17\trunning\nshop-sonarqube-1\tsonarqube:community\texited\n"))
 
-    with patch("setup_check.sonar_get", side_effect=unreachable):
+    with patch("workflows.setup_check.sonar_get", side_effect=unreachable):
         result = check("SonarQube server", setup_check.check_sonarqube)
 
     assert "docker start shop-sonarqube-1" in result["detail"]
 
 def test_unreachable_without_container_points_to_quick_start(monkeypatch):
-    monkeypatch.setattr("setup_check.subprocess.run", MagicMock(side_effect=FileNotFoundError))
+    monkeypatch.setattr("workflows.setup_check.subprocess.run", MagicMock(side_effect=FileNotFoundError))
 
-    with patch("setup_check.sonar_get", side_effect=unreachable):
+    with patch("workflows.setup_check.sonar_get", side_effect=unreachable):
         result = check("SonarQube server", setup_check.check_sonarqube)
 
     assert "not reachable" in result["detail"]
     assert "quick start" in result["detail"]
 
 def test_starting_status_says_still_starting():
-    with patch("setup_check.sonar_get", return_value=MagicMock(json=lambda: {"status": "STARTING"})):
+    with patch("workflows.setup_check.sonar_get", return_value=MagicMock(json=lambda: {"status": "STARTING"})):
         result = check("SonarQube server", setup_check.check_sonarqube)
 
     assert "still starting" in result["detail"]
@@ -153,7 +153,7 @@ def test_ratings_are_not_known_before_the_first_analysis():
 def test_missing_ratings_do_not_make_the_engine_unready(monkeypatch):
     for name in ("check_python", "check_data_dir", "check_token", "check_sonarqube",
                  "check_scanner", "check_docker", "check_claude"):
-        monkeypatch.setattr(f"setup_check.{name}", lambda: "fine")
+        monkeypatch.setattr(f"workflows.setup_check.{name}", lambda: "fine")
 
     with ratings_answers([{"key": "shop"}], 403):
         result = check_setup(include_claude_sign_in=False)

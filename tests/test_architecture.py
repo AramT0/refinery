@@ -9,26 +9,24 @@ import pytest
 
 ENGINE = Path(__file__).resolve().parent.parent / "plugins" / "refinery" / "engine"
 
-# From the top to the bottom. Folders are layers of their own; the files
-# that did not move yet are listed with the layer they belong to.
+# From the top to the bottom. A folder is a layer; the files next to the
+# folders are listed with theirs.
 LAYERS = {
     "server": {"launcher", "mcp_server"},
-    "workflows": {
-        "analysis", "improvement", "approval", "backups", "setup_check", "report_details", "reporting", "validation"
-    },
-    "project": {"scoring"},
+    "workflows": set(),
+    "project": set(),
     "languages": set(),
     "services": set(),
     # bootstrap stays next to the launcher that starts it, but uses only the
     # standard library and is shared by every layer.
-    "core": {"bootstrap", "config", "progress", "logger_config"}
+    "core": {"bootstrap"}
 }
 ORDER = list(LAYERS)
 
 # The files that contact SonarQube, Claude and Docker. The workflows get
 # them handed in (core/services.py); check_setup checks the real ones.
 REAL_SERVICES = {"services.sonarqube", "services.sonar_api", "services.sonar_details", "services.claude", "services.docker"}
-MAY_USE_REAL_SERVICES = {"mcp_server", "setup_check"} | REAL_SERVICES
+MAY_USE_REAL_SERVICES = {"mcp_server", "workflows.setup_check"} | REAL_SERVICES
 
 def get_layer(module):
     folder = module.split(".")[0]

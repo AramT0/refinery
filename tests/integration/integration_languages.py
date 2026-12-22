@@ -4,8 +4,8 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from analysis import run_project_analysis
-from config import get_config
+from workflows.analyze import run_project_analysis
+from core.config import get_config
 from mcp_server import create_services
 
 # Real integration check: analyzes a project with Python, JavaScript and
