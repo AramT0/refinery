@@ -140,18 +140,13 @@ def test_targets_sorted_by_score(tmp_path):
     assert targets == ["shop/cart.py", "shop/pricing.py", "shop/report.py"]
     assert skipped == {}
 
-def test_file_left_unfixed_gets_one_follow_up(tmp_path):
+def test_file_with_only_issues_claude_left_is_not_chosen_again(tmp_path):
     _, graph = create_project(tmp_path)
-    report = create_report(INITIAL_SCORES)
     # pricing.py was changed in an earlier attempt and kept the same issue.
     attempted = {"shop/pricing.py": [{"rule": "python:S1481", "line": 9}]}
 
-    targets, _ = select_target_files(report, graph, CONFIG, attempted_issues=attempted)
-    assert "shop/pricing.py" in targets
+    targets, skipped = select_target_files(create_report(INITIAL_SCORES), graph, CONFIG, attempted_issues=attempted)
 
-    targets, skipped = select_target_files(
-        report, graph, CONFIG, attempted_issues=attempted, followed_up={"shop/pricing.py"}
-    )
     assert "shop/pricing.py" not in targets
     assert skipped["shop/pricing.py"] == "left_unfixed"
 
@@ -571,42 +566,40 @@ def test_review_all_changes_reviews_files_with_tests(tmp_path):
     mock_generate.assert_not_called()
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
 
-def test_issue_left_unfixed_gets_one_follow_up_then_stops(tmp_path):
-    # cart.py is fixed; pricing.py is changed but keeps its issue. The
-    # follow-up answer is the file unchanged, so the run ends there.
+def test_issue_left_after_a_change_is_not_asked_about_again(tmp_path):
+    # cart.py is fixed; pricing.py is changed but keeps its issue. In tests on
+    # real projects a second request about such an issue never fixed it.
     after = {**TESTED_INITIAL_SCORES, "shop/cart.py": 100}
 
     result, mock_llm, _, _, _ = run_improve_project(
         tmp_path,
-        [CART_FIXED, PRICING_FIXED, PRICING_FIXED],
+        [CART_FIXED, PRICING_FIXED],
         [create_report(TESTED_INITIAL_SCORES), create_report(after)],
         config={**CONFIG, "max_attempts": 3}
     )
 
     assert result["status"] == "no_eligible_files"
-    assert result["attempts"] == 2
-    assert mock_llm.call_count == 3
-    assert "If none of them can, answer only NO_CHANGES." in mock_llm.call_args_list[2].args[0]
+    assert result["attempts"] == 1
+    assert mock_llm.call_count == 2
 
     files = {file["path"]: file for file in result["files"]}
     assert files["shop/pricing.py"]["changed"] is True
     assert files["shop/pricing.py"]["skipped_reason"] == "left_unfixed"
 
-def test_follow_up_not_used_up_when_claude_fails(tmp_path):
-    # The follow-up call for pricing.py times out, so the next attempt
-    # tries the follow-up again instead of skipping the file.
-    after = {**TESTED_INITIAL_SCORES, "shop/cart.py": 100}
-    timeout = AssistantError("Timed out.")
-
+def test_failed_request_is_tried_again(tmp_path):
     result, mock_llm, _, _, _ = run_improve_project(
         tmp_path,
-        [CART_FIXED, PRICING_FIXED, timeout, PRICING_FIXED],
-        [create_report(TESTED_INITIAL_SCORES), create_report(after)],
+        [CART_FIXED, AssistantError("Timed out."), PRICING_FIXED],
+        [
+            create_report(TESTED_INITIAL_SCORES),
+            create_report({**TESTED_INITIAL_SCORES, "shop/cart.py": 100}),
+            create_report({**TESTED_INITIAL_SCORES, "shop/cart.py": 100, "shop/pricing.py": 100})
+        ],
         config={**CONFIG, "max_attempts": 3}
     )
 
-    assert mock_llm.call_count == 4
-    assert "If none of them can, answer only NO_CHANGES." in mock_llm.call_args_list[3].args[0]
+    assert result["status"] == "completed"
+    assert mock_llm.call_count == 3
 
 def test_rolled_back_change_retried_with_reason(tmp_path):
     initial = create_report(TESTED_INITIAL_SCORES)
@@ -908,7 +901,7 @@ def test_target_refill_is_bounded(tmp_path):
     with patch("workflows.targets.prepare_attempt_targets", side_effect=prepare) as mock_prepare:
         targets = choose_attempt_targets(
             None, None, report, graph, {**CONFIG, "max_files_per_run": 2},
-            fake_services(), details, generated_tests, None, {}, set()
+            fake_services(), details, generated_tests, None, {}
         )
 
     assert targets == []

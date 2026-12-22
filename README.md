@@ -7,7 +7,7 @@ Code quality for Claude Code: an MCP server and two Claude Code Skills that anal
 - **All or nothing.** In a project, all changes of one attempt are applied together or not at all. Every change is backed up, and changes that make the result worse are rolled back automatically.
 - **You stay in control.** When a change can only be checked with tests that the engine wrote itself, and for every change to JavaScript or TypeScript, nothing is written until you review and approve the change set. Every applied change can be undone with `restore_backup`.
 
-> Status: 4.6.1. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
+> Status: 4.7.0. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
 
 ## How it works
 
@@ -22,7 +22,7 @@ Claude Code ──► Skill (analyze / improve) ──► refinery MCP server
 
 1. **Scan.** The engine finds the project's Python, JavaScript and TypeScript source and test files. It also builds a dependency graph (imports, dependents, tests per file, cycles) over all of them: Python is read with the `ast` module, JavaScript and TypeScript with tree-sitter.
 2. **Score.** SonarQube reports issues. Each file starts at 100 and loses points per issue: BLOCKER 20, HIGH 10, MEDIUM 5, LOW 2, INFO 0. The project score is the mean of the file scores, rounded down. The report shows this score next to SonarQube's own A to E ratings (see [The report](#the-report)). Improvement runs work on files below the target score (default 96).
-3. **Improve.** For each failing file, Claude gets the file, its issues, and the files it imports and is imported by. It answers with only the lines it changes, and the engine builds the whole new file from them, so every later check sees the complete file. Proposals that cannot be applied, break syntax, hide an issue with a comment such as `# NOSONAR`, or remove or change a public name are rejected.
+3. **Improve.** For each failing file, Claude gets the file (of a large one, the parts its issues are about), its issues, and the names of the files it imports and is imported by. It answers with only the lines it changes, and the engine builds the whole new file from them, so every later check sees the complete file. Proposals that cannot be applied, break syntax, hide an issue with a comment such as `# NOSONAR`, or remove or change a public name are rejected.
 4. **Verify.** The project's tests run in a Docker container with no network, a read-only file system, and no Linux capabilities. They run first on the current code (baseline), then with each proposal, then with all accepted proposals together.
 5. **Apply.** Files are backed up, written atomically in their original encoding and line endings, and re-analyzed. If the total penalty goes up, everything is restored.
 
@@ -199,7 +199,7 @@ You do not need Node.js on your computer; it runs in Docker only.
 | `already_passed` | Nothing to do. |
 | `review_required` | A change relies on generated tests, is in JavaScript or TypeScript, or `review_all_changes` is on (`review_reason`). Nothing in that change set was written. |
 | `max_attempts_reached` | The attempt limit was reached. Some files may have been improved. |
-| `no_eligible_files` | The remaining failing files cannot be improved automatically. See `skipped_reason` (`parse_error`, `no_module_name`, `no_import_name`, `no_tests`, `file_too_large`, `left_unfixed`, ...). `left_unfixed`: Claude left the remaining issues unfixed (by answering that nothing can be fixed safely, or after an applied change and one follow-up try) because fixing them would change behavior, so the engine does not ask again; fix them by hand. |
+| `no_eligible_files` | The remaining failing files cannot be improved automatically. See `skipped_reason` (`parse_error`, `no_module_name`, `no_import_name`, `no_tests`, `file_too_large`, `left_unfixed`, ...). `left_unfixed`: Claude left the remaining issues unfixed (by answering that nothing can be fixed safely, or by leaving them in a change that was applied) because fixing them would change behavior, so the engine does not ask again in this run; fix them by hand. It may also have missed one: another run asks once more. |
 | `rolled_back` | Changes made the result worse and were restored from backup. |
 | `source_changed` | Files changed during the run or after the review. Nothing from that step was written. |
 | `baseline_failed` | The project's tests cannot run or nothing passes on the current code, so nothing was changed. `failed_tests` and `test_output` show why. |
@@ -342,7 +342,7 @@ This tool runs AI-written code and changes your files. It limits the risk as fol
 
 - **Sandboxed tests.** Tests run in Docker with `--network none`, a read-only file system, all capabilities dropped, a non-root user, and memory, CPU, process and time limits. Only the dependency image build has network access, and it only installs the packages the project declares. npm packages are installed without running their install scripts.
 - **Isolated scanner.** The SonarQube scanner runs on a temporary copy that holds only the source files, so project files cannot change scanner settings. The token is only sent to the configured SonarQube server.
-- **Isolated inner Claude.** The inner Claude call has no tools, no MCP servers, no slash commands and none of your hooks. It gets its prompt on stdin and runs in an empty temporary folder.
+- **Isolated inner Claude.** The inner Claude call has no tools, no MCP servers, no slash commands, and none of your hooks or output styles. It gets its prompt on stdin and runs in an empty temporary folder.
 - **Path checks.** Paths are checked to stay inside the project root, and the payloads of the `apply_*` tools are treated as untrusted input.
 - **Review ids.** An approval only applies the exact proposal that was reviewed.
 - **Backups.** Every write is backed up, written atomically, and rolled back if the result gets worse.

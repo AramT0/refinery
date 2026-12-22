@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.7.0 (2026-12-22)
+
+Fixes cost less: about 30% fewer tokens for the same fixes, measured on 10 files of three projects, and fewer requests. No settings or tool arguments changed.
+
+### Changed
+- **Claude gets only the parts of a large file that its issues are about:** the functions around them, and every line that is not indented (imports, names, the first line of each function). In a file of 787 lines, one request went from 10,759 to about 4,100 input tokens. Its edits are applied to exactly what it saw, and the checks still see the whole file. A small file, an issue about the whole file and every retry still get all of it.
+- **Claude is no longer asked a second time about issues it left open** after an applied fix. In tests on real projects that request never fixed one, and it cost about as much as the first. Refused fixes, failed requests and new issues still get another try, and so does a new run.
+- Claude gets the issues of a file as a short list, without severity and status.
+
+### Fixed
+- **A good fix is no longer thrown away because Claude shortened a line next to it.** When that line does not change and only one place in the file fits, Refinery completes it from the file. Before, all fixes of that file were refused and asked for again.
+- **Your own output style no longer gets into Refinery's Claude calls.** A style such as "Explanatory" asked for explanations in every call, which cost tokens and could end up in the answers.
+
 ## 4.6.1 (2026-12-22)
 
 The fixes of an audit of 4.6.0.

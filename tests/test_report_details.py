@@ -335,13 +335,6 @@ def test_issues_are_compared_by_their_sonarqube_key():
 
     assert compare_issues(report("1", "2", "3"), report("3", "4")) == {"fixed": 2, "remaining": 1, "new": 1}
 
-def test_claude_gets_only_what_it_needs_to_fix_an_issue():
-    from workflows.candidates import get_prompt_issues
-
-    issue = {"rule": "r", "message": "m", "line": 1, "status": "OPEN", "impacts": [], "url": "http://x", "effort_minutes": 5}
-
-    assert get_prompt_issues([issue]) == [{"rule": "r", "message": "m", "line": 1, "status": "OPEN", "impacts": []}]
-
 # Older Python files have a form feed (a page break) between their parts.
 # Editors, Python and SonarQube do not count it as a new line.
 FORM_FEED = "import os\n\f\n# def a():\n#     pass\n\x85x = 1\r\ny = 2\n"

@@ -172,3 +172,41 @@ def test_unwrapped_pairs_still_work():
     answer = "<search>\nx = 1\n</search>\n<replace>\nx = 2\n</replace>\n"
 
     assert apply_edits(X_AND_Y, answer) == ("x = 2\ny = 1\n", None)
+
+# --- A context line that Claude did not copy in full ---
+
+SHORTENED = (
+    "def f(a):\n"
+    "    p, x = g(a)\n"
+    "    # Replace by a space if both exist and\n"
+    "    return x\n\n"
+    "def h(a):\n"
+    "    p, x = g(a)\n"
+    "    return a\n"
+)
+START = "    # Replace by a space"
+
+def answer_with(search, replace):
+    return f"<edit>\n<search>\n{search}\n</search>\n<replace>\n{replace}\n</replace>\n</edit>"
+
+@pytest.mark.parametrize("search, replace, old, new", [
+    # The shortened line also tells which of the two places is meant.
+    (f"    p, x = g(a)\n{START}", f"    _, x = g(a)\n{START}", "p, x", "_, x"),
+    (f"{START}\n    return x", f"{START}\n    return x + 1", "return x", "return x + 1"),
+    (f"    p, x = g(a)\n{START}", START, "    p, x = g(a)\n", ""),
+])
+def test_shortened_line_around_a_change_is_completed(search, replace, old, new):
+    assert apply_edits(SHORTENED, answer_with(search, replace)) == (SHORTENED.replace(old, new, 1), None)
+
+@pytest.mark.parametrize("search, replace", [
+    # The shortened line is changed too: nobody knows what its rest should be.
+    (f"    p, x = g(a)\n{START}", "    _, x = g(a)\n    # Replaced"),
+    # Two places start like this.
+    ("    p, x = g(a)\n    ret", "    _, x = g(a)\n    ret"),
+    (START, f"{START}\n    y = 1"),
+    (f"    p, x = other(a)\n{START}", f"    _, x = other(a)\n{START}"),
+])
+def test_unclear_shortened_line_is_refused(search, replace):
+    code = SHORTENED.replace("    return x\n\n", "    p, x = g(a)\n    return x\n\n")
+
+    assert apply_edits(code, answer_with(search, replace))[1].startswith("edit_not_found")

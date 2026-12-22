@@ -12,6 +12,9 @@ REJECTION_FEEDBACK = {
         "The answer was not in the edit format. Answer only with <edit> blocks, "
         "or only NO_CHANGES."
     ),
+    "hidden_code_changed": (
+        "The answer changed a line that stands for code that was not shown. Now the whole file is shown."
+    ),
     # An unchanged file is not retried (see improve_project).
     "unchanged": None,
     "tests_failed": "The project's tests failed with the changed file. Keep the behavior exactly the same.",
@@ -24,15 +27,6 @@ REJECTION_FEEDBACK = {
         "undone. Fix the issues without adding new ones."
     )
 }
-
-# The one follow-up try for a file whose applied change left issues:
-# a missed issue gets a second chance, and "unchanged" stays allowed.
-FOLLOW_UP_FEEDBACK = (
-    "Your change was applied, but the issues in the quality report remain. "
-    "Fix those that can be fixed without changing the behavior, and leave "
-    "the others exactly as they are. "
-    "If none of them can, answer only NO_CHANGES."
-)
 
 def describe_rejection(reason):
     if reason.startswith("comments_removed: "):

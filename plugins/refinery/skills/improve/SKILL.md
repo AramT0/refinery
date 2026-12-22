@@ -165,7 +165,7 @@ In both modes each fix is made with the files it imports and the files that impo
   - no_tests: no passing test imports the file, and the engine does not generate tests for its language yet (for example JavaScript and TypeScript). A test for the file solves this.
   - max_files_per_run: the per-run file limit was reached; another run can continue.
   - file_too_large: the file is larger than the max_file_size_kb setting.
-  - left_unfixed: Claude left the file's remaining issues unfixed (by returning the file unchanged, or after an applied change and one follow-up try), because fixing them would change the behavior. Asking again would only push toward such a change, so they need a decision by hand. Name the remaining issues from the file's row.
+  - left_unfixed: Claude left the file's remaining issues unfixed (by returning the file unchanged, or by leaving them in a change that was applied), because fixing them would change the behavior. Asking again would only push toward such a change, so they need a decision by hand. When many issues of a file are left, Claude may have missed some: say that another run asks about them once more. Name the remaining issues from the file's row.
   - test_generation_failed: the engine could not generate passing tests for the file.
 - Report the changed files when any.
 
@@ -186,7 +186,7 @@ In both modes each fix is made with the files it imports and the files that impo
 - Summarize rejected_candidates by file and reason in plain language:
   - llm_failed: no proposal could be produced.
   - invalid_syntax: the proposal had a syntax error.
-  - invalid_edits / edit_not_found / edit_ambiguous: Claude's answer could not be applied: it was not in the edit format, or a part it meant to change did not match the file exactly once. The file is asked again.
+  - invalid_edits / edit_not_found / edit_ambiguous / hidden_code_changed: Claude's answer could not be applied: it was not in the edit format, or a part it meant to change did not match the file exactly once. The file is asked again.
   - unchanged: Claude made no changes, because its issues cannot be fixed without changing the behavior. The file is not asked again and is reported as left_unfixed.
   - api_break: the proposal removed or changed a name that other files use (in JavaScript and TypeScript, any exported name).
   - suppression_added: the proposal hid an issue with a comment such as NOSONAR or eslint-disable instead of fixing it.
