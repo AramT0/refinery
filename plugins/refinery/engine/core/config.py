@@ -19,6 +19,7 @@ Data lives in two places, both chosen without asking the OS:
   backups and the run lock.
 """
 
+import difflib
 import json
 import logging
 import os
@@ -249,6 +250,26 @@ DEPRECATED_SETTINGS = {
     "test_timeout": "Sandbox test runs use project_test_timeout"
 }
 
+def find_unknown_settings(settings, known, prefix=""):
+    """A sentence for each key of settings that known does not have, e.g. a misspelled one."""
+
+    problems = []
+
+    for key, value in settings.items():
+        # find_config_problems reports unknown severities itself.
+        if key == "severity_weights" or (not prefix and key in DEPRECATED_SETTINGS):
+            continue
+
+        if key not in known:
+            similar = difflib.get_close_matches(key, known, n=1)
+            hint = f" Did you mean {prefix}{similar[0]}?" if similar else ""
+            problems.append(f"{prefix}{key} is not a setting.{hint}")
+
+        elif isinstance(value, dict) and isinstance(known[key], dict):
+            problems.extend(find_unknown_settings(value, known[key], f"{prefix}{key}."))
+
+    return problems
+
 def find_config_problems(config):
     """Every problem of the merged settings, as short sentences."""
 
@@ -350,8 +371,12 @@ def get_config(project_root=None):
 
     user_config = get_data_dir() / "config.json"
 
+    unknown = []
+
     if user_config.is_file():
-        config = merge_settings(config, read_json_settings(user_config))
+        user_settings = read_json_settings(user_config)
+        unknown = find_unknown_settings(user_settings, config)
+        config = merge_settings(config, user_settings)
 
     # The plugin settings are the easy way to change the score settings,
     # so they win over config.json. A project can still set its own.
@@ -369,7 +394,7 @@ def get_config(project_root=None):
 
         config = merge_settings(config, project_settings)
 
-    problems = find_config_problems(config)
+    problems = unknown + find_config_problems(config)
 
     if problems:
         raise SetupError(

@@ -288,7 +288,10 @@ def wait_for_analysis(task_url, max_wait_time, api_timeout, polling_interval):
     while True:
         elapsed_time = time.monotonic() - start_time
         if elapsed_time >= max_wait_time:
-            raise TimeoutError("Analysis waiting time exceeded.")
+            raise TimeoutError(
+                f"SonarQube did not finish processing the analysis within {max_wait_time} seconds. "
+                "Try again, or raise max_wait_time in your config.json."
+            )
         response = sonar_get(task_url, headers, api_timeout)
         task_info = response.json()
         status = task_info["task"]["status"]

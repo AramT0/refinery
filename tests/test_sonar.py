@@ -404,3 +404,20 @@ def test_sonarqube_scans_waits_and_reads_the_issues():
     wait.assert_called_once_with("task", 60, 10, 2)
     issues.assert_called_once_with("http://sonar", "shop", 10)
     details.assert_called_once_with("http://sonar", "shop", ["python:S1"], 10)
+
+def test_slow_analysis_names_the_setting_to_raise():
+    from services.sonarqube import wait_for_analysis
+
+    pending = MagicMock(**{"json.return_value": {"task": {"status": "PENDING"}}})
+
+    with (
+        patch("services.sonarqube.sonar_get", return_value=pending),
+        patch("services.sonarqube.time.sleep"),
+        pytest.raises(TimeoutError, match="0.01 seconds.*max_wait_time")
+    ):
+        wait_for_analysis("task", 0.01, 10, 0)
+
+def test_default_wait_fits_large_projects():
+    from core.config import get_default_config
+
+    assert get_default_config()["max_wait_time"] == 300

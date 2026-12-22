@@ -344,3 +344,24 @@ def test_server_starts_with_invalid_plugin_settings(monkeypatch, caplog):
 
     mock_run.assert_called_once()
     assert "Settings invalid" in caplog.text
+
+@pytest.mark.parametrize("settings, message", [
+    ({"review_all_change": True}, "review_all_change is not a setting. Did you mean review_all_changes?"),
+    ({"sandbox": {"memroy": "1g"}}, "sandbox.memroy is not a setting. Did you mean sandbox.memory?"),
+    ({"sandbox": {"node": {"cpu": "1"}}}, "sandbox.node.cpu is not a setting. Did you mean sandbox.node.cpus?"),
+    ({"xyz": 1}, "xyz is not a setting."),
+])
+def test_misspelled_user_setting_is_reported(data_dir, settings, message):
+    write_json(data_dir / "config.json", settings)
+
+    with pytest.raises(SetupError) as raised:
+        get_config()
+
+    assert message in str(raised.value)
+    assert ("Did you mean" in str(raised.value)) == ("Did you mean" in message)
+
+def test_old_setting_in_the_users_file_still_loads(data_dir, caplog):
+    write_json(data_dir / "config.json", {"test_timeout": 5})
+
+    assert get_config()["project_test_timeout"] == 120
+    assert "test_timeout is no longer used" in caplog.text

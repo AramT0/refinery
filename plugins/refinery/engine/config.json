@@ -1,7 +1,7 @@
 {
     "threshold": 96,
     "max_attempts": 3,
-    "max_wait_time": 60,
+    "max_wait_time": 300,
     "api_timeout": 10,
     "polling_interval": 2,
     "severity_weights": {
