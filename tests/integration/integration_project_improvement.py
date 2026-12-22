@@ -69,7 +69,10 @@ async def test_project_improvement():
             print("Backups:", improvement["backup_paths"])
             print("Report:", improvement["report_path"])
 
-            assert improvement["status"] in {"completed", "max_attempts_reached", "no_eligible_files"}
+            # review_required: shop/receipt.py has no tests, so a fix of it waits for approval.
+            assert improvement["status"] in {
+                "completed", "review_required", "max_attempts_reached", "no_eligible_files"
+            }
 
             print("\nProject improvement integration test finished.")
 
