@@ -130,11 +130,52 @@ def describe(lines):
     first = next(line.strip() for line in lines if line.strip())
     return first[:80]
 
+def find_once(text, lines):
+    """(start, number of places) of the whole lines in text; the second is at most 2."""
+
+    needle = "\n" + "".join(line + "\n" for line in lines)
+    start = text.find(needle)
+
+    if start == -1:
+        return start, 0
+
+    # Searching again from the next character also finds an
+    # overlapping second match.
+    return start, 1 if text.find(needle, start + 1) == -1 else 2
+
+def complete_shortened_line(text, search, replace):
+    """
+    Claude sometimes copies only the start of the last or first line around
+    a change. Such a line is the same in search and replace, so the edit does
+    not change it. When the lines then match exactly one place, the full line
+    from there is put into both. Returns (search, replace), or None.
+    """
+
+    for edge in (-1, 0):
+        if len(search) < 2 or not replace or search[edge] != replace[edge] or not search[edge].strip():
+            continue
+
+        lines = [re.escape(line) for line in search]
+        lines[edge] = f"(?P<full>{lines[edge]}[^\n]*)"
+        pattern = re.compile("\n" + "\n".join(lines) + "\n")
+        match = pattern.search(text)
+
+        if match is None or pattern.search(text, match.start() + 1):
+            continue
+
+        search, replace = list(search), list(replace)
+        search[edge] = replace[edge] = match["full"]
+
+        return search, replace
+
+    return None
+
 def apply_edits(source_code, answer):
     """
     Returns (candidate_code, rejection_reason); exactly one is None.
     Each search must match whole lines of the code exactly once, after
-    the edits before it. The candidate keeps the source's line endings.
+    the edits before it; complete_shortened_line has the one exception.
+    The candidate keeps the source's line endings.
     """
 
     try:
@@ -150,18 +191,22 @@ def apply_edits(source_code, answer):
         text += "\n"
 
     for search, replace in edits:
-        needle = "\n" + "".join(line + "\n" for line in search)
-        start = text.find(needle)
+        start, places = find_once(text, search)
 
-        if start == -1:
-            return None, "edit_not_found: " + describe(search)
+        if places == 0:
+            completed = complete_shortened_line(text, search, replace)
 
-        # Searching again from the next character also finds an
-        # overlapping second match.
-        if text.find(needle, start + 1) != -1:
+            if completed is None:
+                return None, "edit_not_found: " + describe(search)
+
+            search, replace = completed
+            start, places = find_once(text, search)
+
+        if places > 1:
             return None, "edit_ambiguous: " + describe(search)
 
-        text = text[:start] + "\n" + "".join(line + "\n" for line in replace) + text[start + len(needle):]
+        end = start + 1 + sum(len(line) + 1 for line in search)
+        text = text[:start] + "\n" + "".join(line + "\n" for line in replace) + text[end:]
 
     code = text[1:]
 
