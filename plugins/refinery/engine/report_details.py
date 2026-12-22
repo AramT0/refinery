@@ -8,10 +8,10 @@ the open issues and shows small steps the ratings do not.
 """
 
 from collections import defaultdict
-from file_manager import read_source_code, resolve_project_path, SourceEncodingError
+from services.file_manager import read_source_code, resolve_project_path, SourceEncodingError
 from languages import find_language, get_display_names, get_language
 from scoring import SEVERITY_ORDER, calculate_project_score, get_scored_severity
-from sonar_details import NO_RATINGS, QUALITIES, get_issue_url, parse_effort
+from services.sonar_data import NO_RATINGS, QUALITIES, get_issue_url, parse_effort
 
 # A file's status, most urgent first.
 NEEDS_ATTENTION = "needs_attention"

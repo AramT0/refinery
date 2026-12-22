@@ -12,29 +12,23 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from progress import report_progress
 import os
-import subprocess
-from config import get_sonar_properties, get_config
-from edits import apply_edits
-from llm import (
-    create_project_fix_prompt,
-    get_editor_prompt,
-    get_generator_prompt,
-    call_llm,
-    find_claude
-)
+from config import get_config
+from services.edits import apply_edits
+from services.prompts import create_project_fix_prompt, get_editor_prompt, get_generator_prompt
 from core.scan import SOURCE
+from core.services import AssistantError
 from languages import LANGUAGES, find_language, get_language_by_key, join_names
 from project.scanner import scan_files
-from pending_reviews import save_review
+from services.pending_reviews import save_review
 from project.test_runs import (
     prepare_sandbox,
     run_project_tests_with_output,
     run_project_baseline,
     with_known_failures
 )
-from sandbox import has_passing_test, GENERATED_TESTS_DIR
+from services.sandbox import has_passing_test, GENERATED_TESTS_DIR
 from analysis import NOT_ANALYZED, run_project_analysis, scan_project, without_file_limit
-from file_manager import (
+from services.file_manager import (
     read_source_code,
     resolve_project_path,
     create_manifest,
@@ -50,13 +44,6 @@ from file_manager import (
 )
 
 logger = logging.getLogger(__name__)
-
-# A failed or timed-out LLM request counts as a failed attempt
-# instead of stopping the whole workflow.
-LLM_ERRORS = (
-    subprocess.CalledProcessError,
-    subprocess.TimeoutExpired
-)
 
 def read_project_file(project_root, relative_path):
     return read_source_code(resolve_project_path(project_root, relative_path))
@@ -221,17 +208,15 @@ def number_file_name(file_name, number):
 
     return f"{stem}_{number}{dot}{ending}"
 
-def generate_tests(source_code, import_name, language, config, feedback=None):
+def generate_tests(source_code, import_name, language, assistant, feedback=None):
     logger.info("Generating functional tests.")
 
-    return call_llm(
+    return assistant.ask(
         language.test_writer.create_prompt(source_code, import_name, feedback),
-        config["llm_timeout"],
-        config.get("llm_model"),
         get_generator_prompt(join_names(language.names.values(), "and"))
     )
 
-def generate_project_tests(project_root, project_files, path, graph, config, test_path):
+def generate_project_tests(project_root, project_files, path, graph, config, services, test_path):
     """
     Generates tests for one untested project file into test_path. The
     tests must import the file and pass with the original code in the
@@ -260,8 +245,8 @@ def generate_project_tests(project_root, project_files, path, graph, config, tes
         )
 
         try:
-            test_code = generate_tests(source_code, import_name, language, config, feedback)
-        except LLM_ERRORS:
+            test_code = generate_tests(source_code, import_name, language, services.assistant, feedback)
+        except AssistantError:
             logger.warning("Test generation request failed.")
             continue
 
@@ -276,7 +261,8 @@ def generate_project_tests(project_root, project_files, path, graph, config, tes
             project_files,
             {test_path: test_code},
             config["project_test_timeout"],
-            config["sandbox"]
+            config["sandbox"],
+            services.containers
         )
 
         if passed:
@@ -379,7 +365,7 @@ def get_retry_feedback(path, rejected, test_outputs=None):
 
     return None
 
-def create_candidate(project_root, path, report, graph, config, feedback=None):
+def create_candidate(project_root, path, report, graph, config, assistant, feedback=None):
     """
     Asks the LLM for an improved version of one file. feedback says why
     the previous candidate for this file was rejected.
@@ -407,13 +393,13 @@ def create_candidate(project_root, path, report, graph, config, feedback=None):
     )
 
     try:
-        answer = call_llm(
+        answer = assistant.ask(
             prompt,
-            config["llm_timeout"],
-            config.get("llm_model"),
             get_editor_prompt(join_names(language.names.values(), "and"))
         )
-    except LLM_ERRORS:
+    # A failed or timed-out request counts as a failed attempt instead
+    # of stopping the whole workflow.
+    except AssistantError:
         return None, "llm_failed"
 
     # The answer holds only the edits; the whole candidate file is built
@@ -541,6 +527,7 @@ def select_passing_candidates(
     project_files,
     candidates,
     config,
+    containers,
     rejected,
     generated_tests=None,
     test_outputs=None
@@ -563,7 +550,8 @@ def select_passing_candidates(
             project_files,
             {**generated_tests, **overrides},
             config["project_test_timeout"],
-            config["sandbox"]
+            config["sandbox"],
+            containers
         )
 
     together = run_tests(candidates)
@@ -650,7 +638,7 @@ def apply_project_changes(
     candidates,
     manifest,
     report,
-    properties,
+    analyzer,
     config
 ):
     """
@@ -722,7 +710,7 @@ def apply_project_changes(
         new_report = run_project_analysis(
             project_root,
             project_key,
-            properties,
+            analyzer,
             config,
             project_files,
             graph
@@ -750,7 +738,7 @@ def apply_project_changes(
         restored_report = run_project_analysis(
             project_root,
             project_key,
-            properties,
+            analyzer,
             config,
             *scan_project(project_root, config)
         )
@@ -858,7 +846,7 @@ def run_parallel(function, items, max_workers):
     with ThreadPoolExecutor(max_workers=min(max_workers, len(items))) as executor:
         return list(executor.map(function, items))
 
-def prepare_attempt_targets(project_root, project_files, graph, targets, config, details, generated_tests):
+def prepare_attempt_targets(project_root, project_files, graph, targets, config, services, details, generated_tests):
     """
     Generates tests for untested targets once per run. Targets whose
     tests cannot be generated are skipped.
@@ -893,7 +881,9 @@ def prepare_attempt_targets(project_root, project_files, graph, targets, config,
             taken.add(test_paths[path])
 
         results = run_parallel(
-            lambda path: generate_project_tests(project_root, project_files, path, graph, config, test_paths[path]),
+            lambda path: generate_project_tests(
+                project_root, project_files, path, graph, config, services, test_paths[path]
+            ),
             new_paths,
             config.get("max_parallel_llm_calls", 1)
         )
@@ -912,7 +902,7 @@ def prepare_attempt_targets(project_root, project_files, graph, targets, config,
     return ready_targets
 
 def choose_attempt_targets(
-    project_root, project_files, report, graph, config, details,
+    project_root, project_files, report, graph, config, services, details,
     generated_tests, only, attempted_issues, followed_up
 ):
     """
@@ -932,7 +922,7 @@ def choose_attempt_targets(
         )
 
         ready = prepare_attempt_targets(
-            project_root, project_files, graph, targets, config, details, generated_tests
+            project_root, project_files, graph, targets, config, services, details, generated_tests
         )
 
         failed_now = len(targets) - len(ready)
@@ -1000,7 +990,7 @@ def get_review_reason(config, details, candidates):
     # choose to review every change, not just those on generated tests.
     return "review_all_changes" if config.get("review_all_changes") else None
 
-def improve_project(project_root, project_key, only=None, language=None):
+def improve_project(project_root, project_key, services, only=None, language=None):
     """
     Improves every failing source file of a project, or with only (a
     list of relative paths, as improve_code passes one) just those files.
@@ -1009,19 +999,19 @@ def improve_project(project_root, project_key, only=None, language=None):
     accepted change relies on generated tests, nothing is applied and
     the whole change set is returned for user review. Some languages'
     changes always are (see Language.always_review).
+    services: see core.services.Services.
     language: the key of a language; None chooses by the files.
     """
 
     logger.info("Starting project improvement workflow.")
 
-    properties = get_sonar_properties()
     # Setup problems are reported before any test or scan runs.
-    find_claude()
+    services.assistant.check_available()
     report_progress("Preparing the test sandbox.")
     config = get_config(project_root)
     scan = scan_files(project_root, config.get("exclude", []))
     target, other_files = choose_target(scan, only, language)
-    config = prepare_sandbox(project_root, {**config, "target": target})
+    config = prepare_sandbox(project_root, {**config, "target": target}, services.containers)
     changed_language = get_language_by_key(target)
 
     if only is not None:
@@ -1053,7 +1043,8 @@ def improve_project(project_root, project_key, only=None, language=None):
         {},
         config["project_test_timeout"],
         config["sandbox"],
-        config.get("allow_known_test_failures", True)
+        config.get("allow_known_test_failures", True),
+        services.containers
     )
 
     if not baseline["ok"]:
@@ -1079,7 +1070,7 @@ def improve_project(project_root, project_key, only=None, language=None):
     initial_report = run_project_analysis(
         project_root,
         project_key,
-        properties,
+        services.analyzer,
         config,
         project_files,
         graph
@@ -1134,7 +1125,7 @@ def improve_project(project_root, project_key, only=None, language=None):
 
     while not is_done(report) and details["attempt"] < config["max_attempts"]:
         targets = choose_attempt_targets(
-            project_root, project_files, report, graph, config, details,
+            project_root, project_files, report, graph, config, services, details,
             generated_tests, only, attempted_issues, followed_up
         )
 
@@ -1174,7 +1165,9 @@ def improve_project(project_root, project_key, only=None, language=None):
                 feedback[path] = None
 
         proposals = run_parallel(
-            lambda path: create_candidate(project_root, path, report, graph, config, feedback[path]),
+            lambda path: create_candidate(
+                project_root, path, report, graph, config, services.assistant, feedback[path]
+            ),
             targets,
             config.get("max_parallel_llm_calls", 1)
         )
@@ -1206,6 +1199,7 @@ def improve_project(project_root, project_key, only=None, language=None):
                 project_files,
                 candidates,
                 config,
+                services.containers,
                 details["rejected"],
                 generated_test_overrides,
                 test_outputs
@@ -1241,7 +1235,7 @@ def improve_project(project_root, project_key, only=None, language=None):
             candidates,
             manifest,
             report,
-            properties,
+            services.analyzer,
             config
         )
 

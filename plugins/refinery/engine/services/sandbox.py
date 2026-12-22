@@ -1,20 +1,22 @@
 """
-Runs tests of any language inside an isolated Docker container: no network,
-read-only file system, limited memory/CPU/processes, no Linux capabilities.
-What to run, and how to read the result, comes from the language's
-TestRunner (see languages/base.py).
+What a test run of any language needs around its isolated container: the
+limits (no network, read-only file system, limited memory/CPU/processes,
+no Linux capabilities), the copy of the project and the verdict. The
+container itself is handed in (see core/services.py). What to run, and how
+to read the result, comes from the language's TestRunner (see
+languages/base.py).
 """
 
+import hashlib
 import os
 import secrets
-import subprocess
 import shutil
 import tempfile
 import logging
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from file_manager import write_source_code, resolve_project_path
+from services.file_manager import write_source_code, resolve_project_path
 from core.paths import is_excluded_directory
 
 logger = logging.getLogger(__name__)
@@ -61,6 +63,15 @@ def get_container_options(container_name, sandbox_config):
         "--security-opt", "no-new-privileges"
     ]
 
+def get_dependency_image_tag(base_image, requirements):
+    digest = hashlib.sha256(
+        "\n".join([base_image, *requirements]).encode("utf-8")
+    ).hexdigest()[:16]
+
+    repository = base_image.split(":", 1)[0]
+
+    return f"{repository}-deps:{digest}"
+
 @dataclass
 class TestRun:
     """
@@ -104,86 +115,6 @@ def has_passing_test(test_files, passed_tests):
         for test_id in passed_tests
         for path in test_files
     )
-
-def execute_container(command, container_name, test_timeout, sandbox_config, tag, read_output):
-    """
-    Runs the test container and returns a TestRun (exit_code None on a
-    timeout). read_output(exit_code, output, tag) makes it from the output. Infrastructure errors (e.g. Docker is not running, or the
-    container could not be removed) raise RuntimeError.
-    """
-
-    logger.debug("Sandbox container name: %s", container_name)
-
-    try:
-        run = run_container(command, test_timeout, tag, read_output)
-    except BaseException:
-        # The run's own error is the one to report; a cleanup problem on
-        # top of it is only logged.
-        try:
-            remove_container(container_name, sandbox_config)
-        except RuntimeError as cleanup_error:
-            logger.warning("%s", cleanup_error)
-        raise
-
-    # A container that may still run is an infrastructure problem: no
-    # verdict is given while that is unclear.
-    remove_container(container_name, sandbox_config)
-
-    return run
-
-def run_container(command, test_timeout, tag, read_output):
-    try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=test_timeout
-        )
-    except subprocess.TimeoutExpired:
-        return TestRun(None, f"Timed out after {test_timeout} seconds.")
-
-    logger.debug("Sandbox return code: %s", result.returncode)
-    logger.debug("Sandbox output:\n%s", result.stdout)
-
-    if result.returncode not in EXIT_CODES:
-        raise RuntimeError(
-            f"Unexpected sandbox return code: {result.returncode}. "
-            "Check that Docker is running and the sandbox image exists (run check_setup).\n"
-            f"{(result.stderr or '')[-500:]}"
-        )
-
-    # Test tools write errors that stop them before any test runs to
-    # stderr, so both are kept.
-    output = (result.stdout or "") + (result.stderr or "")
-
-    return read_output(result.returncode, output, tag)
-
-def remove_container(container_name, sandbox_config):
-    """Makes sure the container is gone; raises RuntimeError when that is unclear."""
-
-    logger.debug("Cleaning up sandbox container: %s", container_name)
-
-    try:
-        cleanup_result = subprocess.run(
-            ["docker", "rm", "-f", container_name],
-            capture_output=True,
-            text=True,
-            timeout=sandbox_config["cleanup_timeout"]
-        )
-    except (subprocess.TimeoutExpired, OSError) as error:
-        raise RuntimeError(
-            f"The test container {container_name} could not be removed ({error}). "
-            "Check Docker, remove the container with 'docker rm -f', then try again."
-        ) from error
-
-    # --rm may have removed it already.
-    if cleanup_result.returncode != 0 and "no such container" not in (cleanup_result.stderr or "").lower():
-        raise RuntimeError(
-            f"The test container {container_name} could not be removed "
-            f"(return code {cleanup_result.returncode}). Check Docker, then try again."
-        )
 
 def judge_run(run, no_tests_ok=False, known_failures=frozenset()):
     """

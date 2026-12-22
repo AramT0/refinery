@@ -1,16 +1,15 @@
 """Several languages in one analysis."""
 
 from pathlib import Path
-from unittest.mock import patch
 import pytest
 from analysis import run_analysis, run_project_analysis
 from languages import get_language
 from languages.javascript.files import is_script_test_file, why_script_is_skipped
 from project_files import find_files, scan_python
-from sonar import PermissionDenied
-from sonar_details import get_sonar_details
-from test_analysis import CONFIG, PROPERTIES, create_issue
-from test_report_details import ANSWERS, measures, sonar_answers
+from services.sonar_api import PermissionDenied
+from stand_ins import fake_sonar
+from test_analysis import CONFIG, create_issue
+from test_report_details import ANSWERS, measures, real_details, sonar_answers
 from validation import validate_file_path
 
 def create(root, *paths, content="x = 1;\n"):
@@ -29,19 +28,15 @@ def analyzed(*paths):
     }}
 
 def analyze(root, answers, issues=(), config=CONFIG, file=None):
-    with (
-        patch("analysis.run_sonar_scan", return_value="task-url") as scan,
-        patch("analysis.wait_for_analysis"),
-        patch("analysis.get_sonar_issues", return_value=list(issues)),
-        patch("analysis.get_sonar_details", get_sonar_details),
-        sonar_answers(answers)
-    ):
-        if file:
-            report = run_analysis(str(root / file), "shop", str(root), PROPERTIES, config)
-        else:
-            report = run_project_analysis(str(root), "shop", PROPERTIES, config)
+    sonar = real_details(issues)
 
-    return report, Path(report["readable_report_path"]).read_text(encoding="utf-8"), scan
+    with sonar_answers(answers):
+        if file:
+            report = run_analysis(str(root / file), "shop", str(root), sonar, config)
+        else:
+            report = run_project_analysis(str(root), "shop", sonar, config)
+
+    return report, Path(report["readable_report_path"]).read_text(encoding="utf-8"), sonar.find_issues
 
 # ---------------------------------------------------------------------
 # Finding files
@@ -114,7 +109,7 @@ def test_mixed_project_has_a_score_per_language(tmp_path):
     assert report["files"]["web/a.ts"]["language"] == "typescript"
     assert report["files"]["web/a.ts"]["imported_by"] == []
     assert report["files"]["web/a.ts"]["issues"][0]["code"] == "x = 1;"
-    assert scan.call_args.args[0] == ["app.py", "web/a.ts", "web/b.ts", "web/c.js"]
+    assert scan.call_args.args[2] == ["app.py", "web/a.ts", "web/b.ts", "web/c.js"]
     assert scan.call_args.kwargs["tests"] == ["web/a.test.ts"]
     assert "| TypeScript | 2 | 1 | 95 / 100 | Needs attention |" in text
 
@@ -166,7 +161,7 @@ def test_too_many_scripts_do_not_stop_the_python_analysis(tmp_path):
 
     report, _, scan = analyze(tmp_path, analyzed("app.py", "web/d.js"), config={**CONFIG, "max_project_files": 3})
 
-    assert scan.call_args.args[0] == ["app.py", "web/d.js"]
+    assert scan.call_args.args[2] == ["app.py", "web/d.js"]
     assert scan.call_args.kwargs["tests"] == []
     assert report["project_score"] is None
     [group] = report["languages"]["typescript"]["not_analyzed"]
@@ -178,7 +173,7 @@ def test_script_with_a_comma_in_its_path(tmp_path):
 
     report, _, scan = analyze(tmp_path, analyzed("app.py"))
 
-    assert scan.call_args.args[0] == ["app.py"]
+    assert scan.call_args.args[2] == ["app.py"]
     assert "comma" in report["languages"]["typescript"]["not_analyzed"][0]["reason"]
 
 def test_project_without_python(tmp_path):
@@ -244,15 +239,11 @@ def test_scripts_are_accepted_but_are_no_python_project(tmp_path):
 def test_analysis_during_an_improvement_leaves_scripts_out(tmp_path):
     create(tmp_path, "app.py", "web/a.ts")
 
-    with (
-        patch("analysis.run_sonar_scan", return_value="task-url") as scan,
-        patch("analysis.wait_for_analysis"),
-        patch("analysis.get_sonar_issues", return_value=[])
-    ):
-        report = run_project_analysis(
-            str(tmp_path), "shop", PROPERTIES, {**CONFIG, "target": "python"}, *scan_python(tmp_path)
-        )
+    sonar = fake_sonar()
+    report = run_project_analysis(
+        str(tmp_path), "shop", sonar, {**CONFIG, "target": "python"}, *scan_python(tmp_path)
+    )
 
-    assert scan.call_args.args[0] == ["app.py"]
+    assert sonar.find_issues.call_args.args[2] == ["app.py"]
     assert report["project_score"] == 100
     assert list(report["languages"]) == ["python"]

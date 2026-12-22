@@ -3,7 +3,8 @@ import pytest
 from config import SetupError
 from languages.python.packages import clean_requirement, collect_project_requirements
 from project.test_runs import prepare_sandbox
-from sandbox_image import get_dependency_image_tag
+from services.docker import Docker
+from services.sandbox import get_dependency_image_tag
 
 CONFIG = {
     "target": "python",
@@ -106,8 +107,8 @@ def docker(existing_images, build_returncode=0):
 def test_no_requirements_uses_base_image(tmp_path):
     run, builds = docker({"python-test-sandbox"})
 
-    with patch("sandbox_image.subprocess.run", side_effect=run):
-        config = prepare_sandbox(tmp_path, CONFIG)
+    with patch("services.docker.subprocess.run", side_effect=run):
+        config = prepare_sandbox(tmp_path, CONFIG, Docker())
 
     assert config["sandbox"]["image"] == "python-test-sandbox"
     assert builds == []
@@ -115,8 +116,8 @@ def test_no_requirements_uses_base_image(tmp_path):
 def test_missing_base_image_built(tmp_path):
     run, builds = docker(set())
 
-    with patch("sandbox_image.subprocess.run", side_effect=run):
-        prepare_sandbox(tmp_path, CONFIG)
+    with patch("services.docker.subprocess.run", side_effect=run):
+        prepare_sandbox(tmp_path, CONFIG, Docker())
 
     assert builds[0]["tag"] == "python-test-sandbox"
     assert "pytest" in builds[0]["dockerfile"]
@@ -125,8 +126,8 @@ def test_dependency_image_built_once(tmp_path):
     write(tmp_path, "requirements.txt", "requests==2.31\n")
     run, builds = docker({"python-test-sandbox"})
 
-    with patch("sandbox_image.subprocess.run", side_effect=run):
-        config = prepare_sandbox(tmp_path, CONFIG)
+    with patch("services.docker.subprocess.run", side_effect=run):
+        config = prepare_sandbox(tmp_path, CONFIG, Docker())
 
     tag = config["sandbox"]["image"]
     assert tag.startswith("python-test-sandbox-deps:")
@@ -138,8 +139,8 @@ def test_dependency_image_built_once(tmp_path):
 
     run, builds = docker({"python-test-sandbox", tag})
 
-    with patch("sandbox_image.subprocess.run", side_effect=run):
-        assert prepare_sandbox(tmp_path, CONFIG)["sandbox"]["image"] == tag
+    with patch("services.docker.subprocess.run", side_effect=run):
+        assert prepare_sandbox(tmp_path, CONFIG, Docker())["sandbox"]["image"] == tag
 
     assert builds == []
 
@@ -147,8 +148,8 @@ def test_dependency_install_can_be_turned_off(tmp_path):
     write(tmp_path, "requirements.txt", "requests\n")
     run, builds = docker({"python-test-sandbox"})
 
-    with patch("sandbox_image.subprocess.run", side_effect=run):
-        config = prepare_sandbox(tmp_path, {**CONFIG, "install_project_dependencies": False})
+    with patch("services.docker.subprocess.run", side_effect=run):
+        config = prepare_sandbox(tmp_path, {**CONFIG, "install_project_dependencies": False}, Docker())
 
     assert config["sandbox"]["image"] == "python-test-sandbox"
     assert builds == []
@@ -158,26 +159,26 @@ def test_failed_build_explains_error(tmp_path):
     run, _ = docker({"python-test-sandbox"}, build_returncode=1)
 
     with (
-        patch("sandbox_image.subprocess.run", side_effect=run),
+        patch("services.docker.subprocess.run", side_effect=run),
         pytest.raises(SetupError, match="no such package")
     ):
-        prepare_sandbox(tmp_path, CONFIG)
+        prepare_sandbox(tmp_path, CONFIG, Docker())
 
 def test_docker_not_installed(tmp_path):
     with (
-        patch("sandbox_image.subprocess.run", side_effect=FileNotFoundError("docker")),
+        patch("services.docker.subprocess.run", side_effect=FileNotFoundError("docker")),
         pytest.raises(SetupError, match="Docker was not found")
     ):
-        prepare_sandbox(tmp_path, CONFIG)
+        prepare_sandbox(tmp_path, CONFIG, Docker())
 
 def test_docker_not_running(tmp_path):
     not_running = MagicMock(returncode=1, stdout="", stderr="Cannot connect to the Docker daemon")
 
     with (
-        patch("sandbox_image.subprocess.run", return_value=not_running),
+        patch("services.docker.subprocess.run", return_value=not_running),
         pytest.raises(SetupError, match="not running")
     ):
-        prepare_sandbox(tmp_path, CONFIG)
+        prepare_sandbox(tmp_path, CONFIG, Docker())
 
 @pytest.mark.parametrize("line, expected", [
     ("Django >= 4.2", "Django >= 4.2"),

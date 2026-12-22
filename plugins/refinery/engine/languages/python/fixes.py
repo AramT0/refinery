@@ -2,7 +2,7 @@
 
 import io
 import tokenize
-from file_manager import read_source_code, resolve_project_path
+from services.file_manager import read_source_code, resolve_project_path
 from languages.base import FixChecker
 from languages.python.api import extract_public_api, find_api_breaks, get_protected_members
 from languages.python.modules import get_used_members

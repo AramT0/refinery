@@ -111,7 +111,7 @@ find_api_breaks(original_code, candidate_code, used_names) -> list[str]
 
 **Later:** a test that imports a package also covers the modules its `__init__.py` imports (2.7, found on python-attrs/attrs).
 
-### 4.3 SonarQube: `sonar.py` (extended)
+### 4.3 SonarQube: `services/sonarqube.py` (extended)
 
 - `run_sonar_scan` takes a new `test_paths` parameter. Sources go to `--sonar-sources` and tests to `--sonar-tests` (comma-separated relative paths), so test files are not judged by the rules for source code.
 - `get_sonar_issues` pages through the results (`ps=500`, `p=1..n`) and collects every issue.
@@ -130,9 +130,9 @@ find_api_breaks(original_code, candidate_code, used_names) -> list[str]
 - **Project passes** only if every source file reaches the threshold. The mean alone could hide one bad file.
 - **Rollback rule:** if the project's **total penalty** goes up, everything is restored. This is the project version of v1.0's "the score went down" rule.
 
-### 4.5 Sandbox: `sandbox.py` (extended)
+### 4.5 Sandbox: `services/sandbox.py` (extended)
 
-Since 4.3.0 `sandbox.py` holds only the container. Running pytest is in `languages/python/pytest_runner.py`, and comparing runs in `project/test_runs.py`.
+Since 4.3.1 `services/sandbox.py` holds the limits, the project copy and the verdict, and `services/docker.py` runs the container. Running pytest is in `languages/python/pytest_runner.py`, and comparing runs in `project/test_runs.py`.
 
 ```python
 run_project_tests(project_root, project_files, overrides, test_timeout, sandbox_config) -> bool
@@ -153,7 +153,7 @@ run_project_tests(project_root, project_files, overrides, test_timeout, sandbox_
 
 **Known limit:** the sandbox has only the standard library and pytest. Projects with third-party dependencies fail the baseline, and `baseline_failed` says so. Users can set `sandbox.image` to an image of their own with the dependencies. Automatic `pip install` needs the network and is out of scope. **Later:** dependencies are installed into a cached image automatically; only that build has network access (2.7).
 
-### 4.6 Claude prompts: `llm.py` (extended)
+### 4.6 Claude prompts: `services/prompts.py` (extended)
 
 ```python
 create_project_fix_prompt(file_path, source_code, issues, context) -> str
@@ -170,7 +170,7 @@ Each file gets its own Claude call. The isolation settings of v1.0 are kept.
 
 **Later (edits):** Claude no longer returns the whole file. It answers with `<edit>` blocks (`<search>` lines copied exactly from the source, `<replace>` lines), or `NO_CHANGES`. `edits.apply_edits` builds the complete candidate from them: each search must match whole lines exactly once, the edits apply in order, and the candidate keeps the source's line endings. Every later check still runs on the whole candidate. Why: the answer used to cost as many output tokens as the file had, whatever the size of the fix. On xmltodict (714 lines) one renamed loop variable took 9,423 output tokens and 46 seconds, and at that speed a file over about 70 KB could not be returned within `llm_timeout`. Fixes have their own system prompt (`FIX_SYSTEM_PROMPT`); generated tests are still whole files.
 
-### 4.7 File handling: `file_manager.py` (extended)
+### 4.7 File handling: `services/file_manager.py` (extended)
 
 ```python
 create_manifest(project_root, relative_paths) -> dict[str, str]   # path → sha256

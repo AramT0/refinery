@@ -1,9 +1,10 @@
-from pending_reviews import save_review, load_review
+from services.pending_reviews import save_review, load_review
 from unittest.mock import patch
-from file_manager import calculate_code_hash
+from services.file_manager import calculate_code_hash
 
 import pytest
 from approval import apply_approved_changes
+from stand_ins import fake_services
 from test_project_improvement import (
     create_project,
     create_report,
@@ -62,14 +63,13 @@ def run_approval(
 
     with (
         patch("approval.get_config", return_value=config),
-        patch("approval.get_sonar_properties", return_value={}),
         patch(
             "approval.run_project_tests",
             side_effect=tests_pass if callable(tests_pass) else lambda *args: tests_pass
         ) as mock_tests,
         patch(
             "languages.python.test_writer.collect_test_files",
-            side_effect=collected or (lambda root, files, timeout, sandbox: set(files.test_files))
+            side_effect=collected or (lambda root, files, timeout, sandbox, containers: set(files.test_files))
         ),
         patch("approval.run_project_analysis", return_value=create_report(INITIAL_SCORES)),
         patch(
@@ -78,7 +78,7 @@ def run_approval(
         )
     ):
         with baseline_through("approval", mock_tests):
-            result = apply_approved_changes(str(project_root), review_id)
+            result = apply_approved_changes(str(project_root), review_id, fake_services())
 
     return result, mock_tests, project_root
 
@@ -117,7 +117,7 @@ def test_generated_tests_saved_next_to_project_tests(tmp_path):
     assert "tests/test_shop_report_1.py" in last_run[1].test_files
 
 def test_saved_tests_removed_when_the_suite_fails_with_them(tmp_path):
-    def tests_pass(project_root, project_files, overrides, timeout, sandbox):
+    def tests_pass(project_root, project_files, overrides, timeout, sandbox, containers):
         return overrides != {}
 
     result, _, project_root = run_approval(tmp_path, tests_pass=tests_pass, config=SAVE_CONFIG)
@@ -134,7 +134,7 @@ def test_saved_tests_removed_when_pytest_does_not_collect_them(tmp_path):
     result, mock_tests, project_root = run_approval(
         tmp_path,
         config=SAVE_CONFIG,
-        collected=lambda root, files, timeout, sandbox: {"tests/test_cart.py"}
+        collected=lambda root, files, timeout, sandbox, containers: {"tests/test_cart.py"}
     )
 
     assert result["status"] == "completed"
@@ -163,7 +163,7 @@ def test_nothing_applied_when_a_file_changed(tmp_path):
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
 
 def test_candidate_tests_fail(tmp_path):
-    def tests_pass(project_root, project_files, overrides, timeout, sandbox):
+    def tests_pass(project_root, project_files, overrides, timeout, sandbox, containers):
         return "shop/cart.py" not in overrides
 
     result, _, project_root = run_approval(tmp_path, tests_pass=tests_pass)
@@ -215,7 +215,7 @@ def test_change_set_no_longer_checkable(tmp_path, change_payload, expected_reaso
 @pytest.mark.parametrize("review_id", ["0" * 32, "../../config", "", None])
 def test_unknown_review_refused(tmp_path, review_id):
     with patch("approval.prepare_sandbox") as mock_sandbox:
-        result = apply_approved_changes(str(tmp_path), review_id)
+        result = apply_approved_changes(str(tmp_path), review_id, fake_services())
 
     assert result["status"] == "review_mismatch"
     assert result["applied"] is False
@@ -260,13 +260,13 @@ def baseline_through(module, mock_tests):
     control it the same way and see it in call_args_list.
     """
 
-    def baseline(root, files, overrides, timeout, sandbox, allow_known_failures, passed_tests=None):
+    def baseline(root, files, overrides, timeout, sandbox, allow_known_failures, containers, passed_tests=None):
         # By default one test of every project test file ran and passed.
         if passed_tests is None:
             passed_tests = [f"{path}::test" for path in files.test_files]
 
         return {
-            "ok": bool(mock_tests(root, files, overrides, timeout, sandbox)),
+            "ok": bool(mock_tests(root, files, overrides, timeout, sandbox, containers)),
             "known_failures": [],
             "passed_tests": passed_tests,
             "failed_tests": [],
@@ -312,8 +312,8 @@ def test_change_without_passing_tests_needs_generated_tests(tmp_path):
     project_root = tmp_path / "project"
 
     def no_passing(module, mock_tests):
-        def baseline(root, files, overrides, timeout, sandbox, allow_known_failures):
-            mock_tests(root, files, overrides, timeout, sandbox)
+        def baseline(root, files, overrides, timeout, sandbox, allow_known_failures, containers):
+            mock_tests(root, files, overrides, timeout, sandbox, containers)
             return {"ok": True, "known_failures": [], "passed_tests": [], "failed_tests": [], "output": ""}
 
         return patch(f"{module}.run_project_baseline", side_effect=baseline)
@@ -348,7 +348,7 @@ def test_undoing_an_approved_change_removes_its_saved_tests(tmp_path):
 def test_infrastructure_error_while_saving_tests_keeps_the_change_applied(tmp_path):
     calls = []
 
-    def collected(root, files, timeout, sandbox):
+    def collected(root, files, timeout, sandbox, containers):
         calls.append(1)
         if len(calls) == 2:
             raise RuntimeError("Docker stopped")
@@ -364,7 +364,7 @@ def test_infrastructure_error_while_saving_tests_keeps_the_change_applied(tmp_pa
 
 def test_review_applied_before_a_crash_is_not_applied_again(tmp_path):
     import approval
-    from pending_reviews import load_review
+    from services.pending_reviews import load_review
 
     project_root = tmp_path / "project"
     create_project(project_root)

@@ -1,6 +1,7 @@
 import paths  # noqa: F401  (makes the engine importable; must come first)
 import logging
-from llm import call_llm, create_project_fix_prompt, get_editor_prompt
+from services.claude import call_llm
+from services.prompts import create_project_fix_prompt, get_editor_prompt
 
 logging.basicConfig(level=logging.INFO)
 

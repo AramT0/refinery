@@ -1,5 +1,6 @@
 from unittest.mock import patch, MagicMock
-from llm import strip_code_fences, call_llm, create_project_fix_prompt
+from services.claude import strip_code_fences, call_llm
+from services.prompts import create_project_fix_prompt
 
 def test_strip_python_code_fence():
     response = "```python\ndef add(a, b):\n    return a + b\n```\n"
@@ -14,7 +15,7 @@ def test_plain_code_unchanged():
 def test_prompt_sent_through_stdin():
     llm_result = MagicMock(stdout="def add(a, b):\n    return a + b\n")
 
-    with patch("llm.subprocess.run", return_value=llm_result) as mock_run:
+    with patch("services.claude.subprocess.run", return_value=llm_result) as mock_run:
         call_llm("Fix this code", 120)
 
     command = mock_run.call_args.args[0]
@@ -33,23 +34,25 @@ def test_fix_prompt_keeps_source_indentation():
 
 import subprocess
 import pytest
-import llm
+from services import claude, prompts
+from services.claude import Claude
+from core.services import AssistantError
 from config import SetupError
 
 def test_find_claude_uses_which(monkeypatch):
     monkeypatch.undo()
     monkeypatch.delenv("CLAUDE_PATH", raising=False)
-    monkeypatch.setattr("llm.shutil.which", lambda name: r"C:\npm\claude.cmd")
+    monkeypatch.setattr("services.claude.shutil.which", lambda name: r"C:\npm\claude.cmd")
 
-    assert llm.find_claude() == r"C:\npm\claude.cmd"
+    assert claude.find_claude() == r"C:\npm\claude.cmd"
 
 def test_find_claude_missing(monkeypatch):
     monkeypatch.undo()
     monkeypatch.delenv("CLAUDE_PATH", raising=False)
-    monkeypatch.setattr("llm.shutil.which", lambda name: None)
+    monkeypatch.setattr("services.claude.shutil.which", lambda name: None)
 
     with pytest.raises(SetupError, match="not found on PATH"):
-        llm.find_claude()
+        claude.find_claude()
 
 def test_claude_path_setting(monkeypatch, tmp_path):
     monkeypatch.undo()
@@ -57,18 +60,18 @@ def test_claude_path_setting(monkeypatch, tmp_path):
     executable.write_text("", encoding="utf-8")
     monkeypatch.setenv("CLAUDE_PATH", str(executable))
 
-    assert llm.find_claude() == str(executable)
+    assert claude.find_claude() == str(executable)
 
     monkeypatch.setenv("CLAUDE_PATH", str(tmp_path / "missing.exe"))
 
     with pytest.raises(SetupError, match="CLAUDE_PATH"):
-        llm.find_claude()
+        claude.find_claude()
 
 def test_not_signed_in_explained():
     error = subprocess.CalledProcessError(1, ["claude"], output="Invalid API key · Please run /login", stderr="")
 
     with (
-        patch("llm.subprocess.run", side_effect=error),
+        patch("services.claude.subprocess.run", side_effect=error),
         pytest.raises(SetupError, match="not signed in")
     ):
         call_llm("prompt", 10)
@@ -77,7 +80,7 @@ def test_other_llm_errors_unchanged():
     error = subprocess.CalledProcessError(1, ["claude"], output="overloaded", stderr="")
 
     with (
-        patch("llm.subprocess.run", side_effect=error),
+        patch("services.claude.subprocess.run", side_effect=error),
         pytest.raises(subprocess.CalledProcessError)
     ):
         call_llm("prompt", 10)
@@ -103,14 +106,14 @@ def test_long_response_without_closing_fence():
     assert strip_code_fences(response) == response
 
 def test_model_passed_to_claude():
-    with patch("llm.subprocess.run", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
+    with patch("services.claude.subprocess.run", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
         call_llm("prompt", 10, "haiku")
 
     command = mock_run.call_args.args[0]
     assert command[command.index("--model") + 1] == "haiku"
 
 def test_no_model_uses_claude_default():
-    with patch("llm.subprocess.run", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
+    with patch("services.claude.subprocess.run", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
         call_llm("prompt", 10)
 
     assert "--model" not in mock_run.call_args.args[0]
@@ -142,11 +145,33 @@ def test_fix_prompt_asks_for_edits():
     assert "complete corrected source code" not in prompt
 
 def test_system_prompt_chosen_per_call():
-    with patch("llm.subprocess.run", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
+    with patch("services.claude.subprocess.run", return_value=MagicMock(stdout="x = 1\n")) as mock_run:
         call_llm("prompt", 10)
-        call_llm("prompt", 10, None, llm.get_editor_prompt("Python"))
+        call_llm("prompt", 10, None, prompts.get_editor_prompt("Python"))
 
     first, second = (call.args[0] for call in mock_run.call_args_list)
 
-    assert first[first.index("--system-prompt") + 1] == llm.SYSTEM_PROMPT
-    assert second[second.index("--system-prompt") + 1] == llm.get_editor_prompt("Python")
+    assert first[first.index("--system-prompt") + 1] == claude.SYSTEM_PROMPT
+    assert second[second.index("--system-prompt") + 1] == prompts.get_editor_prompt("Python")
+
+@pytest.mark.parametrize("error", [
+    subprocess.TimeoutExpired(cmd="claude", timeout=120),
+    subprocess.CalledProcessError(1, "claude", stderr="overloaded")
+])
+def test_one_failed_request_is_an_assistant_error(error):
+    with patch("services.claude.subprocess.run", side_effect=error), pytest.raises(AssistantError):
+        Claude(120).ask("prompt", "system prompt")
+
+def test_missing_sign_in_stays_a_setup_error():
+    error = subprocess.CalledProcessError(1, "claude", stderr="Please run /login")
+
+    with patch("services.claude.subprocess.run", side_effect=error), pytest.raises(SetupError):
+        Claude(120).ask("prompt", "system prompt")
+
+def test_claude_uses_its_own_settings():
+    with patch("services.claude.subprocess.run", return_value=MagicMock(stdout="fixed\n")) as mock_run:
+        assert Claude(7, "opus").ask("prompt", "system prompt") == "fixed\n"
+
+    assert mock_run.call_args.kwargs["timeout"] == 7
+    assert mock_run.call_args.kwargs["input"] == "prompt"
+    assert mock_run.call_args.args[0][-4:] == ["--system-prompt", "system prompt", "--model", "opus"]

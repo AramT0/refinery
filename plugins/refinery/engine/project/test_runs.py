@@ -5,17 +5,17 @@ run is up to the language's TestRunner (see languages/base.py).
 
 import logging
 from languages import get_language_by_key
-from sandbox import SOME_FAILED
+from services.sandbox import SOME_FAILED
 
 logger = logging.getLogger(__name__)
 
-def prepare_sandbox(project_root, config):
+def prepare_sandbox(project_root, config, containers):
     """
     Makes sure the sandbox image of the run's language (the target in
     config) exists. Returns a copy of config that says how to use it.
     """
 
-    config = get_language_by_key(config["target"]).test_runner.prepare(project_root, config)
+    config = get_language_by_key(config["target"]).test_runner.prepare(project_root, config, containers)
 
     return {**config, "sandbox": {**config["sandbox"], "language": config["target"]}}
 
@@ -41,7 +41,9 @@ def with_known_failures(config, known_failures, passed_tests=None, type_errors=N
 
     return {**config, "sandbox": sandbox}
 
-def run_project_baseline(project_root, project_files, overrides, test_timeout, sandbox_config, allow_known_failures):
+def run_project_baseline(
+    project_root, project_files, overrides, test_timeout, sandbox_config, allow_known_failures, containers
+):
     """
     Runs the tests on the current code. Returns a dict: ok,
     known_failures, type_errors (see
@@ -64,7 +66,8 @@ def run_project_baseline(project_root, project_files, overrides, test_timeout, s
         overrides,
         test_timeout,
         sandbox_config,
-        frozenset()
+        frozenset(),
+        containers
     )
 
     def passed(run):
@@ -107,7 +110,8 @@ def run_project_baseline(project_root, project_files, overrides, test_timeout, s
             overrides,
             test_timeout,
             sandbox_config,
-            known_failures
+            known_failures,
+            containers
         )
 
         if ok:
@@ -131,7 +135,7 @@ def run_project_baseline(project_root, project_files, overrides, test_timeout, s
         "output": failed_run.output_tail() if failed_run else ""
     }
 
-def run_project_tests(project_root, project_files, overrides, test_timeout, sandbox_config):
+def run_project_tests(project_root, project_files, overrides, test_timeout, sandbox_config, containers):
     """
     Runs the project's test suite in the sandbox, then the generated tests
     on their own. overrides: {relative_path: code} replacing or adding files.
@@ -150,11 +154,15 @@ def run_project_tests(project_root, project_files, overrides, test_timeout, sand
         sorted(overrides)
     )
 
-    ok, _ = run_project_tests_with_output(project_root, project_files, overrides, test_timeout, sandbox_config)
+    ok, _ = run_project_tests_with_output(
+        project_root, project_files, overrides, test_timeout, sandbox_config, containers
+    )
 
     return ok
 
-def run_project_tests_with_output(project_root, project_files, overrides, test_timeout, sandbox_config):
+def run_project_tests_with_output(
+    project_root, project_files, overrides, test_timeout, sandbox_config, containers
+):
     """Like run_project_tests; returns (ok, the end of the failing run's output or "")."""
 
     known_failures = frozenset(sandbox_config.get("known_failures", ()))
@@ -165,7 +173,8 @@ def run_project_tests_with_output(project_root, project_files, overrides, test_t
         overrides,
         test_timeout,
         sandbox_config,
-        known_failures
+        known_failures,
+        containers
     )
 
     failing_run = generated_run or suite_run

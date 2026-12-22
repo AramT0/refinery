@@ -1,10 +1,10 @@
-import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 import pytest
 from analysis import scan_project
 from core.graph import DependencyGraph
-from file_manager import create_manifest
+from core.services import AssistantError
+from services.file_manager import create_manifest
 from improvement import (
     build_file_context,
     select_target_files,
@@ -16,10 +16,11 @@ from improvement import (
     describe_rejection,
     improve_project
 )
+from stand_ins import fake_claude, fake_docker, fake_services, fake_sonar
 
 def as_edits(responses):
     """
-    A call_llm stand-in for tests written with whole-file answers: each
+    Claude's answers for tests written with whole-file answers: each
     answer becomes one edit that replaces the whole source in the prompt
     (NO_CHANGES when it equals the source). Exceptions are raised.
     """
@@ -211,10 +212,10 @@ def test_context_truncated(tmp_path):
 def test_candidate_checks(tmp_path, llm_response, expected_reason):
     _, graph = create_project(tmp_path)
 
-    with patch("improvement.call_llm", side_effect=as_edits([llm_response])):
-        candidate, reason = create_candidate(
-            tmp_path, "shop/pricing.py", create_report(INITIAL_SCORES), graph, CONFIG
-        )
+    claude = fake_claude(as_edits([llm_response]))
+    candidate, reason = create_candidate(
+        tmp_path, "shop/pricing.py", create_report(INITIAL_SCORES), graph, CONFIG, claude
+    )
 
     assert reason == expected_reason
     assert (candidate is None) == (expected_reason is not None)
@@ -232,8 +233,8 @@ def test_candidate_must_keep_comments(tmp_path, llm_response, expected_reason):
     report = create_report(INITIAL_SCORES)
     report["files"]["shop/pricing.py"]["issues"] = [{"rule": "python:S1481", "line": 6}]
 
-    with patch("improvement.call_llm", side_effect=as_edits([llm_response])):
-        _, reason = create_candidate(tmp_path, "shop/pricing.py", report, graph, CONFIG)
+    claude = fake_claude(as_edits([llm_response]))
+    _, reason = create_candidate(tmp_path, "shop/pricing.py", report, graph, CONFIG, claude)
 
     assert reason == expected_reason
 
@@ -252,10 +253,10 @@ def test_comment_next_to_an_issue_may_go():
 def test_candidate_from_edits(tmp_path, answer, expected_reason):
     _, graph = create_project(tmp_path)
 
-    with patch("improvement.call_llm", return_value=answer):
-        candidate, reason = create_candidate(
-            tmp_path, "shop/pricing.py", create_report(INITIAL_SCORES), graph, CONFIG
-        )
+    claude = fake_claude(answer)
+    candidate, reason = create_candidate(
+        tmp_path, "shop/pricing.py", create_report(INITIAL_SCORES), graph, CONFIG, claude
+    )
 
     assert reason == expected_reason
     assert candidate == (PRICING_FIXED if expected_reason is None else None)
@@ -264,8 +265,8 @@ def test_rejected_answer_logged(tmp_path, caplog):
     _, graph = create_project(tmp_path)
     answer = "I could not fix this safely.\n" + "x" * 1000
 
-    with patch("improvement.call_llm", return_value=answer), caplog.at_level("WARNING"):
-        create_candidate(tmp_path, "shop/pricing.py", create_report(INITIAL_SCORES), graph, CONFIG)
+    with caplog.at_level("WARNING"):
+        create_candidate(tmp_path, "shop/pricing.py", create_report(INITIAL_SCORES), graph, CONFIG, fake_claude(answer))
 
     assert "invalid_edits" in caplog.text
     assert "I could not fix this safely." in caplog.text
@@ -287,13 +288,10 @@ def test_rejection_for_removed_comments_explained():
 def test_candidate_llm_failure(tmp_path):
     _, graph = create_project(tmp_path)
 
-    with patch(
-        "improvement.call_llm",
-        side_effect=subprocess.TimeoutExpired(cmd="claude", timeout=120)
-    ):
-        candidate, reason = create_candidate(
-            tmp_path, "shop/pricing.py", create_report(INITIAL_SCORES), graph, CONFIG
-        )
+    claude = fake_claude(as_edits([AssistantError("Timed out.")]))
+    candidate, reason = create_candidate(
+        tmp_path, "shop/pricing.py", create_report(INITIAL_SCORES), graph, CONFIG, claude
+    )
 
     assert candidate is None
     assert reason == "llm_failed"
@@ -304,7 +302,7 @@ def test_all_candidates_pass_together(tmp_path):
     rejected = []
 
     with patch("improvement.run_project_tests_with_output", return_value=(True, "")) as mock_tests:
-        passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, rejected)
+        passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, fake_docker(), rejected)
 
     assert passing == candidates
     assert mock_tests.call_count == 1
@@ -315,11 +313,11 @@ def test_failing_candidate_dropped(tmp_path):
     candidates = {"shop/cart.py": CART_FIXED, "shop/pricing.py": "broken"}
     rejected = []
 
-    def tests_pass(project_root, files, overrides, timeout, sandbox):
+    def tests_pass(project_root, files, overrides, timeout, sandbox, containers):
         return overrides.get("shop/pricing.py") != "broken", "E   assert 0 == 1"
 
     with patch("improvement.run_project_tests_with_output", side_effect=tests_pass):
-        passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, rejected)
+        passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, fake_docker(), rejected)
 
     assert passing == {"shop/cart.py": CART_FIXED}
     assert rejected == [{"path": "shop/pricing.py", "reason": "tests_failed"}]
@@ -329,11 +327,11 @@ def test_candidates_failing_only_in_combination(tmp_path):
     candidates = {"shop/cart.py": CART_FIXED, "shop/pricing.py": PRICING_FIXED}
     rejected = []
 
-    def tests_pass(project_root, files, overrides, timeout, sandbox):
+    def tests_pass(project_root, files, overrides, timeout, sandbox, containers):
         return len(overrides) == 1, ""
 
     with patch("improvement.run_project_tests_with_output", side_effect=tests_pass):
-        passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, rejected)
+        passing = select_passing_candidates(tmp_path, project_files, candidates, CONFIG, fake_docker(), rejected)
 
     assert passing == {}
     assert {item["reason"] for item in rejected} == {"tests_failed_in_combination"}
@@ -350,7 +348,7 @@ def apply(tmp_path, candidates, manifest, analysis_results):
             candidates,
             manifest,
             create_report(INITIAL_SCORES),
-            {},
+            fake_sonar(),
             CONFIG
         )
 
@@ -447,21 +445,21 @@ def run_improve_project(
         **({"side_effect": tests_pass} if isinstance(tests_pass, list) else {"return_value": tests_pass})
     )
 
+    claude = fake_claude(as_edits(llm_responses))
+
     with (
         patch("improvement.get_config", return_value=config),
-        patch("improvement.get_sonar_properties", return_value={}),
         patch(
             "improvement.run_project_tests_with_output",
             side_effect=lambda *args: (mock_tests(*args), "1 failed")
         ),
         patch("improvement.run_project_analysis", side_effect=analysis_results),
-        patch("improvement.call_llm", side_effect=as_edits(llm_responses)) as mock_llm,
         patch("improvement.generate_tests", side_effect=generated_tests or []) as mock_generate
     ):
         with baseline_through("improvement", mock_tests):
-            result = improve_project(str(project_root), "shop", only)
+            result = improve_project(str(project_root), "shop", fake_services(claude=claude), only)
 
-    return result, mock_llm, mock_generate, mock_tests, project_root
+    return result, claude.ask, mock_generate, mock_tests, project_root
 
 def test_review_required_for_untested_file(tmp_path):
     result, mock_llm, mock_generate, mock_tests, project_root = run_improve_project(
@@ -489,7 +487,7 @@ def test_review_required_for_untested_file(tmp_path):
     assert result["project_key"] == "shop"
 
     # The change set is kept under its review id for apply_approved_changes.
-    from pending_reviews import load_review
+    from services.pending_reviews import load_review
 
     saved = load_review(result["review_id"], "project", project_root)
     assert saved["changes"] == result["changes"]
@@ -589,7 +587,7 @@ def test_follow_up_not_used_up_when_claude_fails(tmp_path):
     # The follow-up call for pricing.py times out, so the next attempt
     # tries the follow-up again instead of skipping the file.
     after = {**TESTED_INITIAL_SCORES, "shop/cart.py": 100}
-    timeout = subprocess.TimeoutExpired(cmd="claude", timeout=120)
+    timeout = AssistantError("Timed out.")
 
     result, mock_llm, _, _, _ = run_improve_project(
         tmp_path,
@@ -699,9 +697,9 @@ def test_generated_test_paths_unique_within_a_run(tmp_path):
 
     with patch(
         "improvement.generate_project_tests",
-        side_effect=lambda root, files, path, graph, config, test_path: (test_path, "")
+        side_effect=lambda root, files, path, graph, config, services, test_path: (test_path, "")
     ):
-        ready = prepare_attempt_targets(tmp_path, project_files, graph, targets, CONFIG, details, generated_tests)
+        ready = prepare_attempt_targets(tmp_path, project_files, graph, targets, CONFIG, fake_services(), details, generated_tests)
 
     assert ready == targets
     assert len({test[0] for test in generated_tests.values()}) == 2
@@ -788,13 +786,13 @@ def baseline_through(module, mock_tests):
     control it the same way and see it in call_args_list.
     """
 
-    def baseline(root, files, overrides, timeout, sandbox, allow_known_failures, passed_tests=None):
+    def baseline(root, files, overrides, timeout, sandbox, allow_known_failures, containers, passed_tests=None):
         # By default one test of every project test file ran and passed.
         if passed_tests is None:
             passed_tests = [f"{path}::test" for path in files.test_files]
 
         return {
-            "ok": bool(mock_tests(root, files, overrides, timeout, sandbox)),
+            "ok": bool(mock_tests(root, files, overrides, timeout, sandbox, containers)),
             "known_failures": [],
             "passed_tests": passed_tests,
             "failed_tests": [],
@@ -892,7 +890,7 @@ def test_target_refill_is_bounded(tmp_path):
     details = {"test_origins": {}, "skipped": {}}
     generated_tests = {}
 
-    def prepare(root, files, graph, targets, config, details, generated):
+    def prepare(root, files, graph, targets, config, services, details, generated):
         for path in targets:
             generated[path] = None
             details["skipped"][path] = "test_generation_failed"
@@ -901,7 +899,7 @@ def test_target_refill_is_bounded(tmp_path):
     with patch("improvement.prepare_attempt_targets", side_effect=prepare) as mock_prepare:
         targets = choose_attempt_targets(
             None, None, report, graph, {**CONFIG, "max_files_per_run": 2},
-            details, generated_tests, None, {}, set()
+            fake_services(), details, generated_tests, None, {}, set()
         )
 
     assert targets == []
@@ -936,20 +934,19 @@ def test_import_only_tests_lead_to_review(tmp_path):
     create_project(project_root)
     mock_tests = MagicMock(return_value=True)
 
-    def no_passing(root, files, overrides, timeout, sandbox, allow_known_failures):
-        mock_tests(root, files, overrides, timeout, sandbox)
+    def no_passing(root, files, overrides, timeout, sandbox, allow_known_failures, containers):
+        mock_tests(root, files, overrides, timeout, sandbox, containers)
         return {"ok": True, "known_failures": [], "passed_tests": [], "failed_tests": [], "output": ""}
 
     with (
         patch("improvement.get_config", return_value=CONFIG),
-        patch("improvement.get_sonar_properties", return_value={}),
         patch("improvement.run_project_tests_with_output", side_effect=lambda *args: (mock_tests(*args), "")),
         patch("improvement.run_project_analysis", side_effect=[create_report(INITIAL_SCORES)]),
-        patch("improvement.call_llm", side_effect=as_edits([CART_FIXED, PRICING_FIXED, REPORT_FIXED])),
         patch("improvement.generate_tests", side_effect=[REPORT_TESTS] * 6),
         patch("improvement.run_project_baseline", side_effect=no_passing)
     ):
-        result = improve_project(str(project_root), "shop")
+        claude = fake_claude(as_edits([CART_FIXED, PRICING_FIXED, REPORT_FIXED]))
+        result = improve_project(str(project_root), "shop", fake_services(claude=claude))
 
     assert result["status"] in ("review_required", "no_eligible_files")
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
@@ -1113,7 +1110,7 @@ def test_edit_saved_during_analysis_survives_the_rollback(tmp_path, analysis_out
 # ---------------------------------------------------------------------
 
 def test_interrupt_between_two_writes_is_undone(tmp_path):
-    import file_manager
+    from services import file_manager
 
     project_root, candidates, manifest = project_with_candidates(tmp_path)
     real_write = file_manager.write_bytes_atomically
@@ -1126,19 +1123,19 @@ def test_interrupt_between_two_writes_is_undone(tmp_path):
                 raise KeyboardInterrupt
         return real_write(path, data)
 
-    with patch("file_manager.write_bytes_atomically", side_effect=interrupt_second):
+    with patch("services.file_manager.write_bytes_atomically", side_effect=interrupt_second):
         with pytest.raises(KeyboardInterrupt):
             apply(tmp_path, candidates, manifest, [])
 
     assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
     assert (project_root / "shop/pricing.py").read_text(encoding="utf-8") == PRICING
 
-    from file_manager import get_pending_change_path
+    from services.file_manager import get_pending_change_path
     assert not get_pending_change_path(project_root).exists()
 
 def kill_after_first_write(tmp_path):
     """Leaves the project as a killed process would: one file written, the record kept."""
-    from file_manager import create_backup_set, start_pending_change, calculate_file_hash
+    from services.file_manager import create_backup_set, start_pending_change, calculate_file_hash
 
     project_root, candidates, manifest = project_with_candidates(tmp_path)
     backup = create_backup_set(project_root, sorted(candidates))
@@ -1152,7 +1149,7 @@ def kill_after_first_write(tmp_path):
     return project_root
 
 def test_next_run_undoes_a_killed_change(tmp_path):
-    from file_manager import recover_interrupted_change, get_pending_change_path
+    from services.file_manager import recover_interrupted_change, get_pending_change_path
 
     project_root = kill_after_first_write(tmp_path)
 
@@ -1165,7 +1162,7 @@ def test_next_run_undoes_a_killed_change(tmp_path):
     assert recover_interrupted_change(project_root) is None
 
 def test_recovery_keeps_an_edit_made_after_the_kill(tmp_path):
-    from file_manager import recover_interrupted_change
+    from services.file_manager import recover_interrupted_change
 
     project_root = kill_after_first_write(tmp_path)
     (project_root / "shop/cart.py").write_text(CART_FIXED + USER_EDIT, encoding="utf-8", newline="")

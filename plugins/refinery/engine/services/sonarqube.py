@@ -1,6 +1,5 @@
 import json
 import os
-import requests
 import subprocess
 import time
 import logging
@@ -12,8 +11,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from bootstrap import acquire_lock, SetupFailed
 from config import get_data_dir, SetupError
-from reporting import get_project_folder_name
-from file_manager import resolve_project_path
+from core.paths import get_project_folder_name
+from core.services import CodeAnalyzer
+from services.file_manager import resolve_project_path
+from services.sonar_api import sonar_get
+from services.sonar_details import get_sonar_details
 
 logger = logging.getLogger(__name__)
 
@@ -252,48 +254,6 @@ def redact(text):
 
     return text or ""
 
-class PermissionDenied(SetupError):
-    """The token is valid, but may not read what was asked for (HTTP 403)."""
-
-def sonar_get(url, headers, api_timeout, params=None):
-    """GET request to SonarQube with errors a user can act on."""
-
-    server = "{0.scheme}://{0.netloc}".format(urlsplit(url))
-
-    try:
-        response = requests.get(url, params=params, headers=headers, timeout=api_timeout)
-    except requests.exceptions.ConnectionError as error:
-        raise SetupError(
-            f"SonarQube is not reachable at {server}. Start it (for example "
-            "'docker compose up -d') or set SONAR_HOST_URL to its address."
-        ) from error
-    except requests.exceptions.Timeout as error:
-        raise SetupError(
-            f"SonarQube at {server} did not answer within {api_timeout} seconds."
-        ) from error
-
-    logger.debug("API response status code: %s", response.status_code)
-
-    if response.status_code == 403:
-        raise PermissionDenied(
-            f"SonarQube at {server} accepts the token, but does not allow it to use "
-            f"{urlsplit(url).path} (HTTP 403). Check SONAR_TOKEN: it must be a User Token "
-            "of a user who may browse and analyze the project."
-        )
-
-    if response.status_code == 401:
-        raise SetupError(
-            f"SonarQube at {server} rejected the token (HTTP {response.status_code}). "
-            "Check SONAR_TOKEN: it must be a valid User Token."
-        )
-
-    if not response.ok:
-        raise SetupError(
-            f"SonarQube at {server} returned HTTP {response.status_code} for {urlsplit(url).path}."
-        )
-
-    return response
-
 def is_same_server(url, base_url):
     task = urlsplit(url)
     server = urlsplit(base_url)
@@ -417,14 +377,18 @@ def get_sonar_issues(base_url, project_key, api_timeout):
     logger.info("Retrieved %s SonarQube issues.", len(issues))
     return issues
 
-def get_issue_file_path(issue, project_key):
-    # A component key looks like "project_key:shop/cart.py".
-    # The project key itself may contain ":", so the known prefix is removed
-    # instead of splitting on the first ":".
-    component = issue.get("component", "")
-    prefix = f"{project_key}:"
+class SonarQube(CodeAnalyzer):
+    def __init__(self, url, max_wait_time, api_timeout, polling_interval):
+        self.url = url
+        self.max_wait_time = max_wait_time
+        self.api_timeout = api_timeout
+        self.polling_interval = polling_interval
 
-    if not component.startswith(prefix):
-        return None
+    def find_issues(self, project_root, project_key, sources, tests=None):
+        task_url = run_sonar_scan(sources, project_key, project_root, self.url, tests)
+        wait_for_analysis(task_url, self.max_wait_time, self.api_timeout, self.polling_interval)
 
-    return component[len(prefix):]
+        return get_sonar_issues(self.url, project_key, self.api_timeout)
+
+    def get_details(self, project_key, rule_keys):
+        return get_sonar_details(self.url, project_key, rule_keys, self.api_timeout)

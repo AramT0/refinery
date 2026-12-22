@@ -19,7 +19,7 @@ API, comments, tests, re-analysis) still sees the whole file.
 """
 
 import re
-from file_manager import match_line_endings
+from services.file_manager import match_line_endings
 
 NO_CHANGES = "NO_CHANGES"
 

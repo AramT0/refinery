@@ -4,8 +4,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 from config import SetupError
 from report_details import get_file_status, render_report
-from sonar_details import get_sonar_details, html_to_text, parse_effort
-from test_analysis import CONFIG, PROPERTIES, create_issue, create_shop_project
+from services.sonar_data import parse_effort
+from services.sonar_details import get_sonar_details, html_to_text
+from stand_ins import fake_sonar
+from test_analysis import CONFIG, create_issue, create_shop_project
 
 BASE_URL = "http://localhost:9000"
 
@@ -30,7 +32,15 @@ def sonar_answers(answers):
 
         return MagicMock(json=lambda: answer)
 
-    return patch("sonar_details.sonar_get", side_effect=get)
+    return patch("services.sonar_details.sonar_get", side_effect=get)
+
+def real_details(issues=()):
+    """A SonarQube stand-in whose details come from its (replaced) web API."""
+
+    sonar = fake_sonar(issues)
+    sonar.get_details.side_effect = lambda key, rules: get_sonar_details(BASE_URL, key, rules, 10)
+
+    return sonar
 
 # As SonarQube 26.12 answered for a real project.
 ANSWERS = {
@@ -57,14 +67,8 @@ def analyze_shop(tmp_path, issues, answers=ANSWERS, config=CONFIG):
     project_root = tmp_path / "project"
     create_shop_project(project_root)
 
-    with (
-        patch("analysis.run_sonar_scan", return_value="task-url"),
-        patch("analysis.wait_for_analysis"),
-        patch("analysis.get_sonar_issues", return_value=issues),
-        patch("analysis.get_sonar_details", get_sonar_details),
-        sonar_answers(answers)
-    ):
-        return run_project_analysis(str(project_root), "shop", PROPERTIES, config)
+    with sonar_answers(answers):
+        return run_project_analysis(str(project_root), "shop", real_details(issues), config)
 
 # ---------------------------------------------------------------------
 # What SonarQube says
@@ -124,7 +128,7 @@ def test_missing_details_never_fail_the_analysis(tmp_path, answer):
     assert Path(report["readable_report_path"]).is_file()
 
 def test_report_says_when_the_token_cannot_read_ratings(tmp_path):
-    from sonar import PermissionDenied
+    from services.sonar_api import PermissionDenied
 
     requests = []
 
@@ -244,14 +248,10 @@ def test_single_file_report_has_the_details(tmp_path):
     project_root = tmp_path / "project"
     create_shop_project(project_root)
 
-    with (
-        patch("analysis.run_sonar_scan", return_value="task-url"),
-        patch("analysis.wait_for_analysis"),
-        patch("analysis.get_sonar_issues", return_value=[create_issue("shop/pricing.py", "MEDIUM", line=1)]),
-        patch("analysis.get_sonar_details", get_sonar_details),
-        sonar_answers(ANSWERS)
-    ):
-        report = run_analysis(str(project_root / "shop/pricing.py"), "shop", str(project_root), PROPERTIES, CONFIG)
+    sonar = real_details([create_issue("shop/pricing.py", "MEDIUM", line=1)])
+
+    with sonar_answers(ANSWERS):
+        report = run_analysis(str(project_root / "shop/pricing.py"), "shop", str(project_root), sonar, CONFIG)
 
     assert report["sonar_ratings"]["security"] == "D"
     assert report["issues"][0]["code"].startswith("def apply_discount")

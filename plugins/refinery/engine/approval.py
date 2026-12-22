@@ -7,9 +7,9 @@ import posixpath
 from collections import Counter
 from progress import report_progress
 from languages import find_language, get_language_by_key
-from config import get_config, get_sonar_properties
-from pending_reviews import load_review, delete_review, mark_review_applied
-from file_manager import (
+from config import get_config
+from services.pending_reviews import load_review, delete_review, mark_review_applied
+from services.file_manager import (
     read_source_code,
     resolve_project_path,
     find_changed_files,
@@ -23,7 +23,7 @@ from project.test_runs import (
     run_project_baseline,
     with_known_failures
 )
-from sandbox import has_passing_test
+from services.sandbox import has_passing_test
 from improvement import (
     check_candidate,
     apply_project_changes,
@@ -93,7 +93,7 @@ def choose_test_folder(test_paths):
 
     return folders.most_common(1)[0][0] if folders else "tests"
 
-def save_generated_tests(project_root, generated_tests, config):
+def save_generated_tests(project_root, generated_tests, config, containers):
     """
     Saves approved generated tests into the project as new files, in the
     folder that holds most of the tests the project's test tool collects.
@@ -108,7 +108,7 @@ def save_generated_tests(project_root, generated_tests, config):
 
     def collect(project_files):
         return writer.find_collected_tests(
-            project_root, project_files, config["project_test_timeout"], config["sandbox"]
+            project_root, project_files, config["project_test_timeout"], config["sandbox"], containers
         )
 
     project_files, _ = scan_project(project_root, config)
@@ -143,7 +143,9 @@ def save_generated_tests(project_root, generated_tests, config):
                 "The project's test settings (for example pytest's testpaths) do not collect tests in "
                 f"{folder or 'the project root'}, so the generated tests were not saved."
             )
-        elif run_project_tests(project_root, project_files, {}, config["project_test_timeout"], config["sandbox"]):
+        elif run_project_tests(
+            project_root, project_files, {}, config["project_test_timeout"], config["sandbox"], containers
+        ):
             logger.info("Generated tests saved: %s", saved)
             return saved, None
         else:
@@ -163,10 +165,10 @@ def save_generated_tests(project_root, generated_tests, config):
 
     return [], note
 
-def apply_approved_changes(project_root, review_id):
+def apply_approved_changes(project_root, review_id, services):
     """
     Applies a change set saved by improve_project under review_id, after
-    the user approved it.
+    the user approved it. services: see core.services.Services.
     """
 
     logger.info("Starting approved project change application.")
@@ -193,6 +195,7 @@ def apply_approved_changes(project_root, review_id):
         proposal["generated_tests"],
         proposal["project_key"],
         project_root,
+        services,
         on_applied=lambda applied: mark_review_applied(review_id, applied)
     )
 
@@ -201,7 +204,7 @@ def apply_approved_changes(project_root, review_id):
 
     return result
 
-def apply_change_set(changes, generated_tests, project_key, project_root, on_applied=None):
+def apply_change_set(changes, generated_tests, project_key, project_root, services, on_applied=None):
     """
     Every check is repeated before anything is written, because the
     project may have changed since the review, and all files are applied
@@ -213,8 +216,8 @@ def apply_change_set(changes, generated_tests, project_key, project_root, on_app
     # improve_code on a project above the file limit.
     # A change set holds files of one target only.
     target = find_language(changes[0]["path"]).key
-    config = without_file_limit(prepare_sandbox(project_root, {**get_config(project_root), "target": target}))
-    properties = get_sonar_properties()
+    config = {**get_config(project_root), "target": target}
+    config = without_file_limit(prepare_sandbox(project_root, config, services.containers))
 
     report_progress("Checking the approved change set again.")
     project_files, graph = scan_project(project_root, config)
@@ -246,7 +249,8 @@ def apply_change_set(changes, generated_tests, project_key, project_root, on_app
         test_overrides,
         config["project_test_timeout"],
         config["sandbox"],
-        config.get("allow_known_test_failures", True)
+        config.get("allow_known_test_failures", True),
+        services.containers
     )
 
     if not baseline["ok"]:
@@ -300,14 +304,15 @@ def apply_change_set(changes, generated_tests, project_key, project_root, on_app
         project_files,
         {**test_overrides, **candidates},
         config["project_test_timeout"],
-        config["sandbox"]
+        config["sandbox"],
+        services.containers
     ):
         return rejected_result("candidate_failed", "Tests fail with the approved changes.")
 
     report = run_project_analysis(
         project_root,
         project_key,
-        properties,
+        services.analyzer,
         config,
         project_files,
         graph
@@ -319,7 +324,7 @@ def apply_change_set(changes, generated_tests, project_key, project_root, on_app
         candidates,
         manifest,
         report,
-        properties,
+        services.analyzer,
         config
     )
 
@@ -354,7 +359,9 @@ def apply_change_set(changes, generated_tests, project_key, project_root, on_app
 
     if generated_tests and config.get("save_generated_tests"):
         try:
-            saved_tests, saved_tests_note = save_generated_tests(project_root, generated_tests, config)
+            saved_tests, saved_tests_note = save_generated_tests(
+                project_root, generated_tests, config, services.containers
+            )
         except (OSError, ValueError, RuntimeError, TimeoutError) as error:
             # Raised before any test was written (finding the test folder).
             saved_tests, saved_tests_note = [], f"The generated tests could not be saved: {error}"

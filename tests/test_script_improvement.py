@@ -5,15 +5,16 @@ from pathlib import Path
 from unittest.mock import patch
 import pytest
 from approval import apply_approved_changes
-from file_manager import create_manifest
+from services.file_manager import create_manifest
 from improvement import check_candidate, find_regression, find_removed_comments, improve_project
 from languages.javascript.files import KEY as SCRIPTS
-from sandbox import TestRun as Run
+from services.sandbox import TestRun as Run
 from languages.javascript.node_runner import HIDDEN_CONFIG_FILES, run_from_node_output
 from project.test_runs import run_project_baseline, run_project_tests_with_output
-from sandbox import copy_project
+from services.sandbox import copy_project
 from project.scanner import scan_files
 from project_files import scan_scripts
+from stand_ins import fake_claude, fake_docker, fake_services, fake_sonar
 
 LIMITS = {"image": "img", "memory": "2g", "cpus": "2", "pids_limit": 256, "tmpfs_size": "512m", "cleanup_timeout": 10}
 CONFIG = {
@@ -46,11 +47,9 @@ class Server:
     def __init__(self, root, unanalyzed=()):
         self.root, self.unanalyzed, self.sources = root, unanalyzed, []
 
-    def scan(self, sources, *args, **kwargs):
+    def issues(self, project_root, project_key, sources, tests=None):
         self.sources = [path for path in sources if path not in self.unanalyzed]
-        return "task"
 
-    def issues(self, base_url, project_key, timeout):
         return [
             {
                 "rule": "typescript:S3504", "message": "No var.", "line": number, "status": "OPEN",
@@ -76,37 +75,36 @@ def flow(tmp_path):
     root = create(tmp_path / "project")
     server = Server(root)
 
+    sonar = fake_sonar()
+    sonar.find_issues.side_effect = server.issues
+    sonar.get_details.side_effect = server.details
+    services = fake_services(sonar, fake_claude(FIX), fake_docker(lambda *args: good_run()))
+
     with (
         patch("improvement.get_config", return_value=CONFIG),
-        patch("approval.get_config", return_value=CONFIG),
-        patch("analysis.run_sonar_scan", side_effect=server.scan),
-        patch("analysis.wait_for_analysis"),
-        patch("analysis.get_sonar_issues", side_effect=server.issues),
-        patch("analysis.get_sonar_details", side_effect=server.details),
-        patch("languages.javascript.node_runner.execute_container", side_effect=lambda *args: good_run()) as container,
-        patch("improvement.call_llm", return_value=FIX) as claude
+        patch("approval.get_config", return_value=CONFIG)
     ):
-        yield root, server, container, claude
+        yield root, server, services
 
 def read(root, path="src/price.ts"):
     return (root / path).read_text(encoding="utf-8")
 
 def test_change_waits_for_approval_and_is_applied(flow):
-    root, _, _, claude = flow
-    result = improve_project(str(root), "key")
+    root, _, services = flow
+    result = improve_project(str(root), "key", services)
 
     assert result["status"] == "review_required"
     assert result["review_reason"] == "javascript_typescript"
     assert result["known_type_errors"] == 0
     assert [change["path"] for change in result["changes"]] == ["src/price.ts"]
     assert read(root) == FILES["src/price.ts"]
-    assert "JavaScript and TypeScript code editor" in claude.call_args.args[3]
-    assert "eslint-disable" in claude.call_args.args[0]
+    assert "JavaScript and TypeScript code editor" in services.assistant.ask.call_args.args[1]
+    assert "eslint-disable" in services.assistant.ask.call_args.args[0]
 
     skipped = {file["path"]: file["skipped_reason"] for file in result["files"]}
     assert skipped == {"src/price.ts": None, "src/plain.ts": "no_tests"}
 
-    applied = apply_approved_changes(str(root), result["review_id"])
+    applied = apply_approved_changes(str(root), result["review_id"], services)
 
     assert applied["status"] == "completed", applied
     assert applied["issue_changes"] == {"fixed": 1, "remaining": 1, "new": 0}
@@ -114,94 +112,95 @@ def test_change_waits_for_approval_and_is_applied(flow):
     assert Path(applied["backup_path"]).is_dir()
 
 def test_new_type_error_is_rejected_and_explained(flow):
-    root, _, container, claude = flow
-    container.side_effect = [good_run()] + [good_run(type_errors=["src/price.ts: TS1 Bad."])] * 2
-    result = improve_project(str(root), "key")
+    root, _, services = flow
+    services.containers.run.side_effect = [good_run()] + [good_run(type_errors=["src/price.ts: TS1 Bad."])] * 2
+    result = improve_project(str(root), "key", services)
 
     assert result["status"] == "max_attempts_reached"
     assert [item["reason"] for item in result["rejected_candidates"]] == ["tests_failed"] * 2
-    assert "TS1 Bad." in claude.call_args.args[0]
+    assert "TS1 Bad." in services.assistant.ask.call_args.args[0]
     assert read(root) == FILES["src/price.ts"]
 
 def test_file_that_lost_its_test_is_not_applied(flow):
-    root, _, _, _ = flow
-    result = improve_project(str(root), "key")
+    root, _, services = flow
+    result = improve_project(str(root), "key", services)
     (root / "test/price.test.ts").write_text("", encoding="utf-8")
-    applied = apply_approved_changes(str(root), result["review_id"])
+    applied = apply_approved_changes(str(root), result["review_id"], services)
 
     assert applied["status"] == "invalid_payload"
     assert "No project test" in applied["reason"]
     assert read(root) == FILES["src/price.ts"]
 
 def test_worse_result_is_undone(flow):
-    root, server, _, _ = flow
-    result = improve_project(str(root), "key")
+    root, server, services = flow
+    result = improve_project(str(root), "key", services)
     scans = []
 
-    def scan(sources, *args, **kwargs):
+    def issues(root, key, sources, tests=None):
         scans.append(sources)
         # The scan after the change can no longer read the changed file.
         server.unanalyzed = ("src/price.ts",) if len(scans) == 2 else ()
-        return server.scan(sources)
+        return server.issues(root, key, sources)
 
-    with patch("analysis.run_sonar_scan", side_effect=scan):
-        applied = apply_approved_changes(str(root), result["review_id"])
+    services.analyzer.find_issues.side_effect = issues
+    applied = apply_approved_changes(str(root), result["review_id"], services)
 
     assert applied["status"] == "rolled_back"
     assert read(root) == FILES["src/price.ts"]
 
 def test_single_file(flow):
-    root, server, _, _ = flow
-    result = improve_project(str(root), "key", only=["src/plain.ts"])
+    root, server, services = flow
+    result = improve_project(str(root), "key", services, only=["src/plain.ts"])
 
     assert result["status"] == "no_eligible_files"
 
     server.unanalyzed = ("src/price.ts",)
     with pytest.raises(ValueError, match="src/price.ts cannot be improved"):
-        improve_project(str(root), "key", only=["src/price.ts"])
+        improve_project(str(root), "key", services, only=["src/price.ts"])
 
 def test_run_scans_once_before_the_first_change(flow):
-    root, _, _, _ = flow
+    root, _, services = flow
 
     with patch("improvement.scan_files", wraps=scan_files) as first, patch("analysis.scan_files", wraps=scan_files) as again:
-        improve_project(str(root), "key")
+        improve_project(str(root), "key", services)
 
     assert first.call_count == 1
     again.assert_not_called()
 
 def test_file_of_a_nested_package_is_refused(flow):
-    root, _, _, _ = flow
+    root, _, services = flow
     create(root, {"tools/package.json": "{}", "tools/a.ts": ""})
 
     with pytest.raises(ValueError, match="a project of its own"):
-        improve_project(str(root), "key", only=["tools/a.ts"])
+        improve_project(str(root), "key", services, only=["tools/a.ts"])
 
 def test_unconfirmed_analysis_stops_the_run(flow):
-    root, server, _, claude = flow
+    root, server, services = flow
 
-    with (
-        patch("analysis.get_sonar_details", return_value={**server.details(), "files": {}, "ratings_problem": "Use a User Token."}),
-        pytest.raises(ValueError, match="Use a User Token")
-    ):
-        improve_project(str(root), "key")
+    services.analyzer.get_details.side_effect = lambda *args: {
+        **server.details(), "files": {}, "ratings_problem": "Use a User Token."
+    }
 
-    claude.assert_not_called()
+    with pytest.raises(ValueError, match="Use a User Token"):
+        improve_project(str(root), "key", services)
+
+    services.assistant.ask.assert_not_called()
 
 def test_mixed_project_takes_python_unless_asked(flow):
-    root, server, _, _ = flow
+    root, server, services = flow
     create(root, {"app.py": "x = 1\n"})
 
-    result = improve_project(str(root), "key", language=SCRIPTS)
+    result = improve_project(str(root), "key", services, language=SCRIPTS)
     assert result["status"] == "review_required"
     assert result["other_language_files"] == 1
 
     with patch("improvement.run_project_baseline", return_value={"ok": False, "failed_tests": [], "output": ""}):
-        result = improve_project(str(root), "key")
+        result = improve_project(str(root), "key", services)
 
     assert result["other_language_files"] == 2
 
     with pytest.raises(ValueError, match="separate runs"):
-        improve_project(str(root), "key", only=["app.py", "src/price.ts"])
+        improve_project(str(root), "key", services, only=["app.py", "src/price.ts"])
 
 # ---------------------------------------------------------------------
 # Checks on one candidate
@@ -239,10 +238,12 @@ def test_file_without_a_report_is_a_regression():
 def run_tests(root, container_run, **sandbox):
     project_files, _ = scan_scripts(str(root), 10)
 
-    with patch("languages.javascript.node_runner.execute_container", return_value=container_run) as container:
-        result = run_project_tests_with_output(str(root), project_files, {}, 10, {**CONFIG["sandbox"], **sandbox})
+    docker = fake_docker(lambda *args: container_run)
+    result = run_project_tests_with_output(
+        str(root), project_files, {}, 10, {**CONFIG["sandbox"], **sandbox}, docker
+    )
 
-    return result, container.call_args.args[0]
+    return result, docker.run.call_args.args[0]
 
 def test_container_is_locked_down(tmp_path):
     (ok, _), command = run_tests(create(tmp_path), good_run())
@@ -269,8 +270,8 @@ def test_verdicts(tmp_path, changes, sandbox, ok):
 def test_baseline_remembers_type_errors(tmp_path):
     project_files, _ = scan_scripts(str(create(tmp_path)), 10)
 
-    with patch("languages.javascript.node_runner.execute_container", return_value=good_run(type_errors=["a: TS1 x"])):
-        baseline = run_project_baseline(str(tmp_path), project_files, {}, 10, CONFIG["sandbox"], True)
+    docker = fake_docker(lambda *args: good_run(type_errors=["a: TS1 x"]))
+    baseline = run_project_baseline(str(tmp_path), project_files, {}, 10, CONFIG["sandbox"], True, docker)
 
     assert baseline["ok"] and baseline["type_errors"] == ["a: TS1 x"]
     assert baseline["passed_tests"] == sorted(PASSED)

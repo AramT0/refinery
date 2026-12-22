@@ -14,6 +14,7 @@ from languages.python.syntax import validate_code, validate_test_code
 from project.graph import find_cycles
 from improvement import build_file_context, check_candidate, select_target_files, generate_project_tests
 from languages.python.pytest_runner import get_python_path
+from stand_ins import fake_services
 from validation import validate_file_path
 
 CONFIG = {"max_project_files": 200, "target": "python"}
@@ -210,7 +211,7 @@ def test_nested_project_uses_its_short_name(tmp_path):
         patch.object(improvement, "generate_tests", return_value=PRICE_TESTS) as generate,
         patch.object(improvement, "run_project_tests_with_output", return_value=(True, ""))
     ):
-        result = generate_project_tests(tmp_path, project_files, PRICE, graph, GENERATION, "tests_generated/test_x.py")
+        result = generate_project_tests(tmp_path, project_files, PRICE, graph, GENERATION, fake_services(), "tests_generated/test_x.py")
 
     assert result == ("tests_generated/test_x.py", PRICE_TESTS)
     assert generate.call_count == 1

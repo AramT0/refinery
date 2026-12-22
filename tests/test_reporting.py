@@ -5,7 +5,8 @@ from pathlib import Path
 from datetime import datetime
 from unittest.mock import patch
 
-from reporting import get_project_folder_name, save_report
+from core.paths import get_project_folder_name
+from reporting import save_report
 
 @pytest.mark.parametrize(
     "project_key, expected",

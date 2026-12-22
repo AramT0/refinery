@@ -7,11 +7,10 @@ import uuid
 from pathlib import Path
 from languages.base import TestRunner
 from languages.python.packages import prepare_python_sandbox
-from sandbox import (
+from services.sandbox import (
     GENERATED_TESTS_DIR,
     TestRun,
     copy_project,
-    execute_container,
     get_container_options,
     has_passing_test,
     judge_run,
@@ -218,7 +217,7 @@ def get_python_path(project_root, extra_roots=()):
     return ":".join(folders)
 
 def run_pytest(
-    temp_dir, project_root, pytest_args, test_timeout, sandbox_config, no_tests_ok,
+    temp_dir, project_root, pytest_args, test_timeout, sandbox_config, containers, no_tests_ok,
     known_failures=frozenset(), extra_roots=()
 ):
     container_name = f"python-project-test-{uuid.uuid4().hex}"
@@ -237,7 +236,7 @@ def run_pytest(
         plugin_dir=plugin_dir
     )
 
-    run = execute_container(command, container_name, test_timeout, sandbox_config, tag, run_from_output)
+    run = containers.run(command, container_name, test_timeout, sandbox_config, tag, run_from_output)
     run.ok = judge_run(run, no_tests_ok, known_failures)
 
     return run
@@ -246,7 +245,7 @@ def run_pytest(
 # (when the project's addopts already add a -q).
 COLLECTED_LINE = re.compile(r"^([^\s:]+\.py)(?:::|: \d+$)")
 
-def collect_test_files(project_root, project_files, test_timeout, sandbox_config):
+def collect_test_files(project_root, project_files, test_timeout, sandbox_config, containers):
     """
     The test files that the project's own pytest settings (testpaths,
     python_files) collect, as pytest --collect-only lists them.
@@ -254,7 +253,9 @@ def collect_test_files(project_root, project_files, test_timeout, sandbox_config
 
     with sandbox_directory() as temp_dir:
         copy_project(project_root, project_files, {}, temp_dir)
-        run = run_pytest(temp_dir, project_root, ["--collect-only", "-q"], test_timeout, sandbox_config, no_tests_ok=True)
+        run = run_pytest(
+            temp_dir, project_root, ["--collect-only", "-q"], test_timeout, sandbox_config, containers, no_tests_ok=True
+        )
 
     return {
         match.group(1)
@@ -263,10 +264,12 @@ def collect_test_files(project_root, project_files, test_timeout, sandbox_config
     }
 
 class PytestRunner(TestRunner):
-    def prepare(self, project_root, config):
-        return prepare_python_sandbox(project_root, config)
+    def prepare(self, project_root, config, containers):
+        return prepare_python_sandbox(project_root, config, containers)
 
-    def run(self, project_root, project_files, overrides, test_timeout, sandbox_config, known_failures):
+    def run(
+        self, project_root, project_files, overrides, test_timeout, sandbox_config, known_failures, containers
+    ):
         """
         The project's suite runs as the project configures it (testpaths,
         addopts), so tests it excludes on purpose stay excluded. Generated
@@ -306,6 +309,7 @@ class PytestRunner(TestRunner):
                     suite_args,
                     test_timeout,
                     sandbox_config,
+                    containers,
                     no_tests_ok=True,
                     known_failures=known_failures
                 )
@@ -323,6 +327,7 @@ class PytestRunner(TestRunner):
                     ["-q", "-rfE", "-o", "addopts=", *generated_tests],
                     test_timeout,
                     sandbox_config,
+                    containers,
                     no_tests_ok=False,
                     extra_roots=project_files.generated_test_roots
                 )

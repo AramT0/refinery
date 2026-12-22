@@ -1,6 +1,6 @@
 import pytest
 from backups import BackupError, list_backups, restore_backup
-from file_manager import create_backup_set
+from services.file_manager import create_backup_set
 
 def write(root, relative_path, content):
     path = root / relative_path
@@ -77,7 +77,7 @@ def test_other_project_has_its_own_backups(project, tmp_path):
 
 from pathlib import Path
 from unittest.mock import patch
-from file_manager import BackupIntegrityError
+from services.file_manager import BackupIntegrityError
 
 @pytest.mark.parametrize("damage", [
     lambda backup: (backup / "shop/pricing.py").unlink(),
@@ -101,7 +101,7 @@ def test_damaged_backup_restores_nothing(project, damage):
     assert (project / "shop/pricing.py").read_text(encoding="utf-8") == "x = 2\n"
 
 def test_failed_write_puts_back_the_files_already_written(project):
-    import file_manager
+    from services import file_manager
 
     backup = Path(create_backup_set(project, ["shop/cart.py", "shop/pricing.py"]))
     write(project, "shop/cart.py", "changed cart\n")
@@ -115,7 +115,7 @@ def test_failed_write_puts_back_the_files_already_written(project):
             raise OSError("disk full")
         return real_replace(file_path, content=content, source_path=source_path)
 
-    with patch("file_manager.replace_file", side_effect=fail_second), pytest.raises(OSError):
+    with patch("services.file_manager.replace_file", side_effect=fail_second), pytest.raises(OSError):
         file_manager.restore_backup_set(backup, project)
 
     assert (project / "shop/cart.py").read_text(encoding="utf-8") == "changed cart\n"
@@ -169,7 +169,7 @@ def test_restore_with_every_file_missing_can_be_undone(project):
     assert not (project / "shop/pricing.py").exists()
 
 def test_created_file_edited_since_is_kept(project):
-    from file_manager import record_created_files, calculate_file_hash
+    from services.file_manager import record_created_files, calculate_file_hash
 
     backup = create_backup_set(project, ["shop/cart.py"])
     created = write(project, "tests/test_new.py", "def test_x():\n    pass\n")

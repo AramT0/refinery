@@ -8,7 +8,7 @@ import pytest
 
 def test_line_endings_preserved_on_write(tmp_path):
 
-    from file_manager import read_source_code, write_source_code
+    from services.file_manager import read_source_code, write_source_code
 
     source = tmp_path / "example.py"
 
@@ -20,14 +20,14 @@ def test_line_endings_preserved_on_write(tmp_path):
 
 def test_match_crlf_line_endings():
 
-    from file_manager import match_line_endings
+    from services.file_manager import match_line_endings
 
     assert match_line_endings("x = 1\ny = 2\n", "a = 1\r\n") == "x = 1\r\ny = 2\r\n"
     assert match_line_endings("x = 1\r\ny = 2\r\n", "a = 1\n") == "x = 1\ny = 2\n"
 
 
 def create_project_files(root):
-    from file_manager import write_source_code
+    from services.file_manager import write_source_code
 
     files = {
         "shop/cart.py": "def total():\n    return 1\n",
@@ -43,7 +43,7 @@ def create_project_files(root):
 
 
 def test_manifest_detects_changes(tmp_path):
-    from file_manager import create_manifest, find_changed_files
+    from services.file_manager import create_manifest, find_changed_files
 
     paths = create_project_files(tmp_path)
     manifest = create_manifest(tmp_path, paths)
@@ -57,7 +57,7 @@ def test_manifest_detects_changes(tmp_path):
 
 
 def test_paths_outside_project_rejected(tmp_path):
-    from file_manager import resolve_project_path
+    from services.file_manager import resolve_project_path
 
     with pytest.raises(ValueError, match="outside the project"):
         resolve_project_path(tmp_path, "../outside.py")
@@ -67,7 +67,7 @@ def test_paths_outside_project_rejected(tmp_path):
 
 
 def test_backup_set_and_restore(tmp_path):
-    from file_manager import (
+    from services.file_manager import (
         create_backup_set,
         restore_backup_set,
         write_project_files
@@ -102,13 +102,13 @@ def test_backup_set_and_restore(tmp_path):
 
 
 def test_backup_set_name_collision(tmp_path):
-    from file_manager import create_backup_set
+    from services.file_manager import create_backup_set
 
     project_root = tmp_path / "project"
     paths = create_project_files(project_root)
 
     # A fixed time: the real clock could move to the next second in between.
-    with patch("file_manager.datetime") as clock:
+    with patch("services.file_manager.datetime") as clock:
         clock.now.return_value = datetime(2026, 1, 1, 12, 0, 0)
         first = create_backup_set(project_root, paths, 85)
         second = create_backup_set(project_root, paths, 85)
@@ -118,7 +118,7 @@ def test_backup_set_name_collision(tmp_path):
 
 
 def test_write_project_files_requires_existing_files(tmp_path):
-    from file_manager import write_project_files
+    from services.file_manager import write_project_files
 
     create_project_files(tmp_path)
 
@@ -137,7 +137,7 @@ def test_write_project_files_requires_existing_files(tmp_path):
 # ---------------------------------------------------------------------
 
 def test_bom_file_keeps_its_bom(tmp_path):
-    from file_manager import read_source_code, replace_file
+    from services.file_manager import read_source_code, replace_file
 
     path = tmp_path / "bom.py"
     path.write_bytes(b"\xef\xbb\xbfx = '\xc3\xa7'\r\n")
@@ -149,7 +149,7 @@ def test_bom_file_keeps_its_bom(tmp_path):
     assert path.read_bytes() == b"\xef\xbb\xbfy = '\xc3\xa7'\r\n"
 
 def test_coding_declaration_is_used(tmp_path):
-    from file_manager import read_source_code, replace_file
+    from services.file_manager import read_source_code, replace_file
 
     path = tmp_path / "latin.py"
     path.write_bytes(b"# -*- coding: latin-1 -*-\nname = '\xe7'\n")
@@ -161,7 +161,7 @@ def test_coding_declaration_is_used(tmp_path):
     assert path.read_bytes() == b"# -*- coding: latin-1 -*-\nname = '\xe7a'\n"
 
 def test_undecodable_file_raises_clear_error(tmp_path):
-    from file_manager import read_source_code, SourceEncodingError
+    from services.file_manager import read_source_code, SourceEncodingError
 
     path = tmp_path / "broken.py"
     path.write_bytes(b"name = '\xe7'\n")
@@ -170,7 +170,7 @@ def test_undecodable_file_raises_clear_error(tmp_path):
         read_source_code(path)
 
 def test_unencodable_change_writes_nothing(tmp_path):
-    from file_manager import write_project_files, SourceEncodingError
+    from services.file_manager import write_project_files, SourceEncodingError
 
     (tmp_path / "a.py").write_text("a = 1\n", encoding="utf-8")
     latin = tmp_path / "b.py"
@@ -187,7 +187,7 @@ def test_unencodable_change_writes_nothing(tmp_path):
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
 def test_replace_file_keeps_mode(tmp_path):
-    from file_manager import replace_file
+    from services.file_manager import replace_file
 
     path = tmp_path / "script.py"
     path.write_text("x = 1\n", encoding="utf-8")

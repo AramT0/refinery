@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.3.1 (2026-12-22)
+
+Internal: SonarQube, Claude and Docker are now separate, replaceable parts. Refinery works as before; no settings or tool arguments changed.
+
+### Changed
+- **The workflows get SonarQube, Claude and Docker handed in** (`engine/core/services.py`). Only `mcp_server.py` picks the real ones, and a test keeps it that way. Tests hand in stand-ins instead of replacing functions inside the engine.
+- Everything the engine uses outside of its own code is in `engine/services/`.
+
 ## 4.3.0 (2026-12-22)
 
 A new language can now also be improved by adding its own files, not only analyzed. Improving Python, JavaScript and TypeScript works as before; no settings or tool arguments changed.

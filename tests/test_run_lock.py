@@ -4,7 +4,7 @@ import pytest
 import subprocess
 import sys
 import threading
-from run_lock import ProjectBusyError, get_lock_path, get_holder_path, is_process_running, project_lock
+from services.run_lock import ProjectBusyError, get_lock_path, get_holder_path, is_process_running, project_lock
 
 def test_lock_released_after_run(tmp_path):
     with project_lock(tmp_path, "analysis"):
@@ -82,14 +82,14 @@ def test_only_one_of_many_threads_holds_the_lock(tmp_path):
 HOLD_LOCK = """
 import sys, time
 sys.path.insert(0, sys.argv[1])
-from run_lock import project_lock
+from services.run_lock import project_lock
 with project_lock(sys.argv[2], "improvement"):
     print("locked", flush=True)
     time.sleep(60)
 """
 
 def test_lock_of_a_killed_process_is_free(tmp_path):
-    engine = os.path.dirname(sys.modules["run_lock"].__file__)
+    engine = os.path.dirname(os.path.dirname(sys.modules["services.run_lock"].__file__))
     holder = subprocess.Popen(
         [sys.executable, "-c", HOLD_LOCK, engine, str(tmp_path)],
         stdout=subprocess.PIPE, text=True

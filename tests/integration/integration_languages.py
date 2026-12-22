@@ -5,7 +5,8 @@ import shutil
 import tempfile
 from pathlib import Path
 from analysis import run_project_analysis
-from config import get_config, get_sonar_properties
+from config import get_config
+from mcp_server import create_services
 
 # Real integration check: analyzes a project with Python, JavaScript and
 # TypeScript files on the real SonarQube server, first complete, then
@@ -15,9 +16,7 @@ from config import get_config, get_sonar_properties
 PROJECT_KEY = "refinery-language-check"
 
 def analyze(root):
-    return run_project_analysis(
-        str(root), PROJECT_KEY, get_sonar_properties(), get_config(str(root)), include_scripts=True
-    )
+    return run_project_analysis(str(root), PROJECT_KEY, create_services(root).analyzer, get_config(str(root)))
 
 def show(title, report):
     print(f"\n=== {title}")

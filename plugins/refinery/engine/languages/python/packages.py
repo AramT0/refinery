@@ -21,8 +21,8 @@ import re
 import tomllib
 from pathlib import Path
 from config import ENGINE_ROOT
-from file_manager import resolve_project_path
-from sandbox_image import build_image, ensure_docker, get_dependency_image_tag, image_exists
+from services.file_manager import resolve_project_path
+from services.sandbox import get_dependency_image_tag
 
 logger = logging.getLogger(__name__)
 
@@ -156,24 +156,24 @@ def collect_project_requirements(project_root):
 
     return sorted(set(requirements))
 
-def ensure_base_image(sandbox_config):
-    ensure_docker()
+def ensure_base_image(sandbox_config, containers):
+    containers.check_available()
 
     image = sandbox_config["image"]
 
-    if image_exists(image):
+    if containers.image_exists(image):
         return
 
     logger.info("Sandbox image %s not found. Building it.", image)
 
-    build_image(
+    containers.build_image(
         image,
         BASE_DOCKERFILE.read_text(encoding="utf-8"),
         {},
         sandbox_config.get("build_timeout", 900)
     )
 
-def prepare_python_sandbox(project_root, config):
+def prepare_python_sandbox(project_root, config, containers):
     """
     Makes sure the sandbox image exists and returns a copy of config
     whose sandbox image has the project's dependencies installed.
@@ -181,7 +181,7 @@ def prepare_python_sandbox(project_root, config):
 
     sandbox_config = dict(config["sandbox"])
 
-    ensure_base_image(sandbox_config)
+    ensure_base_image(sandbox_config, containers)
 
     if not config.get("install_project_dependencies", True):
         return config
@@ -193,7 +193,7 @@ def prepare_python_sandbox(project_root, config):
 
     tag = get_dependency_image_tag(sandbox_config["image"], requirements)
 
-    if not image_exists(tag):
+    if not containers.image_exists(tag):
         logger.info("Installing %s project dependencies into the sandbox.", len(requirements))
 
         dockerfile = (
@@ -204,7 +204,7 @@ def prepare_python_sandbox(project_root, config):
             "USER 10001:10001\n"
         )
 
-        build_image(
+        containers.build_image(
             tag,
             dockerfile,
             {"requirements.txt": "\n".join(requirements) + "\n"},
