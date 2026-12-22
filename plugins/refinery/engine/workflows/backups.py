@@ -8,12 +8,12 @@ A restore is itself a change to the user's files, so the current state
 is backed up first; that backup can be restored to undo the restore.
 """
 
-import json
 import logging
 from datetime import datetime
 from pathlib import Path
 from services.file_manager import (
     MANIFEST_NAME,
+    BackupIntegrityError,
     calculate_file_hash,
     create_backup_set,
     get_backup_root,
@@ -31,20 +31,25 @@ class BackupError(ValueError):
 def get_created_time(path):
     return datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds")
 
-def read_manifest(backup_set_path):
-    return json.loads((backup_set_path / MANIFEST_NAME).read_text(encoding="utf-8"))
-
 def list_backups(project_root):
+    """The backup sets, newest first; one with an unusable manifest is marked as damaged."""
+
     backups = []
 
     for entry in get_backup_root(project_root).iterdir():
         if entry.is_dir() and (entry / MANIFEST_NAME).is_file():
-            manifest = read_manifest(entry)
+            try:
+                manifest = read_backup_manifest(entry)
+            except BackupIntegrityError as error:
+                logger.warning("%s", error)
+                manifest = None
+
             backups.append({
                 "backup_id": entry.name,
                 "created": get_created_time(entry),
-                "score": manifest.get("score"),
-                "files": sorted(manifest["files"])
+                "score": manifest.get("score") if manifest else None,
+                "files": sorted(manifest["files"]) if manifest else [],
+                "damaged": manifest is None
             })
 
     backups.sort(key=lambda backup: backup["created"], reverse=True)

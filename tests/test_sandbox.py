@@ -1,3 +1,4 @@
+import re
 import os
 import subprocess
 from unittest.mock import patch, MagicMock
@@ -666,3 +667,21 @@ def test_test_ids_relative_to_a_subfolder_rootdir():
     assert has_passing_test(["tests/test_a.py"], ["tests/test_a.py::test_x[a::b]"])
     assert not has_passing_test(["tests/test_a.py"], ["tests/test_ab.py::test_x"])
     assert not has_passing_test(["tests/test_a.py"], [])
+
+@pytest.mark.parametrize("return_code, reason", [
+    (137, r"more than 256m of memory"),
+    (139, "crashed")
+])
+def test_killed_test_run_is_a_failed_run_with_a_reason(return_code, reason):
+    from services.docker import execute_container
+
+    killed = MagicMock(returncode=return_code, stdout="", stderr="")
+
+    with patch("services.docker.subprocess.run", side_effect=[killed, MagicMock(returncode=0, stderr="")]):
+        run = execute_container(["docker", "run"], "name", 30, SANDBOX_CONFIG, TAG, None)
+
+    assert run.exit_code is None and not run.ok
+    assert re.search(reason, run.output)
+
+def test_killed_test_run_rejects_only_the_change(tmp_path):
+    assert run_with_result(tmp_path, MagicMock(returncode=137, stdout="", stderr="")) is False

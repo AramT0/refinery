@@ -297,3 +297,20 @@ def test_uppercase_extension_is_refused_everywhere(tmp_path):
 
     with pytest.raises(ValueError, match="lowercase"):
         validate_file_path(str(tmp_path / "OTHER.PY"), tmp_path.resolve())
+
+def test_both_analyses_agree_on_code_python_cannot_compile(tmp_path):
+    from languages.python.syntax import find_syntax_error
+    from project_files import scan_python
+
+    (tmp_path / "broken.py").write_text("x = 1\nreturn x\n", encoding="utf-8")
+    _, graph = scan_python(tmp_path)
+
+    assert graph.parse_errors == ["broken.py"]
+    assert find_syntax_error(tmp_path / "broken.py") == "Syntax error at line 2: 'return' outside function"
+
+def test_syntax_error_without_a_line(tmp_path):
+    from languages.python.syntax import find_syntax_error
+
+    (tmp_path / "null.py").write_text("x = 1\0\n", encoding="utf-8")
+
+    assert "None" not in find_syntax_error(tmp_path / "null.py")

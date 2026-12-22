@@ -105,10 +105,13 @@ def find_syntax_error(file_path):
     """Why Python cannot read or parse the file, or None when it can."""
 
     try:
-        ast.parse(read_source_code(file_path))
+        parse_python(read_source_code(file_path))
     except SourceEncodingError as error:
         return str(error)
     except SyntaxError as error:
-        return f"Syntax error at line {error.lineno}: {error.msg}"
+        # No line: e.g. null bytes, or code that is nested too deeply.
+        place = f" at line {error.lineno}" if error.lineno else ""
+
+        return f"Syntax error{place}: {error.msg}"
 
     return None

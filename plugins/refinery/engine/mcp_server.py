@@ -386,7 +386,8 @@ def list_backups(project_root: str) -> dict:
     """
     List the backups the engine made for a project before changing files,
     newest first. Each backup has a backup_id, the time it was made, the
-    score at that time and the files it contains. Backups are kept in the
+    score at that time and the files it contains; damaged is true for one
+    that cannot be read and so cannot be restored. Backups are kept in the
     project's .refinery folder.
     Does not modify any project file.
 
