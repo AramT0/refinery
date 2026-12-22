@@ -107,7 +107,7 @@ Meanwhile the server is already connected and offers only `check_setup`, which s
 
 If Python is installed under another name, set `REFINERY_PYTHON` to its full path before starting Claude Code.
 
-The test sandbox image is built automatically the first time it is needed.
+The test sandbox is built automatically on the first improvement run of each project, and again after a Refinery update.
 
 ### 4. Check the setup
 
@@ -267,12 +267,12 @@ All layers together are checked when a tool runs: a threshold from 1 to 100, a w
 | `llm_model` | sonnet | Model for the engine's Claude calls, as `claude --model` takes it (`haiku`, `sonnet`, `opus` or a full model name). `null` uses Claude Code's default model. |
 | `max_wait_time` | 300 | Seconds to wait until SonarQube has processed a scan. Raise it for a slow server or a very large project |
 | `test_generation_max_attempts` | 3 | Tries to generate passing tests for one file |
-| `project_test_timeout` | 120 | Seconds per sandbox test run |
+| `project_test_timeout` | 300 | Seconds per sandbox test run |
 | `install_project_dependencies` | true | Build a sandbox image with the project's dependencies |
 | `review_all_changes` | false | Return every change set for review (`review_required`), not only those that rely on generated tests or change JavaScript or TypeScript |
 | `save_generated_tests` | false | After you approve a change set, save its generated tests next to the project's tests (see [Generated tests](#generated-tests)) |
 | `allow_known_test_failures` | true | Accept tests that already fail before any change, as long as no new test fails |
-| `sandbox` | | Docker image name and memory, CPU, process and build-time limits. `sandbox.node` has those for JavaScript and TypeScript (Node.js 22, 2 GB, 2 CPUs) |
+| `sandbox` | | Limits of the test sandbox: memory (1 GB), CPUs (2), processes and build time. `image` is the base image for Python; `null` takes the official one with the version the project asks for. `sandbox.node` has the same for JavaScript and TypeScript (Node.js 22, 2 GB, 2 CPUs) |
 | `log_level` | INFO | Logs go to stderr. Set `DEBUG` for more detail when looking into a problem. |
 
 ### Test coverage
@@ -381,8 +381,8 @@ Start with `check_setup`. It names the failing part and the fix.
 | `Claude Code is not signed in` | Run `claude` in a terminal and sign in. If `claude` is not on the PATH of the MCP server, set `CLAUDE_PATH` to its full path. |
 | `baseline_failed` | Read `failed_tests` and `test_output` in the result. Tests that need services or the network cannot pass in the sandbox. Tests that simply fail before any change are accepted as known failures (`known_test_failures`). |
 | Dependency image build fails | Check the project's `requirements*.txt`. Set `install_project_dependencies` to `false` to skip it. For JavaScript and TypeScript, `npm ci` must work with the project's `package-lock.json`; run `npm install` to update it. |
-| `The project lists its packages in ...` | Refinery reads `requirements*.txt` in the project's folder and the standard lists of `pyproject.toml`. Write the packages to a `requirements.txt`, as the message says. |
-| Docker uses much disk space | Every new list of packages gets a sandbox image of its own, and old ones stay. `docker image prune --all --filter label=refinery.sandbox=1` removes them; the next run builds the one it needs. |
+| `The tests need ..., which the test sandbox does not have` | Refinery installs what `requirements*.txt` in the project's folder and the standard lists of `pyproject.toml` name. Write the missing packages to a `requirements.txt`, as the message says. |
+| Docker uses much disk space | Every project keeps one sandbox image, also when you no longer work on it. `docker image prune --all --filter label=refinery.sandbox=1` removes them; the next run builds the one it needs. Images named `python-test-sandbox` are from versions before 4.8.0 and can go, too. |
 | `The project has no package-lock.json` / `does not use Vitest or Jest` | See [Improving JavaScript and TypeScript](#improving-javascript-and-typescript). Such a project can still be analyzed. |
 | `Another ... is already working on this project` | Wait for the other run. A lock left by a crashed run is removed automatically. |
 | A tool call stops after a long time | Long runs report progress every few minutes. If your MCP client still times out, lower `max_files_per_run`. |
@@ -482,6 +482,7 @@ plugins/refinery/                 The plugin: everything a user installs
       prompts.py                  What Claude is asked
       edits.py                    Applying the edits in Claude's fix answers
       docker.py                   Building images, running and removing containers
+      project_image.py            One Docker image per project, renewed with every version
       sandbox.py                  Limits, project copy and verdict of a test run
       file_manager.py             Reading, writing, encodings, backups, manifests
       pending_reviews.py          Proposals waiting for approval

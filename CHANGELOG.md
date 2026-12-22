@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+The test sandbox fits the project, and every release brings a fresh one.
+
+### Changed
+- **Every project has a Docker image of its own for its tests.** It is built again with each Refinery version and when the packages change, from the newest base image; the project's previous image is then removed. Python used one image for all projects, which was never renewed. The first improvement run of a project after an update takes longer. Without internet, the earlier image is used, and `sandbox_notes` in the result says so.
+- **The Python sandbox has more room:** 2 CPUs instead of half a one, 1 GB of memory instead of 256 MB, and a test run may take 300 seconds (`project_test_timeout`) instead of 120. Tests ran up to 40% faster, and jmespath's no longer run out of memory.
+- `sandbox.image` in your `config.json` is the base of the image now. Any image with Python and pip works; Refinery adds pytest and the packages. The default is `null`: the official Python image.
+
+### Added
+- **The sandbox uses the Python version the project asks for** (`requires-python`, or the settings of Poetry or `setup.cfg`), from 3.9 to 3.15. It was always 3.12, which is still the choice when it fits.
+- **When the tests miss a module, `hint` in the result says what to do.** Packages that only exist for Windows, such as `pywin32`, are left out of the Linux sandbox, and `sandbox_notes` names them.
+
+### Fixed
+- A project whose package list Refinery cannot read is no longer stopped before its tests ran. They may not need the packages (since 4.6.1).
+- An image name in `sandbox.image` that was not on the computer was given to Refinery's own image with Python 3.12.
+
 ## 4.7.0 (2026-12-22)
 
 Fixes cost less: about 30% fewer tokens for the same fixes, measured on 10 files of three projects, and fewer requests. No settings or tool arguments changed.

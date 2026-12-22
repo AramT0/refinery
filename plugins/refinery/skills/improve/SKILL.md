@@ -126,6 +126,7 @@ In both modes each fix is made with the files it imports and the files that impo
 
 - Inspect the returned status, files, rejected_candidates, rollbacks, and backup_paths.
 - Files with changed set to true were written to disk during this run, whatever the final status is.
+- When sandbox_notes is not empty, pass the notes on, for example packages that were left out of the test sandbox.
 - When known_test_failures is not empty, tell the user that these tests already failed on the current code before any change (for example tests that need the installed package), and that changes were only accepted if they added no new failures. List them briefly.
 - Handle known statuses according to the following rules:
 
@@ -180,6 +181,7 @@ In both modes each fix is made with the files it imports and the files that impo
 - Inform the user that the project's tests fail on the current code, so the operation was stopped before any change.
 - Do not bypass the failed tests.
 - Present failed_tests and the end of test_output, so the user can see why the tests fail.
+- When hint is not null, present it: it says which packages the test sandbox misses and what to do.
 
 #### Rejected candidates and rollbacks
 
