@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.6.0 (2026-12-22)
 
 The analyze Skill can measure the test coverage itself, and the fixes of two more quality audits.
 
