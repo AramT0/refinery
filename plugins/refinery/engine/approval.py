@@ -76,8 +76,10 @@ def find_test_coverage_problem(changes, generated_tests, graph, passed_tests=Non
         if test_files and (passed_tests is None or has_passing_test(test_files, passed_tests)):
             continue
 
-        if not any(validate_test_code(test["code"], module_name) for test in generated_tests):
-            return f"No generated test imports {module_name} ({path})."
+        import_name = graph.importable_name(module_name)
+
+        if import_name is None or not any(validate_test_code(test["code"], import_name) for test in generated_tests):
+            return f"No generated test imports {import_name or module_name} ({path})."
 
     return None
 

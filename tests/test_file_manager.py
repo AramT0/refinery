@@ -1,3 +1,5 @@
+from datetime import datetime
+from unittest.mock import patch
 import os
 from pathlib import Path
 import pytest
@@ -105,8 +107,11 @@ def test_backup_set_name_collision(tmp_path):
     project_root = tmp_path / "project"
     paths = create_project_files(project_root)
 
-    first = create_backup_set(project_root, paths, 85)
-    second = create_backup_set(project_root, paths, 85)
+    # A fixed time: the real clock could move to the next second in between.
+    with patch("file_manager.datetime") as clock:
+        clock.now.return_value = datetime(2026, 1, 1, 12, 0, 0)
+        first = create_backup_set(project_root, paths, 85)
+        second = create_backup_set(project_root, paths, 85)
 
     assert first != second
     assert second.endswith("_1")

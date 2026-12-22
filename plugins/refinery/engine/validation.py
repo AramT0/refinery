@@ -6,15 +6,34 @@ LLM-generated code and tests.
 import ast
 import logging
 import re
+import warnings
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 TEST_FUNCTION_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
 
+def parse_python(source_code):
+    """
+    Returns the syntax tree of code that Python can compile; the code is
+    never run. ast.parse alone accepts more, such as "return" outside a
+    function. Raises SyntaxError.
+    """
+
+    try:
+        with warnings.catch_warnings():
+            # Doubtful code, e.g. "x is 1", is not an error.
+            warnings.simplefilter("ignore")
+            tree = ast.parse(source_code)
+            compile(tree, "<source>", "exec", dont_inherit=True)
+    except (ValueError, RecursionError, MemoryError) as error:
+        raise SyntaxError(f"Python cannot compile this code: {error}") from error
+
+    return tree
+
 def validate_code(source_code):
     try:
-        ast.parse(source_code)
+        parse_python(source_code)
         logger.info("Source code syntax validation passed.")
         return True
     except SyntaxError as error:
@@ -51,11 +70,15 @@ def imports_module(tree, module_name):
             if node.module == module_name:
                 return True
 
+            # "from shop import price" imports the module shop.price.
+            if not node.level and any(f"{node.module}.{alias.name}" == module_name for alias in node.names):
+                return True
+
     return False
 
 def validate_test_code(test_code, module_name=None):
     try:
-        tree = ast.parse(test_code)
+        tree = parse_python(test_code)
     except SyntaxError as error:
         logger.warning(
             "Test code syntax validation failed at line %s: %s",
@@ -105,9 +128,10 @@ def validate_file_path(file_path: str, project_root: Path) -> Path:
             f"Path is not a file: {file_path}"
         )
 
-    if resolved_path.suffix.lower() != ".py":
+    # Like the project scan: Python itself does not import "OTHER.PY".
+    if resolved_path.suffix != ".py":
         raise ValueError(
-            f"Only Python files are supported: {file_path}"
+            f"Only Python files with the lowercase extension .py are supported: {resolved_path.name}"
         )
 
     return resolved_path

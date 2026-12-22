@@ -184,6 +184,7 @@ def scan_project(project_root, config):
         )
 
     graph = build_dependency_graph(project_root, project_files)
+    project_files.generated_test_roots = graph.generated_test_roots()
 
     return project_files, graph
 

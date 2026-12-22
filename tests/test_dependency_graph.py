@@ -158,7 +158,7 @@ def test_extract_public_api():
         "round_down": "import",
         "LIMIT": "variable",
         "add": "add(a, b=1, *args, **kwargs)",
-        "fetch": "fetch(url)",
+        "fetch": "async fetch(url)",
         "Cart": "class Cart(self, items)"
     }
 

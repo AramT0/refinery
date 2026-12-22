@@ -33,6 +33,10 @@ class ProjectFiles:
     # changed, but still copied into the sandbox and read for imports.
     excluded_files: list[str] = field(default_factory=list)
 
+    # Folders that the run of the generated tests also needs on sys.path
+    # (see DependencyGraph.generated_test_roots).
+    generated_test_roots: list[str] = field(default_factory=list)
+
     @property
     def all_files(self):
         return sorted(self.source_files + self.test_files + self.excluded_files)

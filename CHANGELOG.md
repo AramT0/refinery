@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Reports show SonarQube's own ratings next to the Refinery score, and much more detail. No settings or tool arguments changed.
+Reports show SonarQube's own ratings next to the Refinery score, and much more detail. The checks that protect Python code are safer. No settings or tool arguments changed.
 
 ### Added
 - **SonarQube's ratings.** `analyze_project` and `analyze_code` return the A to E ratings for reliability, security and maintainability, per project and per file (`sonar_ratings`), and the quality gate. They stand next to the 0 to 100 score and are never mixed with it.
@@ -13,6 +13,16 @@ Reports show SonarQube's own ratings next to the Refinery score, and much more d
 
 ### Changed
 - The analyze skill presents a detailed report instead of a passed or failed verdict. Which files an improvement run works on has not changed.
+
+### Fixed
+The seven findings LAN-01 to LAN-07 in `MULTILANGUAGE_DESIGN.md`:
+- **A fix can no longer break a method or an `async` function that other files use.** The API check compared only the names and arguments of functions and classes. It now also covers `async`, the methods, properties and attributes of classes, their base classes and the fields of dataclasses. Claude is told which members to keep. (LAN-01)
+- **Two functions can use the same import alias for different modules.** One of the modules lost its protection. (LAN-02)
+- **Code that Python cannot compile is rejected right away,** for example a `return` outside a function. (LAN-03)
+- **Tests can be generated for files in nested projects** whose path is no valid import name, such as `apps/order-service/src/shop/price.py`. A file that no test could import is skipped as `no_import_name` before any Claude call is made. `from shop import price` now counts as importing `shop.price`. (LAN-04)
+- **A very long import chain no longer stops the scan** with a `RecursionError`. (LAN-05)
+- **Pytest settings of the wrong type** in `pyproject.toml` are ignored with a warning instead of stopping the scan. (LAN-06)
+- **Files with an uppercase extension** (`OTHER.PY`) are refused with a clear message in single-file mode, as project mode already skips them. (LAN-07)
 
 ## 3.5.0 (2026-12-16)
 
