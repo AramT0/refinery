@@ -1,6 +1,8 @@
 """Requests to SonarQube's web API."""
 
 import logging
+import threading
+from http.cookiejar import DefaultCookiePolicy
 from urllib.parse import urlsplit
 import requests
 from core.config import SetupError
@@ -10,13 +12,30 @@ logger = logging.getLogger(__name__)
 class PermissionDenied(SetupError):
     """The token is valid, but may not read what was asked for (HTTP 403)."""
 
+_connections = threading.local()
+
+def get_session():
+    """
+    Keeps the connection open between requests, one session per thread. A
+    new connection to "localhost" takes 2 seconds on Windows, which tries
+    the IPv6 address first, where SonarQube in Docker does not listen.
+    """
+
+    if not hasattr(_connections, "session"):
+        session = requests.Session()
+        # Every request signs in with its token, never with a cookie.
+        session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+        _connections.session = session
+
+    return _connections.session
+
 def sonar_get(url, headers, api_timeout, params=None):
     """GET request to SonarQube with errors a user can act on."""
 
     server = "{0.scheme}://{0.netloc}".format(urlsplit(url))
 
     try:
-        response = requests.get(url, params=params, headers=headers, timeout=api_timeout)
+        response = get_session().get(url, params=params, headers=headers, timeout=api_timeout)
     except requests.exceptions.ConnectionError as error:
         raise SetupError(
             f"SonarQube is not reachable at {server}. Start it (for example "
