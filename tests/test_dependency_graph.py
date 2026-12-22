@@ -403,3 +403,55 @@ def test_graph_by_path_says_the_same(tmp_path):
     assert graph.used_names["shop/cart.py"] == {"Cart"}
     assert graph.untested_files() == sorted(modules.modules[name] for name in modules.untested_modules())
     assert "shop/__init__.py" in graph.need_no_tests
+
+# ---------------------------------------------------------------------
+# Private names and scripts that other files use
+# ---------------------------------------------------------------------
+
+PRIVATE_HELPER = "def _round(v, n):\n    return round(v, 2)\n\ndef total(v):\n    return _round(v, 2)\n"
+
+def test_private_name_another_file_uses_is_protected():
+    changed = PRIVATE_HELPER.replace("_round(v, n)", "_round(v)")
+
+    assert find_api_breaks(PRIVATE_HELPER, changed, {"_round"}) == ["changed: _round(v, n) -> _round(v)"]
+
+def test_private_name_only_its_own_file_uses_may_change():
+    changed = PRIVATE_HELPER.replace("_round(v, n)", "_round(v)")
+
+    # A star import does not take names that start with "_".
+    assert find_api_breaks(PRIVATE_HELPER, changed, {"total"}) == []
+    assert find_api_breaks(PRIVATE_HELPER, changed, {"*"}) == []
+
+def test_private_name_stays_protected_next_to_a_star_import():
+    changed = PRIVATE_HELPER.replace("_round(v, n)", "_round(v)")
+
+    assert find_api_breaks(PRIVATE_HELPER, changed, {"*", "_round"}) == ["changed: _round(v, n) -> _round(v)"]
+
+def test_script_imports_a_file_next_to_it(tmp_path):
+    # Python puts a script's own folder on sys.path.
+    graph = create_project(tmp_path, {
+        "tools/run.py": "from helpers import load\n\nload('a', 'r')\n",
+        "tools/helpers.py": "def load(path, mode):\n    return path\n",
+        "tests/test_helpers.py": "import tools.helpers\n",
+    })
+
+    assert graph.dependents["tools.helpers"] == {"tools.run"}
+    assert graph.used_names["tools.helpers"] == {"load"}
+
+def test_project_module_wins_over_a_file_next_to_the_script(tmp_path):
+    graph = create_project(tmp_path, {
+        "tools/run.py": "from helpers import load\n",
+        "tools/helpers.py": "def load():\n    pass\n",
+        "helpers.py": "def load():\n    pass\n",
+    })
+
+    assert graph.imports["tools.run"] == {"helpers"}
+
+def test_standard_library_is_not_a_file_next_to_the_module(tmp_path):
+    graph = create_project(tmp_path, {
+        "shop/__init__.py": "",
+        "shop/cart.py": "import json\n\njson.dumps({})\n",
+        "shop/json.py": "def dumps(value):\n    return ''\n",
+    })
+
+    assert graph.imports["shop.cart"] == set()
