@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 4.5.0 (2026-12-22)
+
+SonarQube gets the test coverage of Python projects, so its quality gate can judge real numbers.
 
 ### Added
 - **SonarQube gets your test coverage.** Set `coverage_report` to the coverage file of your Python tests (Cobertura XML, for example from `coverage xml`), and the quality gate's coverage condition judges real numbers instead of 0%. Refinery does not run the tests itself. A file that is missing, damaged or older than the code is left out, and `test_coverage` in the report says why. See "Test coverage" in the README.
