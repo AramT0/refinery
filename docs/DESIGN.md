@@ -60,6 +60,8 @@ improve_project(project_root, project_key)
 
 ### 4.1 Project discovery: `project_scanner.py` (new)
 
+**Later:** this is `project/scanner.py` since the rework in [ARCHITECTURE.md](ARCHITECTURE.md), and finds the files of every language.
+
 ```python
 discover_project_files(project_root) -> ProjectFiles
 # ProjectFiles: source_files, test_files (lists of Paths relative to project_root)

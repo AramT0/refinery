@@ -1,5 +1,5 @@
 import pytest
-from project_scanner import discover_project_files
+from project_files import find_python_files
 from dependency_graph import (
     build_dependency_graph,
     get_module_name,
@@ -13,7 +13,7 @@ def create_project(root, files):
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(content, encoding="utf-8")
 
-    return build_dependency_graph(root, discover_project_files(root))
+    return build_dependency_graph(root, find_python_files(root))
 
 SHOP_PROJECT = {
     "shop/__init__.py": "",
@@ -257,13 +257,12 @@ def test_public_api_in_top_level_blocks():
 
 
 def test_unreadable_file_reported(tmp_path):
-    from project_scanner import discover_project_files
     from dependency_graph import build_dependency_graph
 
     (tmp_path / "good.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "bad.py").write_bytes(b"name = '\xe7'\n")
 
-    graph = build_dependency_graph(tmp_path, discover_project_files(tmp_path))
+    graph = build_dependency_graph(tmp_path, find_python_files(tmp_path))
 
     assert graph.unreadable_files == ["bad.py"]
     assert "bad.py" in graph.parse_errors
@@ -289,7 +288,6 @@ def test_tests_reach_modules_through_packages(tmp_path):
 
 
 def test_excluded_files_keep_names_protected(tmp_path):
-    from project_scanner import discover_project_files
     from dependency_graph import build_dependency_graph
 
     files = {
@@ -302,7 +300,7 @@ def test_excluded_files_keep_names_protected(tmp_path):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text(content, encoding="utf-8")
 
-    project_files = discover_project_files(tmp_path, exclude_patterns=["scripts"])
+    project_files = find_python_files(tmp_path, exclude=["scripts"])
     graph = build_dependency_graph(tmp_path, project_files)
 
     assert graph.excluded_files == ["scripts/report.py"]

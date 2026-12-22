@@ -4,7 +4,7 @@ from unittest.mock import patch, MagicMock
 import pytest
 from pathlib import Path
 from sandbox import copy_project, run_project_tests, get_python_path
-from project_scanner import discover_project_files
+from project_files import find_python_files
 
 # The report plugin's tag for every run in these tests (see report()).
 TAG = "@@refinery-test@@"
@@ -45,7 +45,7 @@ def run_with_result(tmp_path, pytest_result, cleanup_result=None):
     ):
         return run_project_tests(
             tmp_path,
-            discover_project_files(tmp_path),
+            find_python_files(tmp_path),
             {},
             30,
             SANDBOX_CONFIG
@@ -124,7 +124,7 @@ def create_project(root):
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(content, encoding="utf-8")
 
-    return discover_project_files(root)
+    return find_python_files(root)
 
 def test_copy_project_with_overrides(tmp_path):
     project_root = tmp_path / "project"
@@ -245,7 +245,7 @@ def test_project_without_tests_skips_suite(tmp_path):
     project_root = tmp_path / "project"
     project_root.mkdir()
     (project_root / "app.py").write_text("x = 1\n", encoding="utf-8")
-    project_files = discover_project_files(project_root)
+    project_files = find_python_files(project_root)
 
     with patch("sandbox.subprocess.run") as mock_run:
         assert run_project_tests(project_root, project_files, {}, 120, SANDBOX_CONFIG) is True

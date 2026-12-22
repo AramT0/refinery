@@ -14,7 +14,6 @@ from concurrent.futures import ThreadPoolExecutor
 from progress import report_progress
 import os
 import subprocess
-import sys
 from sandbox_image import prepare_sandbox
 from config import get_sonar_properties, get_config
 from edits import apply_edits
@@ -27,8 +26,9 @@ from llm import (
     find_claude
 )
 from validation import validate_code, validate_test_code
-from languages import PYTHON, SCRIPTS, find_script_files, is_script
-from project_scanner import discover_project_files
+from core.scan import SOURCE
+from languages import PYTHON, SCRIPT_LANGUAGES, SCRIPTS, is_script
+from project.scanner import scan_files
 from script_code import (
     find_added_suppressions,
     find_script_api_breaks,
@@ -1075,7 +1075,7 @@ def choose_attempt_targets(
         if failed_now == 0 or generation_failures > config["max_files_per_run"]:
             return ready
 
-def choose_target(project_root, config, only, language):
+def choose_target(scan, only, language):
     """
     Returns (target, other_files): the language of the run, and how many
     source files of the other one it leaves alone. A run changes either
@@ -1090,11 +1090,7 @@ def choose_target(project_root, config, only, language):
 
         return targets.pop(), 0
 
-    exclude = config.get("exclude", [])
-    counts = {
-        PYTHON: len(discover_project_files(project_root, sys.maxsize, exclude).source_files),
-        SCRIPTS: len(find_script_files(project_root, sys.maxsize, exclude).source_files)
-    }
+    counts = {PYTHON: len(scan.paths(SOURCE, {PYTHON})), SCRIPTS: len(scan.paths(SOURCE, SCRIPT_LANGUAGES))}
     target = language or (PYTHON if counts[PYTHON] or not counts[SCRIPTS] else SCRIPTS)
 
     return target, counts[SCRIPTS if target == PYTHON else PYTHON]
@@ -1145,7 +1141,8 @@ def improve_project(project_root, project_key, only=None, language=None):
     find_claude()
     report_progress("Preparing the test sandbox.")
     config = get_config(project_root)
-    target, other_files = choose_target(project_root, config, only, language)
+    scan = scan_files(project_root, config.get("exclude", []))
+    target, other_files = choose_target(scan, only, language)
     config = prepare_sandbox(project_root, {**config, "target": target})
 
     if only is not None:
@@ -1153,7 +1150,7 @@ def improve_project(project_root, project_key, only=None, language=None):
         # named files only changes those, so it works in any repository.
         config = without_file_limit(config)
 
-    project_files, graph = scan_project(project_root, config)
+    project_files, graph = scan_project(project_root, config, scan)
 
     if only is not None:
         not_source = [path for path in only if path not in project_files.source_files]

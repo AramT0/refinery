@@ -4,7 +4,8 @@ from pathlib import Path
 from unittest.mock import patch
 import pytest
 from analysis import run_analysis, run_project_analysis, scan_project
-from languages import find_script_files, get_language, is_script_test_file, why_script_is_skipped
+from languages import get_language, is_script_test_file, why_script_is_skipped
+from project_files import find_scripts
 from sonar import PermissionDenied
 from sonar_details import get_sonar_details
 from test_analysis import CONFIG, PROPERTIES, create_issue
@@ -68,7 +69,7 @@ def test_files_are_found_by_role(tmp_path):
         "out/app.js", "coverage/prettify.js", "web/types.d.ts", "web/jquery.min.js"
     )
 
-    found = find_script_files(tmp_path, exclude_patterns=["old"])
+    found = find_scripts(tmp_path, exclude=["old"])
 
     assert found.source_files == ["web/app.ts", "web/index.js"]
     assert found.test_files == ["web/app.test.ts"]
@@ -82,7 +83,7 @@ def test_ts_files_that_are_not_typescript(tmp_path):
     create(tmp_path, "view.tsx", content="<div/>;\n")
 
     assert "does not contain source code" in why_script_is_skipped(tmp_path, "video.ts")
-    assert find_script_files(tmp_path).source_files == ["view.tsx"]
+    assert find_scripts(tmp_path).source_files == ["view.tsx"]
 
 def test_python_discovery_is_unchanged(tmp_path):
     create(tmp_path, "app.py", "web/app.ts")

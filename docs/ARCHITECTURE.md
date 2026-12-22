@@ -1,6 +1,6 @@
 # Refinery architecture
 
-**Status: approved on 22 December 2026, not built yet.** This is the design we are moving to, not how the engine looks today. How it was built so far is in [DESIGN.md](DESIGN.md).
+**Status: approved on 22 December 2026. Step 1 of section 8 is built.** This is the design we are moving to; the later steps are still open. How it was built so far is in [DESIGN.md](DESIGN.md).
 
 ## 1. Goals
 
@@ -54,7 +54,7 @@ engine/
 
 **A layer may use only the layers below it.** SonarQube's code never knows that "improve" exists. `mcp_server.py` is the one place that picks the real services and hands them to the workflows.
 
-`launcher.py` and `bootstrap.py` stay where they are: the plugin starts them by path, and they run before the packages are installed, so they may use only Python's standard library.
+`launcher.py` and `bootstrap.py` stay where they are: the plugin starts them by path, and they run before the packages are installed, so they may use only Python's standard library. Every layer may use `bootstrap.py`.
 
 ## 5. The central data
 
@@ -111,7 +111,7 @@ How the languages fill them:
 
 Tests check what a tool can check:
 
-- No layer uses a layer above it.
+- No layer uses a layer above it. The few places that still do are listed in `tests/test_architecture.py`; the list may only get shorter.
 - No file outside `languages/` asks which language it has.
 - Every registered language passes the shared tests.
 
@@ -122,7 +122,7 @@ Each step is one pull request. All tests pass, and an improve run on both sample
 | Step | Work | What users notice |
 |---|---|---|
 | **0** | Test 4.1 with a real SonarQube, so that we start from something that works | Nothing |
-| **1** | `core/` and `ProjectScan`: one scan for every step. The layer test starts here. | Nothing |
+| **1** (done) | `core/` and `ProjectScan`: one scan for every step. The layer test starts here. | Nothing |
 | **2** | One dependency graph, by path, also in analyze | Reports show the links between JavaScript and TypeScript files |
 | **3** | `languages/`: the four interfaces and the shared tests | Nothing |
 | **4** | `services/`: SonarQube, Claude and Docker are handed in | Nothing |

@@ -9,10 +9,17 @@ import sys
 from pathlib import Path
 from file_manager import read_source_code, SourceEncodingError
 from progress import report_progress
-from project_scanner import discover_project_files, why_file_is_out_of_scope
+from core.scan import ScriptFiles
 from dependency_graph import build_dependency_graph
-from languages import SCRIPTS, find_script_files, is_script, why_script_is_skipped, ScriptFiles
-from script_graph import scan_scripts
+from languages import SCRIPTS, is_script
+from project.scanner import (
+    scan_files,
+    select_package_scripts,
+    select_python_files,
+    select_scripts,
+    why_file_is_out_of_scope
+)
+from script_graph import build_script_graph
 from scoring import score_file
 from report_details import (
     add_file_details,
@@ -98,18 +105,10 @@ def run_analysis(
     out_of_scope = why_file_is_out_of_scope(project_root, source_file_path, config.get("exclude", []))
 
     if out_of_scope:
-        raise ValueError(
-            f"{source_file_path} is not analyzed because {out_of_scope}. "
-            "Remove it from the exclude setting to analyze it."
-        )
+        raise ValueError(f"{source_file_path} is not analyzed because {out_of_scope}.")
 
     relative_path = Path(source_file_path).resolve().relative_to(Path(project_root).resolve()).as_posix()
     script = is_script(relative_path)
-    skipped = why_script_is_skipped(project_root, relative_path) if script else None
-
-    if skipped:
-        raise ValueError(f"{source_file_path} is not analyzed because {skipped}.")
-
     base_url = properties["sonar.host.url"]
 
     task_url = run_sonar_scan(
@@ -223,21 +222,26 @@ def without_file_limit(config):
     # a very large repository, narrow it with the exclude setting.
     return {**config, "max_project_files": sys.maxsize}
 
-def scan_project(project_root, config, python_required=True):
+def scan_project(project_root, config, scan=None, python_required=True):
     """
-    Discovers the project's Python files and builds the dependency graph.
-    Returns (project_files, graph). In an improvement run on JavaScript
-    and TypeScript (the target in config), those files take their place.
+    Picks the files of the run and builds their dependency graph. Returns
+    (project_files, graph): the Python files, or in an improvement run on
+    JavaScript and TypeScript (the target in config) those.
+    scan: the project's ProjectScan, when no file changed since it was made.
     """
+
+    if scan is None:
+        scan = scan_files(project_root, config.get("exclude", []))
 
     if config.get("target") == SCRIPTS:
-        return scan_scripts(project_root, config["max_project_files"], config.get("exclude", []))
+        project_files = select_package_scripts(project_root, scan, config["max_project_files"])
 
-    project_files = discover_project_files(
-        project_root,
-        config["max_project_files"],
-        config.get("exclude", [])
-    )
+        if not project_files.source_files:
+            raise ValueError(f"No JavaScript or TypeScript source files found in project: {project_root}")
+
+        return project_files, build_script_graph(project_root, project_files)
+
+    project_files = select_python_files(scan, config["max_project_files"])
 
     if python_required and not project_files.source_files:
         raise ValueError(
@@ -308,11 +312,12 @@ def run_project_analysis(
 
     scripts = ScriptFiles()
 
-    if include_scripts:
-        scripts = find_script_files(project_root, config["max_project_files"], config.get("exclude", []))
-
     if project_files is None or graph is None:
-        project_files, graph = scan_project(project_root, config, python_required=not include_scripts)
+        scan = scan_files(project_root, config.get("exclude", []))
+        project_files, graph = scan_project(project_root, config, scan, python_required=not include_scripts)
+
+        if include_scripts:
+            scripts = select_scripts(scan, config["max_project_files"])
 
     source_files = project_files.source_files + scripts.source_files
 

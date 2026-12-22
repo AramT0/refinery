@@ -177,7 +177,7 @@ def add_language_details(report, scripts, coverage_problem):
     Adds each file's language and a summary per language. The project has
     a score only when every source file was analyzed; an average over the
     rest would look better, or worse, than the project is.
-    scripts: languages.ScriptFiles. coverage_problem: why it is unknown
+    scripts: core.scan.ScriptFiles. coverage_problem: why it is unknown
     whether SonarQube analyzed the JavaScript and TypeScript files.
     """
 
