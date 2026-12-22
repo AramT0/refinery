@@ -6,11 +6,7 @@ import logging
 import posixpath
 from collections import Counter
 from progress import report_progress
-from sandbox_image import prepare_sandbox
-from languages import find_language
-from languages.javascript.files import is_script
-from languages.python.modules import get_importable_name
-from languages.python.syntax import validate_test_code
+from languages import find_language, get_language_by_key
 from config import get_config, get_sonar_properties
 from pending_reviews import load_review, delete_review, mark_review_applied
 from file_manager import (
@@ -21,18 +17,19 @@ from file_manager import (
     record_created_files
 )
 from analysis import run_project_analysis, scan_project, without_file_limit
-from sandbox import (
+from project.test_runs import (
+    prepare_sandbox,
     run_project_tests,
     run_project_baseline,
-    with_known_failures,
-    collect_test_files,
-    has_passing_test
+    with_known_failures
 )
+from sandbox import has_passing_test
 from improvement import (
     check_candidate,
     apply_project_changes,
     compare_issues,
-    find_removed_protected_comments
+    find_removed_protected_comments,
+    number_file_name
 )
 
 logger = logging.getLogger(__name__)
@@ -78,18 +75,20 @@ def find_test_coverage_problem(changes, generated_tests, graph, passed_tests=Non
         if test_files and (passed_tests is None or has_passing_test(test_files, passed_tests)):
             continue
 
-        if is_script(path):
+        writer = find_language(path).test_writer
+
+        if writer is None:
             return f"No project test that passes covers this file any more: {path}."
 
-        import_name = get_importable_name(graph, path)
+        import_name = writer.get_import_name(graph, path)
 
-        if import_name is None or not any(validate_test_code(test["code"], import_name) for test in generated_tests):
-            return f"No generated test imports {import_name or graph.names[path]} ({path})."
+        if import_name is None or not any(writer.is_valid_test(test["code"], import_name) for test in generated_tests):
+            return f"No generated test imports {import_name or path} ({path})."
 
     return None
 
 def choose_test_folder(test_paths):
-    # Next to the project's own tests, so its pytest settings collect them.
+    # Next to the project's own tests, so its test settings collect them.
     folders = Counter(posixpath.dirname(path) for path in sorted(test_paths))
 
     return folders.most_common(1)[0][0] if folders else "tests"
@@ -97,16 +96,20 @@ def choose_test_folder(test_paths):
 def save_generated_tests(project_root, generated_tests, config):
     """
     Saves approved generated tests into the project as new files, in the
-    folder that holds most of the tests the project's pytest collects.
-    They are kept only if pytest then collects them (a folder outside
+    folder that holds most of the tests the project's test tool collects.
+    They are kept only if it then collects them (a folder outside
     testpaths would leave them unused) and the project's suite passes
     with them; otherwise they are removed again, so they can never break
     a later run. Returns (saved_paths, note); note says why nothing was
     saved.
     """
 
+    writer = get_language_by_key(config["target"]).test_writer
+
     def collect(project_files):
-        return collect_test_files(project_root, project_files, config["project_test_timeout"], config["sandbox"])
+        return writer.find_collected_tests(
+            project_root, project_files, config["project_test_timeout"], config["sandbox"]
+        )
 
     project_files, _ = scan_project(project_root, config)
     folder = choose_test_folder(collect(project_files) or project_files.test_files)
@@ -118,12 +121,12 @@ def save_generated_tests(project_root, generated_tests, config):
         folder_path.mkdir(parents=True, exist_ok=True)
 
         for test in generated_tests:
-            stem = posixpath.splitext(posixpath.basename(test["path"]))[0]
-            relative_path = posixpath.join(folder, f"{stem}.py")
+            file_name = posixpath.basename(test["path"])
+            relative_path = posixpath.join(folder, file_name)
             counter = 1
 
             while resolve_project_path(project_root, relative_path).exists():
-                relative_path = posixpath.join(folder, f"{stem}_{counter}.py")
+                relative_path = posixpath.join(folder, number_file_name(file_name, counter))
                 counter += 1
 
             # "x" never overwrites a file of the user's.
@@ -137,14 +140,14 @@ def save_generated_tests(project_root, generated_tests, config):
 
         if not set(saved) <= collect(project_files):
             note = (
-                f"The project's pytest settings (for example testpaths) do not collect tests in "
+                "The project's test settings (for example pytest's testpaths) do not collect tests in "
                 f"{folder or 'the project root'}, so the generated tests were not saved."
             )
         elif run_project_tests(project_root, project_files, {}, config["project_test_timeout"], config["sandbox"]):
             logger.info("Generated tests saved: %s", saved)
             return saved, None
         else:
-            note = "The generated tests failed with the project's own pytest settings, so they were not saved."
+            note = "The generated tests failed with the project's own test settings, so they were not saved."
     except (OSError, ValueError, RuntimeError, TimeoutError) as error:
         # Also Docker or the sandbox failing (RuntimeError): saving tests
         # is optional and never fails the applied change (TX-04).
@@ -234,7 +237,7 @@ def apply_change_set(changes, generated_tests, project_key, project_root, on_app
     test_overrides = {test["path"]: test["code"] for test in generated_tests}
 
     for test_path, test_code in test_overrides.items():
-        if not validate_test_code(test_code):
+        if not get_language_by_key(target).test_writer.is_valid_test(test_code):
             return rejected_result("invalid_tests", f"Invalid generated tests: {test_path}")
 
     baseline = run_project_baseline(

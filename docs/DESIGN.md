@@ -132,6 +132,8 @@ find_api_breaks(original_code, candidate_code, used_names) -> list[str]
 
 ### 4.5 Sandbox: `sandbox.py` (extended)
 
+Since 4.3.0 `sandbox.py` holds only the container. Running pytest is in `languages/python/pytest_runner.py`, and comparing runs in `project/test_runs.py`.
+
 ```python
 run_project_tests(project_root, project_files, overrides, test_timeout, sandbox_config) -> bool
 # overrides: {relative_path: code}, the candidate code and generated tests
@@ -353,7 +355,7 @@ Each stage is its own commit, and the unit tests run at the end of each stage.
 
 ## 10. JavaScript and TypeScript improvements (4.1)
 
-- **One workflow, two readers.** Improvement, approval, rollback and backups are the same code for every language. The run's `target` in the config decides what `scan_project` returns and which sandbox is prepared; checks on one file go by its extension. Since 4.2 the readers are files or folders in `languages/` behind one interface (`languages/base.py`), and the dependency graph knows every file by its path; see [ARCHITECTURE.md](ARCHITECTURE.md). The second test runner (`node_project.py`) still stands next to Python's.
+- **One workflow, two readers.** Improvement, approval, rollback and backups are the same code for every language. The run's `target` in the config decides what `scan_project` returns and which sandbox is prepared; checks on one file go by its extension. Since 4.2 the readers are files or folders in `languages/` behind one interface (`languages/base.py`), and the dependency graph knows every file by its path; see [ARCHITECTURE.md](ARCHITECTURE.md). Since 4.3 the fix checks, the test runs and the generated tests are parts of a language too.
 - **One run, one target.** JavaScript and TypeScript count as one, because they import each other and share their tests. Python never does.
 - **A module is its path.** There are no module names to work out. Imports are followed through index files (`export * from`), so a test that imports `../src` covers the file that defines the name. Aliases come from `tsconfig.json` or `jsconfig.json`; those that only a Vite or Jest config knows are not seen, and such an import counts as a package. The file is then at worst skipped for having no tests.
 - **What counts as a test of a file.** It imports the file for more than its types, does not replace it by a mock, and had a test that passed on the original code.

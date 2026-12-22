@@ -7,7 +7,7 @@ Code quality for Claude Code: an MCP server and two Claude Code Skills that anal
 - **All or nothing.** In a project, all changes of one attempt are applied together or not at all. Every change is backed up, and changes that make the result worse are rolled back automatically.
 - **You stay in control.** When a change can only be checked with tests that the engine wrote itself, and for every change to JavaScript or TypeScript, nothing is written until you review and approve the change set. Every applied change can be undone with `restore_backup`.
 
-> Status: 4.2.0. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
+> Status: 4.3.0. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
 
 ## How it works
 
@@ -401,19 +401,19 @@ plugins/refinery/                 The plugin: everything a user installs
     core/                         Shared data types and rules (ProjectScan)
     project/scanner.py            Looking at the project once: what is every file?
     project/graph.py              One dependency graph for all languages, circular imports
+    project/test_runs.py          The project's tests before and after a change
     languages/                    One file or folder per language, found by itself
       base.py                     What the engine asks a language
-      python/                     Python: file names, syntax, imports, public API
-      javascript/                 JavaScript and TypeScript: file names, syntax, imports, path aliases
-    node_project.py               Test tool, npm packages and test results of a Node.js project
+      python/                     Python: files, imports, fix checks, pytest runs, generated tests
+      javascript/                 JavaScript and TypeScript: files, imports, fix checks, Jest and Vitest runs
     sonar.py                      SonarQube scanner and API
     scoring.py / reporting.py     Scores and reports
     sonar_details.py              SonarQube's ratings, measures and rule descriptions
     report_details.py             File status and the readable report
     llm.py                        Prompts and the inner Claude call
     edits.py                      Applying the edits in Claude's fix answers
-    sandbox.py                    Docker test runs
-    sandbox_image.py              Sandbox images with project dependencies
+    sandbox.py                    The Docker container a test run works in
+    sandbox_image.py              Building and naming sandbox images
     setup_check.py                check_setup
     run_lock.py / progress.py     One run per project, progress notifications
     file_manager.py               Reading, writing, encodings, backups, manifests

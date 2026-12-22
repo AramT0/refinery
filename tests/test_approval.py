@@ -68,7 +68,7 @@ def run_approval(
             side_effect=tests_pass if callable(tests_pass) else lambda *args: tests_pass
         ) as mock_tests,
         patch(
-            "approval.collect_test_files",
+            "languages.python.test_writer.collect_test_files",
             side_effect=collected or (lambda root, files, timeout, sandbox: set(files.test_files))
         ),
         patch("approval.run_project_analysis", return_value=create_report(INITIAL_SCORES)),

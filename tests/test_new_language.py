@@ -10,10 +10,13 @@ import re
 from pathlib import Path
 import pytest
 import languages
+from approval import apply_approved_changes
 from core.graph import DependencyGraph
 from improvement import improve_project
-from languages.base import Language
+from languages.base import FixChecker, Language, TestRunner, TestWriter
 from project_files import find_files
+from sandbox import TestRun
+from test_script_improvement import CONFIG
 from test_languages import analyze, analyzed, create
 from validation import validate_file_path
 
@@ -133,6 +136,186 @@ def test_language_files_are_found_by_themselves(tmp_path, monkeypatch):
     assert [language.key for language in languages.load_languages()] == ["javascript_typescript", "python", "toy"]
 
 # ---------------------------------------------------------------------
+# Improving a made-up language: a bad line is "bad", a comment starts
+# with "--", and a file must keep its "export" lines
+# ---------------------------------------------------------------------
+
+class ToyChecker(FixChecker):
+    empty_values = "nothing"
+    prompt_rules = "Speak Toy.\n"
+
+    def is_valid_code(self, source_code, path):
+        return "???" not in source_code
+
+    def find_problem(self, source_code, candidate_code, path, graph):
+        lost = [line for line in source_code.splitlines() if "export" in line and line not in candidate_code]
+
+        return f"api_break: {lost[0]}" if lost else None
+
+    def describe_context(self, project_root, path, graph):
+        return f"Toy files that use it: {sorted(graph.dependents[path])}"
+
+    def get_comments(self, source_code, path):
+        return [(n, line) for n, line in enumerate(source_code.splitlines(), 1) if line.startswith("--")]
+
+    def get_header_end(self, source_code, path):
+        return 1
+
+    def get_comment_block(self, source_code, line, path):
+        return {line}
+
+class ToyRunner(TestRunner):
+    """Its suite passes unless a file says "broken"."""
+
+    def prepare(self, project_root, config):
+        return config
+
+    def run(self, project_root, project_files, overrides, test_timeout, sandbox_config, known_failures):
+        broken = any("broken" in code for code in overrides.values())
+        passed = frozenset(f"{path}::works" for path in project_files.test_files)
+        run = TestRun(int(broken), "It is broken." if broken else "", ok=not broken, passed_count=1,
+                      report_complete=True, passed_tests=passed)
+
+        return run.ok, run, None
+
+class ToyWriter(TestWriter):
+    def get_import_name(self, graph, path):
+        return posixpath.basename(path).removesuffix(".toy")
+
+    def get_file_name(self, graph, path):
+        return f"check_{self.get_import_name(graph, path)}.toy"
+
+    def create_prompt(self, source_code, import_name, feedback):
+        return f"Write a check of {import_name}.\n{source_code}"
+
+    def describe_valid_test(self, import_name):
+        return f"it must use {import_name}."
+
+    def is_valid_test(self, test_code, import_name=None):
+        return f"use {import_name or ''}" in test_code
+
+    def find_collected_tests(self, project_root, project_files, test_timeout, sandbox_config):
+        return set(project_files.test_files)
+
+class ImprovableToy(ToyWithImports):
+    fix_checker = ToyChecker()
+    test_runner = ToyRunner()
+
+TOY_FIX = "<edit>\n<search>\nbad\n</search>\n<replace>\ngood\n</replace>\n</edit>\n"
+TOY_CONFIG = {**CONFIG, "sandbox": {}, "max_attempts": 1}
+
+@pytest.fixture
+def improve(tmp_path, add_language, monkeypatch):
+    """improve(language, answers) runs an improvement; every "bad" line is a SonarQube issue."""
+
+    def write(path, content):
+        create(tmp_path, path, content=content)
+
+    write("lib/a.toy", "-- why\nexport a\nbad\n")
+    write("lib/b.toy", "use a\nbad\n")
+    write("lib/check_a.toy", "use a\n")
+    sources = []
+
+    def scan(paths, *args, **kwargs):
+        sources[:] = paths
+        return "task"
+
+    def get_issues(*args):
+        return [
+            {"rule": "toy:S1", "message": "Bad.", "line": n, "status": "OPEN", "key": f"{path}:{n}",
+             "component": f"key:{path}", "impacts": [{"softwareQuality": "MAINTAINABILITY", "severity": "HIGH"}]}
+            for path in sources
+            for n, line in enumerate((tmp_path / path).read_text(encoding="utf-8").splitlines(), 1) if line == "bad"
+        ]
+
+    def get_details(*args):
+        files = {path: {"sonar_ratings": None, "measures": {"lines_of_code": 1}} for path in sources}
+        return {"project": None, "files": files, "quality_gate": None, "rules": {}, "ratings_problem": None}
+
+    prompts = []
+
+    def run(language, answer=TOY_FIX):
+        add_language(language)
+
+        def call_llm(*args):
+            prompts.append(args)
+            return answer(args[0]) if callable(answer) else answer
+
+        monkeypatch.setattr("improvement.call_llm", call_llm)
+
+        return improve_project(str(tmp_path), "key", language="toy")
+
+    # The sandbox config is prepared as in a real run.
+    from project.test_runs import prepare_sandbox
+
+    for module in ("improvement", "approval"):
+        monkeypatch.setattr(f"{module}.prepare_sandbox", prepare_sandbox)
+        monkeypatch.setattr(f"{module}.get_config", lambda *args: TOY_CONFIG)
+
+    monkeypatch.setattr("analysis.run_sonar_scan", scan)
+    monkeypatch.setattr("analysis.wait_for_analysis", lambda *args: None)
+    monkeypatch.setattr("analysis.get_sonar_issues", get_issues)
+    monkeypatch.setattr("analysis.get_sonar_details", get_details)
+
+    run.root, run.prompts = tmp_path, prompts
+
+    return run
+
+def test_new_language_is_improved_after_approval(improve):
+    result = improve(ImprovableToy())
+
+    assert result["status"] == "review_required", result
+    # Without other settings, a new language never changes a file by itself.
+    assert result["review_reason"] == "toy"
+    assert [change["path"] for change in result["changes"]] == ["lib/a.toy"]
+    assert {file["path"]: file["skipped_reason"] for file in result["files"]}["lib/b.toy"] == "no_tests"
+
+    prompt, _, _, system_prompt = improve.prompts[0]
+    assert "Speak Toy." in prompt and "empty or nothing values" in prompt
+    assert "Toy files that use it: ['lib/b.toy']" in prompt
+    assert "a Toy code editor" in system_prompt
+
+    applied = apply_approved_changes(str(improve.root), result["review_id"])
+
+    assert applied["status"] == "completed", applied
+    assert (improve.root / "lib/a.toy").read_text(encoding="utf-8") == "-- why\nexport a\ngood\n"
+
+@pytest.mark.parametrize("change, reason", [
+    (("bad", "???"), "invalid_syntax"),
+    (("bad", "broken"), "tests_failed"),
+    (("export a", "a"), "api_break: export a"),
+    (("-- why", "good"), "comments_removed: -- why")
+])
+def test_bad_fix_in_a_new_language_is_rejected(improve, change, reason):
+    result = improve(ImprovableToy(), TOY_FIX.replace("\nbad\n", f"\n{change[0]}\n").replace("good", change[1]))
+
+    assert [item["reason"] for item in result["rejected_candidates"]] == [reason]
+
+def test_new_language_can_change_tested_files_by_itself(improve):
+    class Automatic(ImprovableToy):
+        always_review = False
+
+    result = improve(Automatic())
+
+    assert result["final_project_score"] > result["initial_project_score"]
+    assert (improve.root / "lib/a.toy").read_text(encoding="utf-8").endswith("good\n")
+    assert (improve.root / "lib/b.toy").read_text(encoding="utf-8").endswith("bad\n")
+
+def test_new_language_can_get_generated_tests(improve):
+    class Writing(ImprovableToy):
+        always_review = False
+        test_writer = ToyWriter()
+
+    result = improve(Writing(), lambda prompt: "use b\n" if prompt.startswith("Write a check") else TOY_FIX)
+
+    assert result["review_reason"] == "generated_tests"
+    assert [test["path"] for test in result["generated_tests"]] == ["tests_generated/check_b.toy"]
+
+    applied = apply_approved_changes(str(improve.root), result["review_id"])
+
+    assert applied["status"] == "completed", applied
+
+# ---------------------------------------------------------------------
 # Every real language keeps the promises of languages/base.py
 # ---------------------------------------------------------------------
 
@@ -150,12 +333,12 @@ def test_language_contract(tmp_path, language):
     for links in (graph.imports, graph.dependents, graph.tests_for, graph.used_names):
         assert links == {path: set() for path in graph.files}
 
-# The files that must work for any language. Improving still knows its
-# languages; docs/ARCHITECTURE.md, step 3 changes that.
+# Everything outside the languages' own files must work for any language,
+# except what is about the Python that runs the engine itself.
+OWN_PYTHON = {"bootstrap", "launcher", "setup_check", "sonar"}
 SHARED = [
-    *ENGINE.glob("core/*.py"), *ENGINE.glob("project/*.py"), ENGINE / "languages/__init__.py",
-    ENGINE / "languages/base.py", ENGINE / "analysis.py", ENGINE / "reporting.py", ENGINE / "report_details.py",
-    ENGINE / "validation.py"
+    *(path for path in ENGINE.glob("*.py") if path.stem not in OWN_PYTHON), *ENGINE.glob("core/*.py"),
+    *ENGINE.glob("project/*.py"), ENGINE / "languages/__init__.py", ENGINE / "languages/base.py"
 ]
 LANGUAGE_NAME = re.compile("|".join([
     *(name for language in languages.LANGUAGES for name in language.names), "script_", r"\.pyw?$", r"\.[jt]sx?$"
@@ -176,3 +359,21 @@ def test_shared_code_names_no_language(path):
             found.add(node.id if isinstance(node, ast.Name) else node.name)
 
     assert [text for text in found if LANGUAGE_NAME.search(text)] == []
+
+@pytest.mark.parametrize("language", [
+    language for language in languages.LANGUAGES if language.can_improve
+], ids=lambda language: language.key)
+def test_improvable_language_contract(tmp_path, language):
+    extension = next(iter(language.extensions))
+    create(tmp_path, f"a{extension}", content="")
+    graph = language.read_graph(str(tmp_path), find_files(tmp_path).by_language[language.key])
+    checker = language.fix_checker
+    path = f"a{extension}"
+
+    assert checker.is_valid_code("", path)
+    assert not checker.is_valid_code("(", path)
+    assert checker.find_problem("", "", path, graph) is None
+    assert isinstance(checker.describe_context(str(tmp_path), path, graph), str)
+    assert checker.get_comments("", path) == []
+    assert checker.get_header_end("", path) >= 1
+    assert checker.get_comment_block("", 1, path) == set()

@@ -9,7 +9,9 @@ from file_manager import create_manifest
 from improvement import check_candidate, find_regression, find_removed_comments, improve_project
 from languages.javascript.files import KEY as SCRIPTS
 from sandbox import TestRun as Run
-from sandbox import copy_project, run_from_node_output, run_project_baseline, run_project_tests_with_output
+from languages.javascript.node_runner import HIDDEN_CONFIG_FILES, run_from_node_output
+from project.test_runs import run_project_baseline, run_project_tests_with_output
+from sandbox import copy_project
 from project.scanner import scan_files
 from project_files import scan_scripts
 
@@ -20,7 +22,7 @@ CONFIG = {
     "project_test_timeout": 120, "report_dir": "reports", "max_wait_time": 1, "api_timeout": 1,
     "polling_interval": 1,
     "severity_weights": {"BLOCKER": 20, "HIGH": 10, "MEDIUM": 5, "LOW": 2, "INFO": 0},
-    "sandbox": {"runner": "node", "test_command": ["node"], "type_configs": ["tsconfig.json"], **LIMITS}
+    "sandbox": {"language": "javascript_typescript", "test_command": ["node"], "type_configs": ["tsconfig.json"], **LIMITS}
 }
 FILES = {
     "package.json": "{}",
@@ -81,7 +83,7 @@ def flow(tmp_path):
         patch("analysis.wait_for_analysis"),
         patch("analysis.get_sonar_issues", side_effect=server.issues),
         patch("analysis.get_sonar_details", side_effect=server.details),
-        patch("sandbox.execute_container", side_effect=lambda *args: good_run()) as container,
+        patch("languages.javascript.node_runner.execute_container", side_effect=lambda *args: good_run()) as container,
         patch("improvement.call_llm", return_value=FIX) as claude
     ):
         yield root, server, container, claude
@@ -171,7 +173,7 @@ def test_file_of_a_nested_package_is_refused(flow):
     root, _, _, _ = flow
     create(root, {"tools/package.json": "{}", "tools/a.ts": ""})
 
-    with pytest.raises(ValueError, match="own package.json"):
+    with pytest.raises(ValueError, match="a project of its own"):
         improve_project(str(root), "key", only=["tools/a.ts"])
 
 def test_unconfirmed_analysis_stops_the_run(flow):
@@ -237,7 +239,7 @@ def test_file_without_a_report_is_a_regression():
 def run_tests(root, container_run, **sandbox):
     project_files, _ = scan_scripts(str(root), 10)
 
-    with patch("sandbox.execute_container", return_value=container_run) as container:
+    with patch("languages.javascript.node_runner.execute_container", return_value=container_run) as container:
         result = run_project_tests_with_output(str(root), project_files, {}, 10, {**CONFIG["sandbox"], **sandbox})
 
     return result, container.call_args.args[0]
@@ -267,7 +269,7 @@ def test_verdicts(tmp_path, changes, sandbox, ok):
 def test_baseline_remembers_type_errors(tmp_path):
     project_files, _ = scan_scripts(str(create(tmp_path)), 10)
 
-    with patch("sandbox.execute_container", return_value=good_run(type_errors=["a: TS1 x"])):
+    with patch("languages.javascript.node_runner.execute_container", return_value=good_run(type_errors=["a: TS1 x"])):
         baseline = run_project_baseline(str(tmp_path), project_files, {}, 10, CONFIG["sandbox"], True)
 
     assert baseline["ok"] and baseline["type_errors"] == ["a: TS1 x"]
@@ -292,7 +294,7 @@ def test_copy_keeps_the_change_and_no_secrets(tmp_path):
     project_files, _ = scan_scripts(str(root), 10)
     target = tmp_path / "copy"
     target.mkdir()
-    copy_project(str(root), project_files, {"src/price.ts": "changed"}, target)
+    copy_project(str(root), project_files, {"src/price.ts": "changed"}, target, HIDDEN_CONFIG_FILES)
 
     assert (target / "src/price.ts").read_text(encoding="utf-8") == "changed"
     assert (target / ".babelrc").exists() and (target / "data.json").exists()

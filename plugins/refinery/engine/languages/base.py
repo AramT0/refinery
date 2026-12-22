@@ -1,8 +1,104 @@
-"""What the engine asks a language. See languages/__init__.py for how to add one."""
+"""
+What the engine asks a language. See languages/__init__.py for how to
+add one.
+
+Every language is a Language, which is enough to analyze it. To be
+improved, it also needs a FixChecker and a TestRunner. With a TestWriter,
+files without tests can be improved too.
+"""
 
 from abc import ABC, abstractmethod
 from pathlib import PurePosixPath
 from core.graph import DependencyGraph
+
+class FixChecker(ABC):
+    """Judges a fix that Claude wrote, before any test runs."""
+
+    # Values of "nothing" in this language, for Claude's instructions.
+    empty_values = "null"
+
+    # More instructions for Claude, as full lines.
+    prompt_rules = ""
+
+    @abstractmethod
+    def is_valid_code(self, source_code, path):
+        """Whether the code has no syntax error."""
+
+    @abstractmethod
+    def find_problem(self, source_code, candidate_code, path, graph):
+        """
+        Why the changed file may break others or hides an issue, or None:
+        "api_break: ..." or "suppression_added: ..." with the details
+        (see improvement.describe_rejection).
+        """
+
+    @abstractmethod
+    def describe_context(self, project_root, path, graph):
+        """What Claude is told about the files around the one it fixes."""
+
+    @abstractmethod
+    def get_comments(self, source_code, path):
+        """(line, text) of every comment in the code."""
+
+    @abstractmethod
+    def get_header_end(self, source_code, path):
+        """The line of the first code: comments above it are the file's header."""
+
+    @abstractmethod
+    def get_comment_block(self, source_code, line, path):
+        """The lines of the run of comment-only lines around line, as a set."""
+
+class TestRunner(ABC):
+    """Runs a project's own tests in the sandbox (see sandbox.py)."""
+
+    @abstractmethod
+    def prepare(self, project_root, config):
+        """
+        Makes sure the sandbox image with the project's packages exists.
+        Returns config, whose "sandbox" part now says how to run it.
+        Raises SetupError with what is missing.
+        """
+
+    @abstractmethod
+    def run(self, project_root, project_files, overrides, test_timeout, sandbox_config, known_failures):
+        """
+        Runs the project's suite, then the generated tests among the
+        overrides ({path: code} that replaces or adds files).
+        Returns (ok, suite_run, generated_run): two sandbox.TestRun, None
+        for a run that did not happen.
+        """
+
+class TestWriter(ABC):
+    """Lets Claude write tests for a file that has none."""
+
+    @abstractmethod
+    def get_import_name(self, graph, path):
+        """How a test imports the file, or None when no test can."""
+
+    @abstractmethod
+    def get_file_name(self, graph, path):
+        """The name of the generated test file, e.g. "test_shop_cart.py"."""
+
+    @abstractmethod
+    def create_prompt(self, source_code, import_name, feedback):
+        """feedback: what was wrong with the previous answer (see llm.describe_previous_attempt)."""
+
+    @abstractmethod
+    def describe_valid_test(self, import_name):
+        """What a usable answer looks like, for a retry."""
+
+    @abstractmethod
+    def is_valid_test(self, test_code, import_name=None):
+        """Whether the code holds tests and, with import_name, imports that file."""
+
+    @abstractmethod
+    def find_collected_tests(self, project_root, project_files, test_timeout, sandbox_config):
+        """The test files that the project's own settings make the test tool run."""
+
+    def get_import_roots(self, graph):
+        """Folders that generated tests need on the import path besides the project's own."""
+
+        return []
 
 class Language(ABC):
     """
@@ -19,8 +115,20 @@ class Language(ABC):
     # File extension → name in reports, e.g. {".py": "python"}
     extensions: dict[str, str]
 
-    # An analyze-only language is a full member of scans and reports.
-    can_improve = False
+    # The parts an improvement needs. A language without them can be
+    # analyzed like any other.
+    fix_checker = None
+    test_runner = None
+
+    # Without it, files that no test covers are not improved.
+    test_writer = None
+
+    # Whether every change needs the user's approval. Otherwise a change
+    # to a file that the project's own tests cover is applied by itself.
+    always_review = True
+
+    # The language to improve when a project has several and none is named.
+    improve_first = False
 
     # Whether find_syntax_error is always right. Otherwise SonarQube is
     # asked which files it could analyze.
@@ -29,6 +137,10 @@ class Language(ABC):
     # Whether the "exclude" setting also leaves out test files. By
     # default they stay, because they keep checking changes.
     exclude_tests = False
+
+    @property
+    def can_improve(self):
+        return self.fix_checker is not None and self.test_runner is not None
 
     def get_name(self, path):
         return self.extensions.get(PurePosixPath(path).suffix)
@@ -62,8 +174,3 @@ class Language(ABC):
         """Why the file cannot be parsed, or None. Only asked when knows_syntax_errors is set."""
 
         return None
-
-    def get_test_import_roots(self, graph):
-        """Folders that generated tests need on the import path besides the project's own."""
-
-        return []

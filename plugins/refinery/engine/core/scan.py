@@ -48,7 +48,7 @@ class ProjectFiles:
     excluded_files: list[str] = field(default_factory=list)
 
     # Folders that the run of the generated tests also needs on the
-    # import path (see Language.get_test_import_roots).
+    # import path (see TestWriter.get_import_roots).
     generated_test_roots: list[str] = field(default_factory=list)
 
     @property

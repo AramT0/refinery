@@ -1,6 +1,6 @@
 import paths  # noqa: F401  (makes the engine importable; must come first)
 import logging
-from llm import create_project_fix_prompt, call_llm
+from llm import call_llm, create_project_fix_prompt, get_editor_prompt
 
 logging.basicConfig(level=logging.INFO)
 
@@ -20,7 +20,7 @@ issues = [
 
 prompt = create_project_fix_prompt("calculator.py", source_code, issues, "No project context.")
 
-corrected_code = call_llm(prompt, llm_timeout=120)
+corrected_code = call_llm(prompt, 120, None, get_editor_prompt("Python"))
 
 print("Original source code:")
 print(source_code)
