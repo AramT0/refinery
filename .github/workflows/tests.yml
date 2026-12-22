@@ -1,8 +1,9 @@
 name: tests
 
+# Started by hand only (Actions > tests > Run workflow): the minutes of a
+# private repository are limited. Run "python -m pytest" before a merge.
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   unit-tests:

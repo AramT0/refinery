@@ -105,7 +105,7 @@ Analyze Python code using the refinery MCP server and present the analysis resul
 ## Setup Problems
 
 - When a tool returns an error about the setup (for example a missing SONAR_TOKEN, SonarQube not reachable or rejecting the token, Docker not installed or not running, Claude Code not found or not signed in), present the error message as returned; it says how to fix the problem.
-- Call check_setup to show the state of every requirement when the cause is unclear or the user asks. check_setup does not change anything.
+- Call check_setup to show the state of every requirement when the cause is unclear or the user asks. check_setup does not change anything. A failed check marked optional does not stop the engine: say what is missing and how to fix it.
 - When a tool reports that another run is already working on the project, tell the user to wait for it to finish. Do not retry automatically.
 - Do not try to fix the setup yourself by editing configuration or .env files, unless the user asks you to.
 
@@ -127,7 +127,7 @@ Present a detailed report, not a verdict. Do not say that the project or a file 
 - **SonarQube ratings** (sonar_ratings): A (best) to E for reliability, security and maintainability.
 - **Refinery score** (score, project_score): starts at 100 and loses points for each open issue. threshold is the target score.
 - Always show them side by side and name each one. Never combine them into one number and never convert one into the other.
-- When sonar_ratings is null, write that SonarQube did not provide ratings. For a file with parse_error, write that it could not be checked. Do not guess a rating.
+- When sonar_ratings is null, write that SonarQube did not provide ratings, and give the reason and the fix from sonar_ratings_problem. For a file with parse_error, write that it could not be checked. Do not guess a rating.
 
 ### Status
 

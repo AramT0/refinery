@@ -29,5 +29,5 @@ def no_sonar_details(monkeypatch):
     # Analyses in unit tests never ask a real SonarQube for its ratings;
     # test_report_details.py sets its own answers.
     monkeypatch.setattr("analysis.get_sonar_details", lambda *args: {
-        "project": None, "files": {}, "quality_gate": None, "rules": {}
+        "project": None, "files": {}, "quality_gate": None, "rules": {}, "ratings_problem": None
     })

@@ -13,7 +13,7 @@ import re
 from html.parser import HTMLParser
 from urllib.parse import quote
 from config import SetupError
-from sonar import sonar_get
+from sonar import PermissionDenied, sonar_get
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,16 @@ CODE_METRICS = {
     "cognitive_complexity": ("cognitive_complexity", int),
     "duplicated_lines_percent": ("duplicated_lines_density", float)
 }
+
+# Analysis tokens can run an analysis, but SonarQube never lets them read
+# a project's ratings and measures, whatever their owner may do.
+TOKEN_PROBLEM = (
+    "The SonarQube token is not allowed to read ratings and measures. Create a token of the type "
+    "User Token in SonarQube (My Account > Security), save it in the plugin settings "
+    "(/plugin > refinery > Configure) and restart Claude Code or the Claude app. If it already is a User Token, "
+    "its user needs the Browse permission on the project."
+)
+NO_RATINGS = "SonarQube did not return its ratings for this analysis."
 
 PAGE_SIZE = 500
 # One request per rule: SonarQube's rule search cannot be limited to a
@@ -176,14 +186,33 @@ def fetch_rule(base_url, rule_key, api_timeout):
         "why": html_to_text(description)
     }
 
+# A missing detail never fails an analysis.
+OPTIONAL_ERRORS = (SetupError, NotAvailable, OSError, ValueError, TypeError, AttributeError)
+
 def fetch_optional(name, function, *args):
     """The function's result, or None when SonarQube does not provide it."""
 
     try:
         return function(*args)
-    except (SetupError, NotAvailable, OSError, ValueError, TypeError, AttributeError) as error:
+    except OPTIONAL_ERRORS as error:
         logger.warning("SonarQube's %s left out of the report: %s", name, error)
         return None
+
+def fetch_all_measures(base_url, project_key, api_timeout):
+    """Returns (project, files, problem); problem says why there are no ratings."""
+
+    for name, metrics in (("ratings", RATING_METRICS), ("older ratings", LEGACY_RATING_METRICS)):
+        try:
+            measures = fetch_measures(base_url, project_key, api_timeout, metrics)
+        except PermissionDenied as error:
+            logger.warning("SonarQube's ratings left out of the report: %s", error)
+            return None, {}, TOKEN_PROBLEM
+        except OPTIONAL_ERRORS as error:
+            logger.warning("SonarQube's %s left out of the report: %s", name, error)
+        else:
+            return *measures, None
+
+    return None, {}, NO_RATINGS
 
 def fetch_quality_gate(base_url, project_key, api_timeout):
     data = get_json(base_url, "/api/qualitygates/project_status", {"projectKey": project_key}, api_timeout)
@@ -193,15 +222,11 @@ def fetch_quality_gate(base_url, project_key, api_timeout):
 def get_sonar_details(base_url, project_key, rule_keys, api_timeout):
     """
     {"project": ..., "files": {path: ...}, "quality_gate": "OK" | "ERROR" | None,
-    "rules": {key: {"name", "why"}}}. Parts SonarQube does not provide are
-    None (project) or empty.
+    "rules": {key: {"name", "why"}}, "ratings_problem": str | None}. Parts
+    SonarQube does not provide are None (project) or empty.
     """
 
-    measures = (
-        fetch_optional("ratings", fetch_measures, base_url, project_key, api_timeout, RATING_METRICS)
-        or fetch_optional("older ratings", fetch_measures, base_url, project_key, api_timeout, LEGACY_RATING_METRICS)
-    )
-    project, files = measures or (None, {})
+    project, files, ratings_problem = fetch_all_measures(base_url, project_key, api_timeout)
     rules = {}
 
     for rule_key in sorted(set(rule_keys))[:MAX_RULES]:
@@ -214,7 +239,8 @@ def get_sonar_details(base_url, project_key, rule_keys, api_timeout):
         "project": project,
         "files": files,
         "quality_gate": fetch_optional("quality gate", fetch_quality_gate, base_url, project_key, api_timeout),
-        "rules": rules
+        "rules": rules,
+        "ratings_problem": ratings_problem
     }
 
 def get_issue_url(base_url, project_key, issue_key):

@@ -252,6 +252,9 @@ def redact(text):
 
     return text or ""
 
+class PermissionDenied(SetupError):
+    """The token is valid, but may not read what was asked for (HTTP 403)."""
+
 def sonar_get(url, headers, api_timeout, params=None):
     """GET request to SonarQube with errors a user can act on."""
 
@@ -271,10 +274,17 @@ def sonar_get(url, headers, api_timeout, params=None):
 
     logger.debug("API response status code: %s", response.status_code)
 
-    if response.status_code in (401, 403):
+    if response.status_code == 403:
+        raise PermissionDenied(
+            f"SonarQube at {server} accepts the token, but does not allow it to use "
+            f"{urlsplit(url).path} (HTTP 403). Check SONAR_TOKEN: it must be a User Token "
+            "of a user who may browse and analyze the project."
+        )
+
+    if response.status_code == 401:
         raise SetupError(
             f"SonarQube at {server} rejected the token (HTTP {response.status_code}). "
-            "Check SONAR_TOKEN: it must be a valid token that can run analyses."
+            "Check SONAR_TOKEN: it must be a valid User Token."
         )
 
     if not response.ok:
