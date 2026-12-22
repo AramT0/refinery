@@ -1,9 +1,8 @@
 """
 Docker: the images of the test sandbox, and running its containers.
 
-A language puts the packages of a project into an image of its own,
-cached under a name derived from what is in it (see TestRunner.prepare
-in languages/base.py). Only the build has network access; tests still
+Every project has an image of its own with its packages (see
+services/project_image.py). Only the build has network access; tests still
 run with --network none.
 """
 
@@ -29,7 +28,41 @@ def image_exists(image):
 
     return result.returncode == 0
 
-def build_image(tag, dockerfile_content, context_files, build_timeout):
+def pull_image(image, timeout):
+    try:
+        result = subprocess.run(
+            ["docker", "pull", "--quiet", image],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout
+        )
+        problem = result.stderr if result.returncode else None
+    except subprocess.TimeoutExpired as error:
+        problem = str(error)
+
+    if problem:
+        # No internet, or an image of the user's own that is in no registry.
+        logger.warning("Image %s not updated: %s", image, problem.strip()[-300:])
+
+def find_images(labels):
+    filters = [part for name, value in labels.items() for part in ("--filter", f"label={name}={value}")]
+    result = subprocess.run(
+        ["docker", "images", *filters, "--format", "{{.Repository}}:{{.Tag}}"],
+        capture_output=True, text=True, timeout=30
+    )
+
+    return result.stdout.split() if result.returncode == 0 else []
+
+def remove_image(image):
+    # Without --force: an image that a container still uses stays.
+    try:
+        result = subprocess.run(["docker", "rmi", image], capture_output=True, text=True, timeout=60)
+        problem = result.stderr if result.returncode else None
+    except subprocess.TimeoutExpired as error:
+        problem = str(error)
+
+    if problem:
+        logger.warning("Old sandbox image %s not removed: %s", image, problem.strip()[:300])
+
+def build_image(tag, dockerfile_content, context_files, build_timeout, labels):
     """Builds an image from a temporary context that holds only the given files."""
 
     with tempfile.TemporaryDirectory() as context_dir:
@@ -40,10 +73,15 @@ def build_image(tag, dockerfile_content, context_files, build_timeout):
             (context_path / name).write_text(content, encoding="utf-8")
 
         logger.info("Building sandbox image: %s", tag)
+        label_options = [IMAGE_LABEL, *(f"{name}={value}" for name, value in labels.items())]
 
         try:
             result = subprocess.run(
-                ["docker", "build", "--label", IMAGE_LABEL, "-t", tag, str(context_path)],
+                [
+                    "docker", "build",
+                    *(part for label in label_options for part in ("--label", label)),
+                    "-t", tag, str(context_path)
+                ],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -179,8 +217,17 @@ class Docker(Containers):
     def image_exists(self, image):
         return image_exists(image)
 
-    def build_image(self, tag, dockerfile, context_files, build_timeout):
-        build_image(tag, dockerfile, context_files, build_timeout)
+    def pull_image(self, image, timeout):
+        pull_image(image, timeout)
+
+    def build_image(self, tag, dockerfile, context_files, build_timeout, labels):
+        build_image(tag, dockerfile, context_files, build_timeout, labels)
+
+    def find_images(self, labels):
+        return find_images(labels)
+
+    def remove_image(self, image):
+        remove_image(image)
 
     def run(self, command, container_name, test_timeout, sandbox_config, tag, read_output):
         return execute_container(command, container_name, test_timeout, sandbox_config, tag, read_output)

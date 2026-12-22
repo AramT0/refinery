@@ -3,7 +3,7 @@ import pytest
 from core.config import SetupError
 from languages.javascript.node_project import (
     REPORT_FILE,
-    create_node_dockerfile,
+    create_node_image_steps,
     create_run_script,
     find_new_type_errors,
     parse_node_output,
@@ -79,7 +79,7 @@ def test_image_ignores_scripts_and_secrets(tmp_path):
     package = {"devDependencies": {"vitest": "4"}, "scripts": {"test": "vitest", "postinstall": "evil"}}
     root = create(tmp_path, package, __npmrc="//registry.npmjs.org/:_authToken=secret\nlegacy-peer-deps = true\n")
     project = read_node_project(root)
-    dockerfile = create_node_dockerfile("node:22-slim", project.install_options)
+    dockerfile = create_node_image_steps(project.install_options)
 
     assert "--ignore-scripts" in dockerfile and "--legacy-peer-deps" in dockerfile
     assert dockerfile.rstrip().endswith("USER 10001:10001")

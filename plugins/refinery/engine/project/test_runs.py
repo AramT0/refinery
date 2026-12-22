@@ -22,6 +22,11 @@ def prepare_sandbox(project_root, config, containers):
 def get_runner(sandbox_config):
     return get_language_by_key(sandbox_config["language"]).test_runner
 
+def explain_failure(project_root, output, target):
+    """See TestRunner.explain_failure. target: the key of the run's language."""
+
+    return get_language_by_key(target).test_runner.explain_failure(project_root, output)
+
 def with_known_failures(config, known_failures, passed_tests=None, type_errors=None):
     """
     Remembers the outcome of the tests on the code before any change for

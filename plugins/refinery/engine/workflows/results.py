@@ -57,6 +57,9 @@ def create_project_result(status, config, initial_report=None, report=None, deta
         # Tests that already failed before any change; changes were
         # only accepted if they did not add new failures.
         "known_test_failures": config["sandbox"].get("known_failures", []),
+        # What the user should know about the test sandbox, e.g. packages
+        # that were left out.
+        "sandbox_notes": config["sandbox"].get("notes", []),
         "initial_project_score": initial_report["project_score"] if initial_report else None,
         "final_project_score": report["project_score"] if report else None,
         "initial_ratings": initial_report.get("sonar_ratings") if initial_report else None,

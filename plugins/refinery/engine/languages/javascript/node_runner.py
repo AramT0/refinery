@@ -10,13 +10,13 @@ from core.config import SetupError
 from languages.base import TestRunner
 from languages.javascript.node_project import (
     REPORT_DIR,
-    create_node_dockerfile,
+    create_node_image_steps,
     create_run_script,
     find_new_type_errors,
     parse_node_output,
     read_node_project
 )
-from core.progress import report_progress
+from services.project_image import DEFAULT_BUILD_TIMEOUT, ImageRecipe, ensure_project_image
 from services.sandbox import (
     COLLECTION_ERROR,
     PASSED,
@@ -24,7 +24,6 @@ from services.sandbox import (
     TestRun,
     copy_project,
     get_container_options,
-    get_dependency_image_tag,
     judge_run,
     make_readable,
     new_report_tag,
@@ -52,23 +51,21 @@ def prepare_node_sandbox(project_root, config, containers):
 
     project = read_node_project(project_root)
     node_config = {**config["sandbox"], **config["sandbox"]["node"]}
-    dockerfile = create_node_dockerfile(node_config["image"], project.install_options)
+    steps = create_node_image_steps(project.install_options)
 
-    containers.check_available()
-
-    tag = get_dependency_image_tag(NODE_IMAGE, [dockerfile, *project.package_files.values()])
-
-    if not containers.image_exists(tag):
-        logger.info("Installing the project's npm packages into the sandbox.")
-        report_progress("Installing the project's npm packages into the test sandbox (first run only).")
-
-        containers.build_image(tag, dockerfile, project.package_files, node_config.get("build_timeout", 900))
+    image, note = ensure_project_image(
+        project_root,
+        ImageRecipe(NODE_IMAGE, node_config["image"], steps, project.package_files),
+        node_config.get("build_timeout", DEFAULT_BUILD_TIMEOUT),
+        containers
+    )
 
     return {
         **config,
         "sandbox": {
             **node_config,
-            "image": tag,
+            "image": image,
+            "notes": [note] if note else [],
             "test_command": project.test_command,
             "type_configs": project.type_configs
         }

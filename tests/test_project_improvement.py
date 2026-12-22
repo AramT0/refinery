@@ -1235,3 +1235,19 @@ def test_unexpected_error_after_a_change_keeps_its_details_private(tmp_path):
         )
 
     assert "internal detail" not in str(raised.value)
+
+def test_failed_baseline_explains_a_missing_module(tmp_path):
+    output = "E   ModuleNotFoundError: No module named 'yaml'"
+    config = {**CONFIG, "sandbox": {**CONFIG["sandbox"], "language": "python", "notes": ["A note."]}}
+    baseline = {"ok": False, "failed_tests": ["tests/test_cart.py"], "output": output}
+    create_project(tmp_path)
+
+    with (
+        patch("workflows.improve.get_config", return_value=config),
+        patch("workflows.improve.run_project_baseline", return_value=baseline)
+    ):
+        result = improve_project(str(tmp_path), "shop", fake_services())
+
+    assert result["status"] == "baseline_failed"
+    assert "yaml" in result["hint"] and "requirements.txt" in result["hint"]
+    assert result["sandbox_notes"] == ["A note."]

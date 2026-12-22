@@ -7,7 +7,6 @@ to read the result, comes from the language's TestRunner (see
 languages/base.py).
 """
 
-import hashlib
 import os
 import secrets
 import shutil
@@ -50,6 +49,13 @@ MAX_DATA_TOTAL_BYTES = 100 * 1024 * 1024
 def new_report_tag():
     return f"@@refinery-{secrets.token_hex(8)}@@"
 
+def limit_cpus(cpus):
+    """Docker refuses more CPUs than the computer has."""
+
+    available = os.cpu_count() or 1
+
+    return cpus if float(cpus) <= available else str(available)
+
 def get_container_options(container_name, sandbox_config):
     """The limits every test container runs with, in any language."""
 
@@ -59,22 +65,13 @@ def get_container_options(container_name, sandbox_config):
         "--rm",
         "--network", "none",
         "--memory", sandbox_config["memory"],
-        "--cpus", sandbox_config["cpus"],
+        "--cpus", limit_cpus(sandbox_config["cpus"]),
         "--pids-limit", str(sandbox_config["pids_limit"]),
         "--read-only",
         "--tmpfs", f"/tmp:rw,noexec,nosuid,size={sandbox_config['tmpfs_size']}",
         "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges"
     ]
-
-def get_dependency_image_tag(base_image, requirements):
-    digest = hashlib.sha256(
-        "\n".join([base_image, *requirements]).encode("utf-8")
-    ).hexdigest()[:16]
-
-    repository = base_image.split(":", 1)[0]
-
-    return f"{repository}-deps:{digest}"
 
 @dataclass
 class TestRun:

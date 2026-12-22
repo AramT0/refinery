@@ -33,6 +33,15 @@ APP_FOLDER_NAME = ".refinery"
 PROJECT_CONFIG_NAME = ".refinery.json"
 DEFAULT_SONAR_HOST_URL = "http://localhost:9000"
 
+def get_engine_version():
+    """The version in the plugin's manifest, e.g. "4.8.0"; "unknown" when the engine runs without it."""
+
+    try:
+        manifest = json.loads((ENGINE_ROOT.parent / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        return str(manifest["version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return "unknown"
+
 # Settings a project may change for itself. Anything that decides how
 # code is run or installed (sandbox image, dependency installation,
 # limits, LLM timeouts) stays with the user, because the project's files
@@ -294,6 +303,9 @@ def find_type_problems(settings, known, prefix=""):
                 problems.extend(find_type_problems(value, default, f"{name}."))
             else:
                 problems.append(f"{name} must be a group of settings in {{ }}, not {value!r}.")
+
+        elif default is None and not isinstance(value, (str, type(None))):
+            problems.append(f"{name} must be text in quotes, or null, not {value!r}.")
 
         elif isinstance(default, str) and not isinstance(value, str):
             problems.append(f'{name} must be text in quotes, such as "{default}", not {value!r}.')

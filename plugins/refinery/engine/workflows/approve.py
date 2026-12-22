@@ -15,7 +15,13 @@ from services.file_manager import (
 from services.pending_reviews import delete_review, load_review, mark_review_applied
 from services.sandbox import has_passing_test
 from languages import find_language, get_language_by_key
-from project.test_runs import prepare_sandbox, run_project_baseline, run_project_tests, with_known_failures
+from project.test_runs import (
+    explain_failure,
+    prepare_sandbox,
+    run_project_baseline,
+    run_project_tests,
+    with_known_failures
+)
 from workflows.analyze import run_project_analysis, scan_project, without_file_limit
 from workflows.apply_changes import apply_project_changes
 from workflows.fix_checks import check_candidate, find_removed_protected_comments
@@ -219,11 +225,13 @@ def apply_change_set(changes, generated_tests, project_key, project_root, servic
     )
 
     if not baseline["ok"]:
+        hint = explain_failure(project_root, baseline["output"], target)
         failed = ", ".join(baseline["failed_tests"][:10]) or "see the test output"
 
         return rejected_result(
             "baseline_failed",
             f"Tests fail on the current code: {failed}\n{baseline['output']}"
+            + (f"\n{hint}" if hint else "")
         )
 
     config = with_known_failures(

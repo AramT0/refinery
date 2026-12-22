@@ -11,7 +11,7 @@ from core.progress import report_progress
 from services.file_manager import create_manifest, find_changed_files
 from languages import get_language_by_key
 from project.scanner import scan_files
-from project.test_runs import prepare_sandbox, run_project_baseline, with_known_failures
+from project.test_runs import explain_failure, prepare_sandbox, run_project_baseline, with_known_failures
 from workflows.analyze import NOT_ANALYZED, run_project_analysis, scan_project, without_file_limit
 from workflows.apply_changes import apply_project_changes
 from workflows.candidates import create_candidate, select_passing_candidates
@@ -93,6 +93,7 @@ def improve_project(project_root, project_key, services, only=None, language=Non
         result = create_project_result("baseline_failed", config)
         result["failed_tests"] = baseline["failed_tests"]
         result["test_output"] = baseline["output"]
+        result["hint"] = explain_failure(project_root, baseline["output"], target)
         result["other_language_files"] = other_files
         return result
 
