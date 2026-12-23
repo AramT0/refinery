@@ -229,13 +229,12 @@ def find_type_configs(project_root):
 # Image and container script
 # ---------------------------------------------------------------------
 
-def create_node_dockerfile(base_image, install_options):
+def create_node_image_steps(install_options):
     # --ignore-scripts: no package may run code of its own while network
     # access is open.
     options = " ".join(["--ignore-scripts", "--no-audit", "--no-fund", *install_options])
 
     return (
-        f"FROM {base_image}\n"
         "WORKDIR /deps\n"
         "COPY package.json package-lock.json ./\n"
         f"RUN npm ci {options} && npm cache clean --force\n"

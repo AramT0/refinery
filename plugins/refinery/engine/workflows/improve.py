@@ -11,7 +11,7 @@ from core.progress import report_progress
 from services.file_manager import create_manifest, find_changed_files
 from languages import get_language_by_key
 from project.scanner import scan_files
-from project.test_runs import prepare_sandbox, run_project_baseline, with_known_failures
+from project.test_runs import explain_failure, prepare_sandbox, run_project_baseline, with_known_failures
 from workflows.analyze import NOT_ANALYZED, run_project_analysis, scan_project, without_file_limit
 from workflows.apply_changes import apply_project_changes
 from workflows.candidates import create_candidate, select_passing_candidates
@@ -47,12 +47,12 @@ def check_named_files(only, project_files):
 def improve_project(project_root, project_key, services, only=None, language=None):
     """
     Improves every failing source file of a project, or with only (a
-    list of relative paths, as improve_code passes one) just those files.
-    The changes of one attempt are applied together or not at all.
-    Files covered by existing tests are applied automatically; when an
-    accepted change relies on generated tests, nothing is applied and
-    the whole change set is returned for user review. Some languages'
-    changes always are (see Language.always_review).
+    list of relative paths) just those files. Nothing is written: the
+    tested changes are returned for the user's approval, as one set.
+    When the user turned review_all_changes off, changes to files that
+    existing tests cover are applied right away, those of one attempt
+    together or not at all. Changes that rely on generated tests, and
+    those of some languages (see Language.always_review), always wait.
     services: see core.services.Services.
     language: the key of a language; None chooses by the files.
     """
@@ -93,6 +93,7 @@ def improve_project(project_root, project_key, services, only=None, language=Non
         result = create_project_result("baseline_failed", config)
         result["failed_tests"] = baseline["failed_tests"]
         result["test_output"] = baseline["output"]
+        result["hint"] = explain_failure(project_root, baseline["output"], target)
         result["other_language_files"] = other_files
         return result
 
@@ -164,6 +165,10 @@ class ImprovementRun:
         self.attempted_issues = {}
         # path -> the end of the test output when its candidate failed alone
         self.test_outputs = {}
+        # Tested changes that wait for the user's approval: path → code, and
+        # the hashes of the files they were made from.
+        self.proposed = {}
+        self.proposed_from = {}
 
     def improve(self):
         """Returns the result of the whole run (see create_project_result)."""
@@ -171,13 +176,19 @@ class ImprovementRun:
         try:
             return self.run_attempts()
         except Exception as error:
+            # Other errors are bugs; their details are only for the log.
+            is_for_user = isinstance(error, (RuntimeError, ValueError, OSError))
+
+            # Changes that are ready are not lost because a retry of another file failed.
+            if self.proposed and is_for_user:
+                logger.warning("The run stopped early: %s", error)
+                return {**self.ask_for_review(), "stopped_early": str(error)}
+
             message = self.describe_changes_so_far()
 
             if message is None:
                 raise
 
-            # Other errors are bugs; their details are only for the log.
-            is_for_user = isinstance(error, (RuntimeError, ValueError, OSError))
             reason = str(error) if is_for_user else f"Unexpected error ({type(error).__name__})."
 
             raise RuntimeError(f"{reason}\n{message}") from error
@@ -206,6 +217,9 @@ class ImprovementRun:
 
             if result is not None:
                 return result
+
+        if self.proposed:
+            return self.ask_for_review()
 
         if not self.is_done():
             return self.finish("max_attempts_reached")
@@ -240,13 +254,37 @@ class ImprovementRun:
 
         return result
 
-    def run_attempt(self):
-        """One round of fixes. Returns the run's result when it ends here, otherwise None."""
+    def choose_targets(self):
+        """
+        The files of the next attempt. Once changes wait for approval, only
+        the files whose fix was just refused: the user is asked once, about
+        one set of changes that does not keep growing.
+        """
+
+        only = self.only
+        skipped = {}
+
+        if self.proposed:
+            refused = {item["path"] for item in self.details["rejected"][self.rejected_before:]}
+            only = refused - self.proposed.keys()
+            # Choosing fills this in again, but only for these files.
+            skipped = self.details["skipped"]
 
         targets = choose_attempt_targets(
             self.project_root, self.project_files, self.report, self.graph, self.config, self.services,
-            self.details, self.generated_tests, self.only, self.attempted_issues
+            self.details, self.generated_tests, only, self.attempted_issues
         )
+        self.details["skipped"] = {**skipped, **self.details["skipped"]}
+
+        return targets
+
+    def run_attempt(self):
+        """One round of fixes. Returns the run's result when it ends here, otherwise None."""
+
+        targets = self.choose_targets()
+
+        if not targets and self.proposed:
+            return self.ask_for_review()
 
         if not targets:
             logger.warning("No failing file can be improved.")
@@ -268,10 +306,11 @@ class ImprovementRun:
             logger.warning("No candidate passed validation in this attempt.")
             return None
 
-        review_reason = get_review_reason(self.config, self.details, candidates)
-
-        if review_reason is not None:
-            return self.ask_for_review(review_reason, candidates, manifest)
+        if self.proposed or get_review_reason(self.config, self.details, candidates) is not None:
+            # A refused fix gets its next try before the user is asked.
+            self.proposed.update(candidates)
+            self.proposed_from.update({path: manifest[path] for path in candidates})
+            return None
 
         return self.apply(candidates, manifest)
 
@@ -329,7 +368,7 @@ class ImprovementRun:
         return dict(test for test in self.generated_tests.values() if test is not None)
 
     def test(self, candidates):
-        """The candidates that pass the project's and the generated tests together."""
+        """The candidates that pass the project's and the generated tests together, with the proposed changes."""
 
         if not candidates:
             return candidates
@@ -343,18 +382,19 @@ class ImprovementRun:
             self.config,
             self.services.containers,
             self.details["rejected"],
-            self.get_generated_test_code(),
+            {**self.get_generated_test_code(), **self.proposed},
             self.test_outputs
         )
 
-    def ask_for_review(self, reason, candidates, manifest):
+    def ask_for_review(self):
+        reason = get_review_reason(self.config, self.details, self.proposed)
         logger.info("User review required: %s", reason)
 
         return {
             **self.finish("review_required"),
             "review_reason": reason,
             **create_review_payload(
-                self.project_root, self.project_key, candidates, manifest, self.get_generated_test_code()
+                self.project_root, self.project_key, self.proposed, self.proposed_from, self.generated_tests
             )
         }
 

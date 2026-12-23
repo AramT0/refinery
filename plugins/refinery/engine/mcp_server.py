@@ -27,12 +27,14 @@ from services.docker import Docker
 from services.sonarqube import SonarQube
 from services.run_lock import project_lock, ProjectBusyError
 from services.file_manager import recover_interrupted_change
+from workflows.docker_cleanup import clean_up_images
 from workflows.backups import (
     BackupError,
     list_backups as find_backups,
     restore_backup as restore_from_backup
 )
 from workflows.validation import (
+    validate_chosen_files,
     validate_project_key,
     validate_project_root,
     validate_file_path
@@ -55,7 +57,6 @@ def list_languages(condition=lambda language: True):
 LANGUAGE_FACTS = {
     "{languages}": list_languages(),
     "{improvable}": list_languages(lambda language: language.can_improve),
-    "{automatic}": list_languages(lambda language: language.can_improve and not language.always_review),
     "{generated}": list_languages(lambda language: language.can_improve and language.test_writer is not None)
 }
 
@@ -210,10 +211,10 @@ def improve_code(
     tests are generated for these languages: {generated}; in others the
     file needs a passing test of its own. Returns the same result as
     improve_project.
-    A review_required result is applied with apply_approved_changes.
 
-    May modify the file when existing tests cover it, in these languages:
-    {automatic}. Changes in others always need approval first.
+    Writes nothing: the tested change comes back as review_required, and
+    apply_approved_changes writes it after the user said yes. Only a user
+    who turned review_all_changes off gets changes without being asked.
 
     Args:
         source_file_path: Absolute path to the source file.
@@ -300,24 +301,27 @@ def improve_project(
     project_root: str,
     project_key: str,
     language: Literal[IMPROVABLE] | None = None,
+    files: list[str] | None = None,
     ctx: Context | None = None
 ) -> dict:
     """
-    Improve all failing files of a project as one connected codebase,
-    in one language per run. Languages: {improvable}.
+    Improve the failing files of a project as one connected codebase, or
+    only the files the user chose, in one language per run. Languages:
+    {improvable}.
 
     Files are fixed by the LLM with context about the files they import
     and the names other files use from them. Candidates that remove or
-    change names used by other files are rejected. The project's full
-    test suite must pass with all changes together. The changes of one
-    attempt are applied together or not at all, and are rolled back
-    when the project's total penalty increases.
+    change such names are rejected, and refused ones are tried again. The
+    project's full test suite must pass with all changes together.
 
-    Only files covered by existing tests are changed automatically, and
-    only in these languages: {automatic}. Changes in others always need
-    approval. Tests are generated for these languages: {generated}; in
-    others, files without a passing test are skipped.
-    May modify source files of the project.
+    Writes nothing: the tested changes come back as review_required, with
+    the changed lines of each file. Show them, and call
+    apply_approved_changes only after the user said yes. Only a user who
+    turned review_all_changes off gets changes without being asked, for
+    files that existing tests cover.
+
+    Tests are generated for these languages: {generated}; in others, files
+    without a passing test are skipped.
 
     Args:
         project_root: Absolute path to the project directory: the
@@ -327,6 +331,9 @@ def improve_project(
             several languages; otherwise the engine chooses one.
             other_language_files in the result counts the files that
             were left alone.
+        files: The files to improve, when the user chose some: paths
+            relative to project_root or absolute, all of one language.
+            Leave it out for every failing file.
     """
 
     logger.info("Project improvement tool requested.")
@@ -342,6 +349,7 @@ def improve_project(
         str(root_path),
         project_key,
         create_services(root_path),
+        only=None if files is None else validate_chosen_files(files, root_path),
         language=language
     )
 
@@ -352,12 +360,13 @@ def improve_project(
 def apply_approved_changes(
     project_root: str,
     review_id: str,
+    files: list[str] | None = None,
     ctx: Context | None = None
 ) -> dict:
     """
     Apply a change set from an improve_project or improve_code
-    review_required result, after the user explicitly approved all
-    proposed files and generated tests.
+    review_required result, after the user explicitly approved it: all
+    proposed files, or with files only those the user chose.
 
     The engine kept the change set under its review_id; only the id is
     passed back. An unknown id or one from another project is refused
@@ -370,6 +379,8 @@ def apply_approved_changes(
     Args:
         project_root: Absolute path to the project directory.
         review_id: review_id from the improve_project or improve_code result.
+        files: The paths from changes that the user approved, when it was
+            not all of them. The others are dropped with this call.
     """
 
     logger.info("Approved project changes tool requested.")
@@ -379,7 +390,7 @@ def apply_approved_changes(
 
     root_path = validate_project_root(project_root)
 
-    return apply_changes(str(root_path), review_id, create_services(root_path))
+    return apply_changes(str(root_path), review_id, create_services(root_path), files)
 
 
 @mcp.tool()
@@ -430,6 +441,28 @@ def restore_backup(
     root_path = validate_project_root(project_root)
 
     return restore_from_backup(str(root_path), backup_id)
+
+
+@mcp.tool()
+@user_errors
+def clean_up_docker(images: list[str] | None = None) -> dict:
+    """
+    List the Docker images Refinery made for test sandboxes, or remove some.
+
+    Call it without images first: that only lists them, with the project,
+    size and age of each. outdated_reason says why no run will use an image
+    again; null means it is still in use. Show the list, ask the user which
+    ones to remove, and call it again with exactly those names after a clear
+    yes. Images not made by Refinery are refused. Refinery builds an image
+    again when a project needs it. No project file is touched.
+
+    Args:
+        images: Names from the list to remove. Leave it out to only list.
+    """
+
+    logger.info("Docker cleanup tool requested.")
+
+    return clean_up_images(Docker(), images)
 
 
 @mcp.tool()

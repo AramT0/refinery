@@ -484,9 +484,20 @@ def test_review_required_for_untested_file(tmp_path):
     assert [change["path"] for change in result["changes"]] == [
         "shop/cart.py", "shop/pricing.py", "shop/report.py"
     ]
-    assert result["changes"][0]["proposed_code"] == CART_FIXED
+    # The conversation gets the changed lines, not the whole files.
+    assert result["changes"][0] == {
+        "path": "shop/cart.py",
+        "diff": (
+            "@@ -1,5 +1,4 @@\n"
+            " from shop.pricing import apply_discount\n"
+            " \n"
+            " def total(prices):\n"
+            "-    count = len(prices)\n"
+            "     return sum(apply_discount(p, 0.1) for p in prices)"
+        )
+    }
     assert result["generated_tests"] == [
-        {"path": "tests_generated/test_shop_report.py", "code": REPORT_TESTS}
+        {"path": "tests_generated/test_shop_report.py", "source": "shop/report.py", "code": REPORT_TESTS}
     ]
     assert result["project_key"] == "shop"
 
@@ -494,7 +505,8 @@ def test_review_required_for_untested_file(tmp_path):
     from services.pending_reviews import load_review
 
     saved = load_review(result["review_id"], project_root)
-    assert saved["changes"] == result["changes"]
+    assert [change["proposed_code"] for change in saved["changes"]] == [CART_FIXED, PRICING_FIXED, REPORT_FIXED]
+    assert all(change["original_hash"] for change in saved["changes"])
     assert saved["generated_tests"] == result["generated_tests"]
     assert saved["project_key"] == "shop"
 
@@ -1235,3 +1247,111 @@ def test_unexpected_error_after_a_change_keeps_its_details_private(tmp_path):
         )
 
     assert "internal detail" not in str(raised.value)
+
+def test_failed_baseline_explains_a_missing_module(tmp_path):
+    output = "E   ModuleNotFoundError: No module named 'yaml'"
+    config = {**CONFIG, "sandbox": {**CONFIG["sandbox"], "language": "python", "notes": ["A note."]}}
+    baseline = {"ok": False, "failed_tests": ["tests/test_cart.py"], "output": output}
+    create_project(tmp_path)
+
+    with (
+        patch("workflows.improve.get_config", return_value=config),
+        patch("workflows.improve.run_project_baseline", return_value=baseline)
+    ):
+        result = improve_project(str(tmp_path), "shop", fake_services())
+
+    assert result["status"] == "baseline_failed"
+    assert "yaml" in result["hint"] and "requirements.txt" in result["hint"]
+    assert result["sandbox_notes"] == ["A note."]
+
+# ---------------------------------------------------------------------
+# Nothing is written without a yes, and the user is asked once
+# ---------------------------------------------------------------------
+
+ASK = {**CONFIG, "review_all_changes": True, "max_attempts": 3}
+
+def test_asking_first_is_the_default():
+    from core.config import get_default_config
+
+    assert get_default_config()["review_all_changes"] is True
+
+def test_refused_fix_is_retried_before_the_user_is_asked(tmp_path):
+    result, mock_llm, _, mock_tests, project_root = run_improve_project(
+        tmp_path,
+        [CART_FIXED, "def broken(\n", PRICING_FIXED],
+        [create_report(TESTED_INITIAL_SCORES)],
+        config=ASK
+    )
+
+    assert result["status"] == "review_required"
+    assert [change["path"] for change in result["changes"]] == ["shop/cart.py", "shop/pricing.py"]
+    assert result["attempts"] == 2
+    # Only the refused file is asked for again, and told why.
+    assert mock_llm.call_count == 3
+    assert "not valid code" in mock_llm.call_args_list[2].args[0]
+    # The user gets all changes at once, so they are tested together.
+    assert set(mock_tests.call_args.args[2]) == {"shop/cart.py", "shop/pricing.py"}
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") == CART
+
+def test_good_fixes_are_offered_when_another_one_never_works(tmp_path):
+    result, mock_llm, _, _, _ = run_improve_project(
+        tmp_path,
+        [CART_FIXED, *["def broken(\n"] * 3],
+        [create_report(TESTED_INITIAL_SCORES)],
+        config=ASK
+    )
+
+    assert result["status"] == "review_required"
+    assert [change["path"] for change in result["changes"]] == ["shop/cart.py"]
+    assert result["attempts"] == 3
+    assert {item["path"] for item in result["rejected_candidates"]} == {"shop/pricing.py"}
+
+def test_waiting_for_a_retry_adds_no_other_files(tmp_path):
+    # Three files fail and two fit into a run: the third waits for the next run.
+    result, mock_llm, _, _, _ = run_improve_project(
+        tmp_path,
+        [CART_FIXED, "def broken(\n", PRICING_FIXED],
+        [create_report(INITIAL_SCORES)],
+        config={**ASK, "max_files_per_run": 2}
+    )
+    files = {file["path"]: file for file in result["files"]}
+
+    assert [change["path"] for change in result["changes"]] == ["shop/cart.py", "shop/pricing.py"]
+    assert mock_llm.call_count == 3
+    assert files["shop/report.py"]["skipped_reason"] == "max_files_per_run"
+
+def test_file_left_unchanged_does_not_delay_the_question(tmp_path):
+    result, mock_llm, _, _, _ = run_improve_project(
+        tmp_path, [CART_FIXED, PRICING], [create_report(TESTED_INITIAL_SCORES)], config=ASK
+    )
+
+    assert result["status"] == "review_required"
+    assert result["attempts"] == 1
+    assert mock_llm.call_count == 2
+
+def test_only_the_chosen_files_are_improved(tmp_path):
+    result, mock_llm, _, _, _ = run_improve_project(
+        tmp_path, [PRICING_FIXED], [create_report(TESTED_INITIAL_SCORES)], only=["shop/pricing.py"], config=ASK
+    )
+
+    assert [change["path"] for change in result["changes"]] == ["shop/pricing.py"]
+    assert mock_llm.call_count == 1
+
+def test_error_during_a_retry_keeps_the_good_fixes(tmp_path):
+    from services.pending_reviews import load_review
+
+    # Docker stops after the first attempt: the finished fix is still offered.
+    with patch("workflows.improve.ImprovementRun.get_feedback", side_effect=[
+        {"shop/cart.py": None, "shop/pricing.py": None}, RuntimeError("Docker is not running.")
+    ]):
+        result, _, _, _, project_root = run_improve_project(
+            tmp_path,
+            [CART_FIXED, "def broken(\n"],
+            [create_report(TESTED_INITIAL_SCORES)],
+            config=ASK
+        )
+
+    assert result["status"] == "review_required"
+    assert result["stopped_early"] == "Docker is not running."
+    assert [change["path"] for change in result["changes"]] == ["shop/cart.py"]
+    assert load_review(result["review_id"], project_root) is not None

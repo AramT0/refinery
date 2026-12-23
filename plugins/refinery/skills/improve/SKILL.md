@@ -1,6 +1,6 @@
 ---
 name: improve
-description: Improve Python, JavaScript and TypeScript code quality using the refinery MCP server, for a single file or a whole project whose files are changed together, and undo applied changes from backups. Use when the user requests code quality improvement, project or directory improvement, automatic issue fixing, SonarQube issue resolution, quality score improvement, or undoing or restoring changes the engine made.
+description: Improve Python, JavaScript and TypeScript code quality using the refinery MCP server, for a single file or a whole project whose files are changed together, and undo applied changes from backups. Use when the user requests code quality improvement, project or directory improvement, fixing one or more issues that an analysis or SonarQube reported (also a single line or a button such as "Fix the blocker"), SonarQube issue resolution, quality score improvement, or undoing or restoring changes the engine made.
 ---
 
 # Code Quality Improvement
@@ -12,14 +12,17 @@ Improve the quality of Python, JavaScript and TypeScript code using the refinery
 - **File mode** improves a single source file of a project with the improve_code tool.
 - **Project mode** improves every failing file of a project with the improve_project tool.
 
-In both modes each fix is made with the files it imports and the files that import it in view, the project's full test suite must pass, and all changes of one attempt are applied together or not at all. Both return the same kind of result and use the same approval tool, apply_approved_changes.
+In both modes each fix is made with the files it imports and the files that import it in view, and the project's full test suite must pass with all changes together. Both return the same kind of result.
+
+The tools prepare and test the changes but write nothing. The user sees what would change, says yes or no, and only then apply_approved_changes writes the files.
 
 ## Rules
 
 - Use the refinery MCP server for code improvement.
 - Only improve Python, JavaScript and TypeScript source files.
 - One run changes either Python files, or JavaScript and TypeScript files. When other_language_files is above zero, say how many files of the other languages were not checked or changed, and that another run can improve them.
-- In file mode, improve only one source file per request.
+- **Never change the user's code without a yes to the changes shown.** Asking for an improvement, or clicking a button that says so, starts the preparation. It is not that yes.
+- Every fix of a reported issue goes through these tools, also a single one-line issue: they test it, back it up and analyze it again. Edit the code by hand only when the user explicitly asks for that, and say that these checks are then missing.
 - Do not modify source code directly.
 - Do not generate replacement source code manually.
 - Do not generate test code manually.
@@ -33,11 +36,19 @@ In both modes each fix is made with the files it imports and the files that impo
 
 - Use project mode when the user asks to improve a project, a repository, a package, a directory or folder, or "all files".
 - Use file mode when the user names or clearly refers to one source file.
-- If the user names several specific files, explain that project mode improves all failing files of the project, and ask whether to continue in project mode.
+- Use project mode with files when the user names several files, or chose some of them.
 - If the request could mean either one file or the whole project, ask the user.
 - Do not run both modes for one request.
 - In project mode, when the project has both Python and JavaScript or TypeScript source files and the request does not say which, ask the user. Do not start two runs for one request.
 - In both modes the engine finds the project's tests itself and generates tests for Python files that no project test imports. JavaScript and TypeScript files without a test are skipped. Do not look for or pass test files.
+
+## Choosing What to Fix
+
+- When the user already said what to fix (the project, a file, some files, an issue), start without another question. Nothing is written before they approve it.
+- When an analysis in this conversation showed the issues and the user only says "fix it" or the like without a clear target, ask once: all failing files, or which ones? Offer all as the first choice. When your offer already named that choice, "fix it" or "yes" means all: say so in one sentence and start.
+- An issue is fixed together with the other issues of its file. When the user names one issue, use file mode for its file and say so in one sentence.
+- Files that already reach the target score are not improved. When the user names an issue in such a file, say that Refinery leaves it alone, and why.
+- The tools always analyze the project again first, so an analysis from before is never used. Do not call analyze_project for it.
 
 ## Source File Resolution (file mode)
 
@@ -111,8 +122,9 @@ In both modes each fix is made with the files it imports and the files that impo
 - Pass the following arguments:
   - project_root: Absolute path of the project root directory.
   - project_key: Validated SonarQube project key.
+  - files: only when the user chose some files: their paths, relative to the project root or absolute, all of one language. Leave it out for every failing file.
   - language: which language to improve; the tool lists the possible values ("javascript_typescript" covers both). Leave it out when the project has only one of them.
-- The engine selects the failing files, finds or generates their tests, and retries on its own. Do not list or pass files.
+- Without files, the engine selects the failing files itself. It finds or generates their tests and retries refused fixes on its own.
 - Do not call analyze_project before improve_project.
 - Call improve_project once per improvement request.
 - Wait for the engine response before taking further action. A project run can take several minutes; the engine reports its progress while it works.
@@ -126,28 +138,31 @@ In both modes each fix is made with the files it imports and the files that impo
 
 - Inspect the returned status, files, rejected_candidates, rollbacks, and backup_paths.
 - Files with changed set to true were written to disk during this run, whatever the final status is.
+- When sandbox_notes is not empty, pass the notes on, for example packages that were left out of the test sandbox.
 - When known_test_failures is not empty, tell the user that these tests already failed on the current code before any change (for example tests that need the installed package), and that changes were only accepted if they added no new failures. List them briefly.
 - Handle known statuses according to the following rules:
 
-#### completed
+#### review_required
 
-- Present the improvement results.
-- Report the results as described in Improvement Results.
-- List the changed files.
-- Do not request approval for changes that have already been applied.
+- This is the normal result: tested changes that wait for the user's yes. Nothing in this change set has been written.
+- review_reason: review_all_changes is the default and needs no explanation. For generated_tests, say that at least one change is only checked by tests that Claude wrote. The key of a language, such as javascript_typescript, means that its changes always need approval.
+- If any file has changed set to true, explain that it was already improved automatically in an earlier attempt, using the project's existing tests, and is not part of this review.
+- Keep the review_id returned by the engine; apply_approved_changes needs it.
+- With stopped_early, the run ended before every refused fix got its retry. Give that reason, and offer the changes that are ready.
+- Follow the User Approval (both modes) section.
 
 #### already_passed
 
 - Inform the user that every file already meets the quality threshold.
 - Do not initiate another improvement attempt.
 
-#### review_required
+#### completed
 
-- Inform the user that explicit approval is required: review_reason says why. generated_tests: at least one proposed change relies on tests that the engine generated. The key of a language, such as javascript_typescript: its changes always need approval, also when the project's tests pass. review_all_changes: the setting asks to review every change.
-- Explain that the proposed changes in this change set have not been applied.
-- If any file has changed set to true, explain that those files were already improved automatically in an earlier attempt, using the project's existing tests, and are not part of this review.
-- Keep the review_id returned by the engine; it is all apply_approved_changes needs.
-- Follow the User Approval (both modes) section.
+- Only when the user turned review_all_changes off: the changes were written without asking.
+- Present the improvement results.
+- Report the results as described in Improvement Results.
+- List the changed files.
+- Do not request approval for changes that have already been applied.
 
 #### max_attempts_reached
 
@@ -180,6 +195,7 @@ In both modes each fix is made with the files it imports and the files that impo
 - Inform the user that the project's tests fail on the current code, so the operation was stopped before any change.
 - Do not bypass the failed tests.
 - Present failed_tests and the end of test_output, so the user can see why the tests fail.
+- When hint is not null, present it: it says which packages the test sandbox misses and what to do.
 
 #### Rejected candidates and rollbacks
 
@@ -209,22 +225,22 @@ In both modes each fix is made with the files it imports and the files that impo
 #### Review Requirements
 
 - Request approval only when improve_project or improve_code returns review_required.
-- For each entry in changes, present the file path and the proposed change. Read the current file and show the change as a diff; show the complete proposed code when the user asks for it.
+- For each entry in changes, name the file, say in one sentence what changes and which issues that fixes, and show its diff in a diff code block. A leading "-" is a removed line and "+" an added one.
+- Say that the project's tests pass with these changes, and which files no change is proposed for and why (rejected_candidates, skipped_reason).
 - For each entry in generated_tests, present the test file path and the complete test code. Do not replace the test code with a summary, even when it is long; a short summary may be added before the code.
 - Look for a proposed change that only writes suspicious behavior in another form, for example a compare function that sorts numbers as text. The issue would disappear while the bug stays. Point it out and advise against approving it.
 - Explain which proposed files are covered by existing tests and which rely on generated tests, using the test_origin of each file.
 - Explain that the generated tests do not guarantee complete behavioral coverage.
 - Explain that generated tests are used to check the changes. They are saved into the project only when the user's save_generated_tests setting is on; the apply result then lists them in saved_tests.
-- Explain that the changes are applied all together or not at all, and that the engine validates them again before applying.
-- Ask the user to explicitly approve the whole change set, including the generated tests.
+- End with one question: apply all changes, only some files, or none? Say that a backup is made first, that everything is checked again before it is written, and that it is undone when the result is worse.
 - Wait for the user's response.
 
 #### Approval Decision
 
-- Accept approval only when the user's response clearly authorizes applying the whole displayed change set.
+- Accept approval only when the user's response clearly says which of the shown changes to apply: all, or some files.
 - Do not interpret silence, ambiguous responses, or unrelated messages as approval.
 - Do not treat the initial improvement request as approval of a generated change set.
-- If the user approves only some files, explain that the change set can only be applied as a whole, and do not call apply_approved_changes with a partial set.
+- If the user approves only some files, pass these in files. The other changes are dropped; a new run can propose them again.
 - If the user rejects the change set, do not call apply_approved_changes.
 - If the user requests changes to the proposal, do not modify it manually. A new proposal requires a new improvement run, a new review, and new approval.
 - Approval applies only to the specific change set presented to the user.
@@ -234,7 +250,8 @@ In both modes each fix is made with the files it imports and the files that impo
 - After explicit user approval, call apply_approved_changes once with:
   - project_root: the same project root as in the improvement call
   - review_id: the review_id returned by improve_project or improve_code
-- The engine kept the change set under its review_id. Do not pass changes, tests or any other value back.
+  - files: only when the user approved some of the files: their paths as in changes
+- The engine kept the change set under its review_id. Do not pass code, tests or any other value back.
 - If review_id is missing, do not call apply_approved_changes, and inform the user that the change set cannot be applied.
 - Wait for the engine response.
 - Do not apply the approved changes manually.
@@ -252,7 +269,7 @@ In both modes each fix is made with the files it imports and the files that impo
 - On review_mismatch: explain that the engine has no pending change set with this review_id for this project (it was already applied, or belongs to another project), so nothing was written. A new improvement run and a new review are needed.
 - On invalid_payload: explain that the project changed so that the change set can no longer be checked, give the reason, and confirm nothing was written.
 - On invalid_tests or baseline_failed: explain that the generated tests are no longer valid or no longer pass on the current code, and confirm nothing was written.
-- On invalid_proposal or candidate_failed: explain that the change set no longer passes the engine's checks, give the reason, and confirm nothing was written.
+- On invalid_proposal or candidate_failed: explain that the change set no longer passes the engine's checks, give the reason, and confirm nothing was written. When the user had approved only some files, say that these may depend on the others: the review is still open, so all of it can be approved instead.
 - In every case except completed, the project files were not changed by this call.
 - If a new improvement is requested, run the same tool again and repeat the review process.
 
@@ -296,6 +313,16 @@ Issues that need the user's decision:
 - If the restore fails because the backup set is damaged, say that nothing was changed and show the reason.
 - Do not restore files manually, and do not restore more than one backup per confirmation.
 - If no backups are listed, tell the user. Suggest git (for example git diff and git checkout) when the project is a git repository.
+
+## Cleaning Up Docker
+
+- Use this section when the user asks to clean up Refinery's Docker images, or agrees after a note in sandbox_notes or check_setup mentioned outdated ones.
+- When a note mentions outdated images, tell the user in one sentence at the end of the results and offer to clean them up. Do not start it yourself.
+- Call clean_up_docker without images to get the list. It removes nothing.
+- Show the images with project, size, age and outdated_reason, the outdated ones first. The sizes are upper limits, because images share parts.
+- Ask which ones to remove: usually all outdated ones. An image without outdated_reason is still in use; removing it only makes the next run of its project slower.
+- After a clear yes, call clean_up_docker with exactly the names the user agreed to. Report what was removed, and what was not (not_removed) with the reason.
+- Never remove Docker images, containers or volumes with other commands.
 
 ## Setup Problems
 
@@ -348,8 +375,8 @@ Issues that need the user's decision:
 2. Determine and validate the project key.
 3. Call the improve_project MCP tool.
 4. Evaluate the engine response.
-5. If review is required, present every proposed change and every generated test.
-6. Wait for explicit user approval of the whole change set.
+5. Show every proposed change and every generated test, and ask whether to apply them.
+6. Wait for the user's answer: all, some files, or none.
 7. Call apply_approved_changes only after explicit approval.
 8. Evaluate the approval response when applicable.
 9. Present the final results to the user.

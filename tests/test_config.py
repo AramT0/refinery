@@ -20,7 +20,7 @@ def test_default_config_without_overrides(tmp_path):
     config = get_config(tmp_path)
 
     assert config["threshold"] == 96
-    assert config["sandbox"]["image"] == "python-test-sandbox"
+    assert config["sandbox"]["image"] is None
 
 def test_user_config_overrides_defaults(data_dir):
     write_json(data_dir / "config.json", {"threshold": 90, "sandbox": {"memory": "512m"}})
@@ -30,7 +30,7 @@ def test_user_config_overrides_defaults(data_dir):
     assert config["threshold"] == 90
     # Nested settings are merged, not replaced.
     assert config["sandbox"]["memory"] == "512m"
-    assert config["sandbox"]["image"] == "python-test-sandbox"
+    assert config["sandbox"]["image"] is None
 
 def test_project_settings_applied(tmp_path):
     write_json(tmp_path / ".refinery.json", {"threshold": 80, "severity_weights": {"LOW": 0}})
@@ -51,7 +51,7 @@ def test_project_cannot_change_how_code_runs(tmp_path):
 
     config = get_config(tmp_path)
 
-    assert config["sandbox"]["image"] == "python-test-sandbox"
+    assert config["sandbox"]["image"] is None
     assert config["llm_timeout"] == 120
     assert config["install_project_dependencies"] is True
 
@@ -329,7 +329,7 @@ def test_old_test_timeout_setting_still_loads(tmp_path, caplog):
 
     config = get_config(tmp_path)
 
-    assert config["project_test_timeout"] == 120
+    assert config["project_test_timeout"] == 300
     assert "Project setting ignored, not allowed: test_timeout" in caplog.text
 
 def test_server_starts_with_invalid_plugin_settings(monkeypatch, caplog):
@@ -363,15 +363,16 @@ def test_misspelled_user_setting_is_reported(data_dir, settings, message):
 def test_old_setting_in_the_users_file_still_loads(data_dir, caplog):
     write_json(data_dir / "config.json", {"test_timeout": 5})
 
-    assert get_config()["project_test_timeout"] == 120
+    assert get_config()["project_test_timeout"] == 300
     assert "test_timeout is no longer used" in caplog.text
 
 @pytest.mark.parametrize("settings, message", [
-    ({"sandbox": {"memory": 512}}, 'sandbox.memory must be text in quotes, such as "256m", not 512.'),
-    ({"sandbox": {"cpus": 1}}, 'sandbox.cpus must be text in quotes, such as "0.5", not 1.'),
+    ({"sandbox": {"memory": 512}}, 'sandbox.memory must be text in quotes, such as "1g", not 512.'),
+    ({"sandbox": {"cpus": 1}}, 'sandbox.cpus must be text in quotes, such as "2", not 1.'),
     ({"sandbox": {"cleanup_timeout": "10"}}, "sandbox.cleanup_timeout must be a whole number above 0, not '10'."),
     ({"sandbox": {"pids_limit": 0}}, "sandbox.pids_limit must be a whole number above 0, not 0."),
     ({"sandbox": {"pids_limit": True}}, "sandbox.pids_limit must be a whole number above 0, not True."),
+    ({"sandbox": {"image": 5}}, "sandbox.image must be text in quotes, or null, not 5."),
     ({"sandbox": {"node": {"memory": 2}}}, 'sandbox.node.memory must be text in quotes, such as "2g", not 2.'),
     ({"sandbox": "large"}, "sandbox must be a group of settings in { }, not 'large'."),
     ({"sandbox": {"node": None}}, "sandbox.node must be a group of settings in { }, not None."),

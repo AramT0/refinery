@@ -98,6 +98,11 @@ class TestRunner(ABC):
         for a run that did not happen.
         """
 
+    def explain_failure(self, project_root, output):
+        """What the user can do about a failed run on the original code, or None. output: the end of its output."""
+
+        return None
+
 class TestWriter(ABC):
     """Lets Claude write tests for a file that has none."""
 

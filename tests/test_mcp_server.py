@@ -203,7 +203,8 @@ def test_improve_project_tool(tmp_path):
         str(tmp_path.resolve()),
         "mcp-project-improvement",
         ANY,
-        language=None
+        only=None,
+            language=None
     )
 
 def test_apply_approved_changes_tool(tmp_path):
@@ -216,7 +217,7 @@ def test_apply_approved_changes_tool(tmp_path):
         result = apply_approved_changes(project_root=str(tmp_path.resolve()), review_id="rid")
 
     assert result == {"status": "completed"}
-    mock_apply.assert_called_once_with(str(tmp_path.resolve()), "rid", ANY)
+    mock_apply.assert_called_once_with(str(tmp_path.resolve()), "rid", ANY, None)
 
 def test_apply_approved_changes_relative_root():
     from mcp_server import apply_approved_changes
@@ -340,3 +341,29 @@ def test_cancelled_call_stops_before_it_changes_files(tmp_path):
         anyio.run(call_and_cancel)
 
     assert source_file.read_text(encoding="utf-8") == "original"
+
+def test_improve_project_with_chosen_files(tmp_path):
+    from mcp_server import improve_project
+
+    for name in ("a.py", "b.py"):
+        (tmp_path / name).write_text("x = 1\n", encoding="utf-8")
+
+    def improve(files):
+        with (
+            patch("mcp_server.create_services", return_value=SERVICES),
+            patch("mcp_server.run_project_improvement", return_value={}) as run
+        ):
+            improve_project(project_root=str(tmp_path), project_key="shop", files=files)
+
+        return run.call_args.kwargs["only"]
+
+    # As the user or a report names them: relative or absolute, once each.
+    assert improve(["b.py", str(tmp_path / "a.py"), "b.py"]) == ["b.py", "a.py"]
+    assert improve(None) is None
+
+    with pytest.raises(ToolError, match="No files"):
+        improve([])
+    with pytest.raises(ToolError, match="outside the project"):
+        improve(["../other.py"])
+    with pytest.raises(ToolError, match="not found"):
+        improve(["c.py"])

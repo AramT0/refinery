@@ -18,7 +18,7 @@ Analyze Python, JavaScript and TypeScript code using the refinery MCP server and
 - Do not perform static analysis manually.
 - Do not modify the source code, and do not write or change tests.
 - The only files this skill may create or change are those of the Test Coverage section: the coverage data and XML file, the coverage_report setting, and the list of approved projects.
-- Do not call improve_code or improve_project.
+- This skill never fixes anything. When the user wants a fix, see Next Step.
 - Only analyze Python, JavaScript and TypeScript code.
 
 ## Mode Selection
@@ -226,7 +226,16 @@ Present a detailed report, not a verdict. Do not say that the project or a file 
 6. **Whole project** (in file mode: whole file), at the bottom: the three ratings, the score out of 100, the status, and the issues per severity.
 7. **Report file:** a link to readable_report_path, which holds the full report and shows how the score was calculated.
 
+8. **Next step:** see below.
+
 - Keep the output readable for large projects: when more than 20 issues are open, show every BLOCKER and HIGH issue in detail, count the others per file, and point to the report file. Count the clean files instead of listing them: files leaves out those without issues, and clean_files_left_out says how many. When the user asks about one of them, read it from the report at report_path.
 - Null values are unknown, not zero. Leave them out or say that they are unknown.
+
+### Next Step
+
+- When files are below the target score, end with one offer: let Refinery prepare the fixes. Say that it tests them and changes nothing before the user has seen and approved them. Name the choice: all failing files, or only some.
+- Many users only want the report. Offer once, and do not repeat it.
+- When everything is clean, say so and offer nothing.
+- When the user then wants something fixed, use the improve skill, whatever words they use and however small it is: "fix the issues", "fix the blocker", "fix cart.py line 17", or a button with such a text. Never edit the code yourself for it: a direct edit is not tested in the sandbox, not backed up and not analyzed again. The only exception is a user who explicitly asks for a change by hand.
 
 Respond in the user's language.

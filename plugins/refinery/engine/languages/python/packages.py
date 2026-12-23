@@ -1,10 +1,8 @@
 """
 The sandbox image of a Python project.
 
-The base image only has pytest. When a project declares dependencies,
-an image with them installed is built on top of the base image.
-
-Dependencies are read from:
+It has the Python version the project asks for, pytest and the project's
+dependencies, which are read from:
 - requirements files at the project root (requirements.txt,
   requirements-dev.txt, requirements-test.txt, dev-requirements.txt,
   test-requirements.txt), following "-r other.txt" inside the project
@@ -12,8 +10,8 @@ Dependencies are read from:
   [project.optional-dependencies] and [dependency-groups]
 
 Other lists, such as Poetry's or those in setup.py, are not read; a project
-that has only one of those is told to write a requirements.txt (see
-find_unread_list).
+that has only one of those is told so when its tests miss a module (see
+explain_missing_modules).
 
 Options such as --index-url, editable installs and local paths are not
 used, so packages only come from the default package index.
@@ -27,9 +25,8 @@ import posixpath
 import re
 import tomllib
 from pathlib import Path
-from core.config import ENGINE_ROOT, SetupError
 from services.file_manager import resolve_project_path
-from services.sandbox import get_dependency_image_tag
+from services.project_image import DEFAULT_BUILD_TIMEOUT, ImageRecipe, ensure_project_image
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +40,18 @@ REQUIREMENTS_FILES = [
 
 TEST_GROUPS = {"test", "tests", "testing", "dev"}
 
-BASE_DOCKERFILE = ENGINE_ROOT / "Dockerfile.test"
+PYTHON_IMAGE = "refinery-python-sandbox"
+# In settings files of older versions: the name of the image they built.
+OLD_DEFAULT_IMAGE = "python-test-sandbox"
+
+# The minor versions of Python 3 to choose from, the usual one first. A newer
+# one is better than an older one when the project does not run on it.
+PYTHON_VERSIONS = (12, 13, 14, 15, 11, 10, 9)
+VERSION_RULE = re.compile(r"(\^|~=|==|!=|<=|>=|<|>|~)?\s*(\d+(?:\.\d+)*)(\.\*)?")
+
+# The sandbox runs Linux. pip finds no version of these for it.
+WINDOWS_PACKAGES = {"pywin32", "pypiwin32", "pywinpty", "windows-curses", "wmi"}
+MISSING_MODULE = re.compile(r"No module named '(\w+)")
 
 # A requirement starts with a distribution name: letters, digits, ".", "_", "-",
 # then optional extras, then a version specifier or marker. Possessive
@@ -193,14 +201,18 @@ def has_poetry_packages(pyproject):
 
     return bool(names - {"python"})
 
-def has_setup_cfg_packages(path):
+def read_setup_cfg(path):
     parser = configparser.ConfigParser(interpolation=None)
 
     try:
         parser.read(path, encoding="utf-8")
-    except (configparser.Error, UnicodeDecodeError):
-        return False
+    except (configparser.Error, UnicodeDecodeError) as error:
+        logger.debug("setup.cfg could not be read: %s", error)
 
+    return parser
+
+def has_setup_cfg_packages(path):
+    parser = read_setup_cfg(path)
     extras = parser["options.extras_require"] if parser.has_section("options.extras_require") else {}
 
     return any(
@@ -290,77 +302,130 @@ def collect_project_requirements(project_root):
     pyproject = read_pyproject(project_root)
     requirements += read_pyproject_requirements(pyproject)
 
-    # Without its packages the tests would fail with "No module named ...",
-    # which does not say what is wrong.
     unread = find_unread_list(project_root, pyproject)
 
-    if unread and requirements:
-        logger.warning("Packages listed in %s are not installed; the other lists are used.", unread)
-    elif unread:
-        raise SetupError(
-            f"The project lists its packages in {unread}, which Refinery cannot read. Write them to a requirements.txt "
-            "in the project's folder, for example with 'pip freeze > requirements.txt' in the project's own Python "
-            "environment ('poetry export --with dev -o requirements.txt' for Poetry), or set "
-            "install_project_dependencies to false in your config.json if the tests do not need them."
-        )
+    if unread:
+        logger.warning("Packages listed in %s are not installed in the sandbox.", unread)
 
     return sorted(set(requirements))
 
-def ensure_base_image(sandbox_config, containers):
-    containers.check_available()
+def fits_version(minor, rule):
+    """Whether Python 3.<minor> fits one rule such as ">=3.10"; only the first two numbers are compared."""
 
-    image = sandbox_config["image"]
+    match = VERSION_RULE.fullmatch(rule)
 
-    if containers.image_exists(image):
-        return
+    if match is None:
+        raise ValueError(f"not a version rule: {rule}")
 
-    logger.info("Sandbox image %s not found. Building it.", image)
+    operator = match[1] or "=="
+    version = tuple(int(part) for part in match[2].split("."))
+    limit = (*version, 0)[:2]
+    python = (3, minor)
+    same = python[0] == version[0] if len(version) == 1 else python == limit
+    has_patch = len(version) > 2
 
-    containers.build_image(
-        image,
-        BASE_DOCKERFILE.read_text(encoding="utf-8"),
-        {},
-        sandbox_config.get("build_timeout", 900)
+    if operator in ("==", "~"):
+        return same
+    if operator == "!=":
+        return (has_patch and not match[3]) or not same
+    if operator in ("^", "~="):
+        return same if operator == "~=" and has_patch else python >= limit and python[0] == version[0]
+    if operator == ">=" or (operator == ">" and has_patch):
+        return python >= limit
+    if operator == "<=" or (operator == "<" and any(version[2:])):
+        return python <= limit
+
+    return python > limit if operator == ">" else python < limit
+
+def choose_python_version(project_root):
+    """The Python version of the sandbox, e.g. "3.12", from what the project says it needs."""
+
+    pyproject = read_pyproject(project_root)
+    poetry = get_table(get_table(pyproject, "tool"), "poetry")
+    requires = (
+        get_table(pyproject, "project").get("requires-python")
+        or get_table(poetry, "dependencies").get("python")
+        or read_setup_cfg(Path(project_root) / "setup.cfg").get("options", "python_requires", fallback="")
+    )
+
+    try:
+        rules = [rule.strip() for rule in requires.split(",") if rule.strip()]
+        fitting = [minor for minor in PYTHON_VERSIONS if all(fits_version(minor, rule) for rule in rules)]
+    except (AttributeError, ValueError) as error:
+        logger.warning("The project's Python version could not be read: %s", error)
+        fitting = []
+
+    return f"3.{(fitting or PYTHON_VERSIONS)[0]}"
+
+def is_windows_package(requirement):
+    name = re.match(r"[A-Za-z0-9._-]+", requirement)[0]
+
+    return re.sub(r"[-_.]+", "-", name).lower() in WINDOWS_PACKAGES
+
+def create_image_steps(has_requirements):
+    packages = "pytest -r /tmp/requirements.txt && rm /tmp/requirements.txt" if has_requirements else "pytest"
+
+    return (
+        "USER root\n"
+        + ("COPY requirements.txt /tmp/requirements.txt\n" if has_requirements else "")
+        + f"RUN pip install --no-cache-dir {packages}\n"
+        "WORKDIR /app\n"
+        "USER 10001:10001\n"
     )
 
 def prepare_python_sandbox(project_root, config, containers):
     """
-    Makes sure the sandbox image exists and returns a copy of config
-    whose sandbox image has the project's dependencies installed.
+    Makes sure the project's sandbox image exists and returns a copy of
+    config that names it. notes: what the user should know about it.
     """
 
     sandbox_config = dict(config["sandbox"])
+    base_image = sandbox_config.get("image")
+    requirements = []
+    notes = []
 
-    ensure_base_image(sandbox_config, containers)
+    if base_image in (None, OLD_DEFAULT_IMAGE):
+        base_image = f"python:{choose_python_version(project_root)}-slim"
 
-    if not config.get("install_project_dependencies", True):
-        return config
+    if config.get("install_project_dependencies", True):
+        requirements = collect_project_requirements(project_root)
+        left_out = [requirement for requirement in requirements if is_windows_package(requirement)]
+        requirements = [requirement for requirement in requirements if requirement not in left_out]
 
-    requirements = collect_project_requirements(project_root)
+        if left_out:
+            notes.append(
+                f"Left out of the test sandbox, because they only exist for Windows: {', '.join(left_out)}."
+            )
 
-    if not requirements:
-        return config
+    files = {"requirements.txt": "\n".join(requirements) + "\n"} if requirements else {}
+    image, image_notes = ensure_project_image(
+        project_root,
+        ImageRecipe(PYTHON_IMAGE, base_image, create_image_steps(bool(files)), files),
+        sandbox_config.get("build_timeout", DEFAULT_BUILD_TIMEOUT),
+        containers
+    )
 
-    tag = get_dependency_image_tag(sandbox_config["image"], requirements)
+    return {**config, "sandbox": {**sandbox_config, "image": image, "notes": notes + image_notes}}
 
-    if not containers.image_exists(tag):
-        logger.info("Installing %s project dependencies into the sandbox.", len(requirements))
+def explain_missing_modules(project_root, output):
+    """What to do about modules that the tests did not find, or None. output: of a failed test run."""
 
-        dockerfile = (
-            f"FROM {sandbox_config['image']}\n"
-            "USER root\n"
-            "COPY requirements.txt /tmp/requirements.txt\n"
-            "RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt\n"
-            "USER 10001:10001\n"
-        )
+    root = Path(project_root)
 
-        containers.build_image(
-            tag,
-            dockerfile,
-            {"requirements.txt": "\n".join(requirements) + "\n"},
-            sandbox_config.get("build_timeout", 900)
-        )
+    def is_own(name):
+        return any(path.exists() for folder in (root, root / "src") for path in (folder / name, folder / f"{name}.py"))
 
-    sandbox_config["image"] = tag
+    missing = sorted({name for name in MISSING_MODULE.findall(output) if not is_own(name)})
 
-    return {**config, "sandbox": sandbox_config}
+    if not missing:
+        return None
+
+    unread = find_unread_list(project_root, read_pyproject(project_root))
+    reason = f" The project lists its packages in {unread}, which Refinery cannot read." if unread else ""
+
+    return (
+        f"The tests need {', '.join(missing)}, which the test sandbox does not have.{reason} Add the packages to a "
+        "requirements.txt in the project's folder. List only those the project uses itself: a full 'pip freeze' "
+        "from Windows can hold packages that do not exist for Linux, which the sandbox runs. Tests that need "
+        "Windows itself cannot run there."
+    )

@@ -162,3 +162,9 @@ def test_missing_ratings_do_not_make_the_engine_unready(monkeypatch):
 
     assert result["ready"] is True
     assert [(item["name"], item["optional"]) for item in failed] == [("SonarQube ratings", True)]
+
+def test_docker_check_mentions_outdated_images(monkeypatch):
+    monkeypatch.setattr("workflows.setup_check.ensure_docker", lambda: None)
+    monkeypatch.setattr("workflows.setup_check.describe_outdated_images", lambda containers: "3 outdated images.")
+
+    assert setup_check.check_docker().endswith("improvement run. 3 outdated images.")

@@ -6,7 +6,7 @@ import re
 import uuid
 from pathlib import Path
 from languages.base import TestRunner
-from languages.python.packages import prepare_python_sandbox
+from languages.python.packages import explain_missing_modules, prepare_python_sandbox
 from services.sandbox import (
     GENERATED_TESTS_DIR,
     TestRun,
@@ -266,6 +266,9 @@ def collect_test_files(project_root, project_files, test_timeout, sandbox_config
 class PytestRunner(TestRunner):
     def prepare(self, project_root, config, containers):
         return prepare_python_sandbox(project_root, config, containers)
+
+    def explain_failure(self, project_root, output):
+        return explain_missing_modules(project_root, output)
 
     def run(
         self, project_root, project_files, overrides, test_timeout, sandbox_config, known_failures, containers

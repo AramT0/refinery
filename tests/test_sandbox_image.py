@@ -1,15 +1,21 @@
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 import pytest
 from core.config import SetupError
-from languages.python.packages import clean_requirement, collect_project_requirements
+from languages.python.packages import (
+    choose_python_version,
+    clean_requirement,
+    collect_project_requirements,
+    explain_missing_modules
+)
 from project.test_runs import prepare_sandbox
 from services.docker import Docker
-from services.sandbox import get_dependency_image_tag
+from services import project_image
 
 CONFIG = {
     "target": "python",
     "install_project_dependencies": True,
-    "sandbox": {"image": "python-test-sandbox", "build_timeout": 60}
+    "sandbox": {"image": None, "build_timeout": 60}
 }
 
 def write(root, relative_path, content):
@@ -70,99 +76,188 @@ def test_invalid_pyproject_ignored(tmp_path):
 
     assert collect_project_requirements(tmp_path) == []
 
-def test_image_tag_depends_on_requirements():
-    first = get_dependency_image_tag("python-test-sandbox", ["requests"])
-    second = get_dependency_image_tag("python-test-sandbox", ["requests==2.31"])
+class FakeDocker:
+    """Docker's images: name → labels. offline: nothing can be pulled or built."""
 
-    assert first.startswith("python-test-sandbox-deps:")
-    assert first != second
-    assert first == get_dependency_image_tag("python-test-sandbox", ["requests"])
+    def __init__(self, offline=False):
+        self.images = {}
+        self.builds = []
+        self.pulled = []
+        self.offline = offline
+        self.outdated = ""
 
-def docker(existing_images, build_returncode=0):
-    """Fake docker: 'image inspect' succeeds for existing_images, 'build' records the call."""
-    builds = []
-
-    def run(command, **kwargs):
-        if command[:2] == ["docker", "version"]:
-            return MagicMock(returncode=0, stdout="27.0.0", stderr="")
+    def __call__(self, command, **kwargs):
+        answer = MagicMock(returncode=0, stdout="", stderr="")
 
         if command[:3] == ["docker", "image", "inspect"]:
-            return MagicMock(returncode=0 if command[3] in existing_images else 1)
-
-        if command[:2] == ["docker", "build"]:
-            context = command[-1]
-            from pathlib import Path
-            builds.append({
-                "tag": command[command.index("-t") + 1],
-                "dockerfile": (Path(context) / "Dockerfile").read_text(encoding="utf-8"),
-                "requirements": (Path(context) / "requirements.txt").read_text(encoding="utf-8")
-                if (Path(context) / "requirements.txt").exists() else None
+            answer.returncode = 0 if command[3] in self.images else 1
+        elif command[:2] == ["docker", "pull"]:
+            self.pulled.append(command[-1])
+            answer.returncode = int(self.offline)
+        elif command[:3] == ["docker", "images", "--quiet"]:
+            answer.stdout = self.outdated
+        elif command[:2] == ["docker", "images"]:
+            wanted = {value.removeprefix("label=") for value in command if value.startswith("label=")}
+            answer.stdout = "\n".join(name for name, labels in self.images.items() if wanted <= labels)
+        elif command[:2] == ["docker", "rmi"]:
+            self.images.pop(command[-1])
+        elif command[:2] == ["docker", "build"]:
+            context = Path(command[-1])
+            tag = command[command.index("-t") + 1]
+            requirements = context / "requirements.txt"
+            self.builds.append({
+                "tag": tag,
+                "dockerfile": (context / "Dockerfile").read_text(encoding="utf-8"),
+                "requirements": requirements.read_text(encoding="utf-8") if requirements.exists() else None
             })
-            return MagicMock(returncode=build_returncode, stdout="pip output", stderr="error: no such package")
 
-        raise AssertionError(command)
+            if self.offline:
+                answer.returncode, answer.stdout, answer.stderr = 1, "pip output", "error: no such package"
+            else:
+                self.images[tag] = {command[i + 1] for i, part in enumerate(command) if part == "--label"}
+        else:
+            assert command[:2] == ["docker", "version"], command
 
-    return run, builds
+        return answer
 
-def test_no_requirements_uses_base_image(tmp_path):
-    run, builds = docker({"python-test-sandbox"})
+@pytest.fixture
+def docker():
+    fake = FakeDocker()
 
-    with patch("services.docker.subprocess.run", side_effect=run):
-        config = prepare_sandbox(tmp_path, CONFIG, Docker())
+    with patch("services.docker.subprocess.run", side_effect=lambda command, **kwargs: fake(command, **kwargs)):
+        yield fake
 
-    assert config["sandbox"]["image"] == "python-test-sandbox"
-    assert builds == []
+def prepare(root, **config):
+    return prepare_sandbox(root, {**CONFIG, **config}, Docker())["sandbox"]
 
-def test_missing_base_image_built(tmp_path):
-    run, builds = docker(set())
-
-    with patch("services.docker.subprocess.run", side_effect=run):
-        prepare_sandbox(tmp_path, CONFIG, Docker())
-
-    assert builds[0]["tag"] == "python-test-sandbox"
-    assert "pytest" in builds[0]["dockerfile"]
-
-def test_dependency_image_built_once(tmp_path):
+def test_image_of_a_project(tmp_path, docker):
     write(tmp_path, "requirements.txt", "requests==2.31\n")
-    run, builds = docker({"python-test-sandbox"})
+    sandbox = prepare(tmp_path)
+    [build] = docker.builds
 
-    with patch("services.docker.subprocess.run", side_effect=run):
-        config = prepare_sandbox(tmp_path, CONFIG, Docker())
+    assert sandbox["image"] == build["tag"]
+    assert build["tag"].startswith("refinery-python-sandbox:")
+    assert build["requirements"] == "requests==2.31\n"
+    assert build["dockerfile"].startswith("FROM python:3.12-slim\n")
+    assert "pytest" in build["dockerfile"]
+    assert build["dockerfile"].rstrip().endswith("USER 10001:10001")
+    assert docker.pulled == ["python:3.12-slim"]
+    # The caller's config is not changed, and the next run builds nothing.
+    assert CONFIG["sandbox"]["image"] is None
+    assert prepare(tmp_path)["image"] == build["tag"]
+    assert len(docker.builds) == 1
 
-    tag = config["sandbox"]["image"]
-    assert tag.startswith("python-test-sandbox-deps:")
-    assert builds[0]["requirements"] == "requests==2.31\n"
-    assert "FROM python-test-sandbox" in builds[0]["dockerfile"]
-    assert builds[0]["dockerfile"].rstrip().endswith("USER 10001:10001")
-    # The caller's config is not changed.
-    assert CONFIG["sandbox"]["image"] == "python-test-sandbox"
+def test_claude_hears_about_outdated_images_only_after_a_build(tmp_path, docker, monkeypatch):
+    notice = "2 outdated Docker images of Refinery."
+    monkeypatch.setattr("services.project_image.describe_outdated_images", lambda containers: notice)
 
-    run, builds = docker({"python-test-sandbox", tag})
+    assert prepare(tmp_path)["notes"] == [notice]
+    # Once per project and version is enough.
+    assert prepare(tmp_path)["notes"] == []
 
-    with patch("services.docker.subprocess.run", side_effect=run):
-        assert prepare_sandbox(tmp_path, CONFIG, Docker())["sandbox"]["image"] == tag
+def test_new_packages_replace_the_projects_old_image(tmp_path, docker):
+    write(tmp_path / "a", "requirements.txt", "requests\n")
+    write(tmp_path / "b", "requirements.txt", "requests\n")
+    first, other = prepare(tmp_path / "a")["image"], prepare(tmp_path / "b")["image"]
+    write(tmp_path / "a", "requirements.txt", "attrs\n")
+    second = prepare(tmp_path / "a")["image"]
 
-    assert builds == []
+    # The same packages in another project are that project's image.
+    assert first != other
+    assert set(docker.images) == {second, other}
 
-def test_dependency_install_can_be_turned_off(tmp_path):
+def test_every_release_builds_a_fresh_image(tmp_path, docker, monkeypatch):
+    first = prepare(tmp_path)["image"]
+    monkeypatch.setattr(project_image, "get_engine_version", lambda: "99.0.0")
+    second = prepare(tmp_path)["image"]
+
+    assert first != second
+    assert set(docker.images) == {second}
+    # Before the packages: Docker would else take them from its cache.
+    assert docker.builds[1]["dockerfile"].index("ARG REFINERY_VERSION=99.0.0") < docker.builds[1]["dockerfile"].index("RUN pip")
+    assert docker.pulled == ["python:3.12-slim"] * 2
+
+def test_old_image_is_used_when_a_new_one_cannot_be_built(tmp_path, docker, monkeypatch):
+    first = prepare(tmp_path)["image"]
+    monkeypatch.setattr(project_image, "get_engine_version", lambda: "99.0.0")
+    docker.offline = True
+    sandbox = prepare(tmp_path)
+
+    assert sandbox["image"] == first
+    assert "could not be rebuilt" in sandbox["notes"][0]
+
+    # With other packages, the old image would test something else.
+    write(tmp_path, "requirements.txt", "attrs\n")
+
+    with pytest.raises(SetupError, match="no such package"):
+        prepare(tmp_path)
+
+@pytest.mark.parametrize("image, base", [
+    ("python:3.14-slim", "python:3.14-slim"),
+    # The default name of older versions in a settings file.
+    ("python-test-sandbox", "python:3.12-slim"),
+])
+def test_image_setting_is_only_the_base(tmp_path, docker, image, base):
+    sandbox = prepare(tmp_path, sandbox={"image": image})
+
+    assert docker.builds[0]["dockerfile"].startswith(f"FROM {base}\n")
+    assert sandbox["image"].startswith("refinery-python-sandbox:")
+    assert image not in docker.images
+
+def test_dependency_install_can_be_turned_off(tmp_path, docker):
     write(tmp_path, "requirements.txt", "requests\n")
-    run, builds = docker({"python-test-sandbox"})
+    prepare(tmp_path, install_project_dependencies=False)
 
-    with patch("services.docker.subprocess.run", side_effect=run):
-        config = prepare_sandbox(tmp_path, {**CONFIG, "install_project_dependencies": False}, Docker())
+    assert docker.builds[0]["requirements"] is None
+    assert "pytest" in docker.builds[0]["dockerfile"]
 
-    assert config["sandbox"]["image"] == "python-test-sandbox"
-    assert builds == []
+def test_failed_build_explains_error(tmp_path, docker):
+    docker.offline = True
 
-def test_failed_build_explains_error(tmp_path):
-    write(tmp_path, "requirements.txt", "no-such-package\n")
-    run, _ = docker({"python-test-sandbox"}, build_returncode=1)
+    with pytest.raises(SetupError, match="no such package"):
+        prepare(tmp_path)
 
-    with (
-        patch("services.docker.subprocess.run", side_effect=run),
-        pytest.raises(SetupError, match="no such package")
-    ):
-        prepare_sandbox(tmp_path, CONFIG, Docker())
+@pytest.mark.parametrize("requires, version", [
+    (">=3.13", "3.13"), (">=3.8", "3.12"), (">=3.12.4", "3.12"), ("", "3.12"), (">3.12", "3.13"), ("==3.11.*", "3.11"),
+    ("<3.12", "3.11"), (">=3.8, <3.11", "3.10"), ("~=3.10", "3.12"), ("~=3.10.2", "3.10"), ("==3.14", "3.14"),
+    ("!=3.12.*,>=3.9", "3.13"), (">=3.9,!=3.9.7", "3.12"), ("^3.13", "3.13"), ("<=3.11", "3.11"),
+    # Nothing fits, or it cannot be read: the usual version, and the tests decide.
+    (">=4", "3.12"), ("three", "3.12"),
+])
+def test_python_version_of_a_project(tmp_path, requires, version):
+    write(tmp_path, "pyproject.toml", f'[project]\nname = "a"\nrequires-python = "{requires}"\n')
+
+    assert choose_python_version(tmp_path) == version
+
+@pytest.mark.parametrize("path, content", [
+    ("pyproject.toml", "[tool.poetry.dependencies]\npython = '^3.13'\n"),
+    ("setup.cfg", "[options]\npython_requires = >=3.13\n"),
+])
+def test_python_version_in_other_places(tmp_path, path, content):
+    write(tmp_path, path, content)
+
+    assert choose_python_version(tmp_path) == "3.13"
+
+def test_windows_packages_are_left_out(tmp_path, docker):
+    write(tmp_path, "requirements.txt", "requests\npywin32==312\nPyWinPTY\n")
+    sandbox = prepare(tmp_path)
+
+    assert docker.builds[0]["requirements"] == "requests\n"
+    assert sandbox["notes"] == [
+        "Left out of the test sandbox, because they only exist for Windows: PyWinPTY, pywin32==312."
+    ]
+
+MISSING = "E   ModuleNotFoundError: No module named 'yaml.loader'\nE   ModuleNotFoundError: No module named 'shop'\n"
+
+def test_missing_modules_are_explained(tmp_path):
+    write(tmp_path, "shop/__init__.py", "")
+    write(tmp_path, "setup.py", "from setuptools import setup\nsetup(install_requires=['PyYAML'])\n")
+    hint = explain_missing_modules(tmp_path, MISSING)
+
+    assert "yaml" in hint and "'shop'" not in hint
+    assert "setup.py" in hint and "requirements.txt" in hint
+    assert explain_missing_modules(tmp_path, "E   assert 1 == 2\n") is None
+    assert explain_missing_modules(tmp_path, "No module named 'shop'") is None
 
 def test_docker_not_installed(tmp_path):
     with (
@@ -239,11 +334,12 @@ requests = "^2.3"
     "[tool.poetry.group.dev.dependencies]\npytest-mock = '*'\n",
     "[tool.poetry.dev-dependencies]\npytest-mock = '*'\n",
 ])
-def test_poetry_packages_are_not_left_out_silently(tmp_path, content):
+def test_poetry_packages_are_named_when_a_module_is_missing(tmp_path, content):
     write(tmp_path, "pyproject.toml", content)
 
-    with pytest.raises(SetupError, match="Poetry"):
-        collect_project_requirements(tmp_path)
+    # Nothing is stopped before the tests ran: they may not need them.
+    assert collect_project_requirements(tmp_path) == []
+    assert "Poetry" in explain_missing_modules(tmp_path, MISSING)
 
 def test_poetry_project_with_a_requirements_file(tmp_path):
     write(tmp_path, "pyproject.toml", POETRY)
@@ -287,14 +383,8 @@ UNREAD_LISTS = [
 def test_unread_package_list_is_named(tmp_path, path, content, place):
     write(tmp_path, path, content)
 
-    with pytest.raises(SetupError, match="requirements.txt") as raised:
-        collect_project_requirements(tmp_path)
-
-    assert place in str(raised.value)
-
-    # With a list that can be read, the project has said what it needs.
-    write(tmp_path, "requirements.txt", "requests\n")
-    assert collect_project_requirements(tmp_path) == ["requests"]
+    assert collect_project_requirements(tmp_path) == []
+    assert place in explain_missing_modules(tmp_path, MISSING)
 
 @pytest.mark.parametrize("path, content", [
     ("setup.cfg", "[options]\npackages = find:\n[options.extras_require]\ndocs = sphinx\n"),

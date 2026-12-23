@@ -58,8 +58,27 @@ class Containers(ABC):
         pass
 
     @abstractmethod
-    def build_image(self, tag, dockerfile, context_files, build_timeout):
-        """context_files: {name: text}, the only files the build can see."""
+    def pull_image(self, image, timeout):
+        """Gets the newest version of an image from its registry. Without one, the local image stays."""
+
+    @abstractmethod
+    def build_image(self, tag, dockerfile, context_files, build_timeout, labels):
+        """
+        context_files: {name: text}, the only files the build can see.
+        labels: {name: value}, see find_images. Raises SetupError.
+        """
+
+    @abstractmethod
+    def find_images(self, labels):
+        """The names of the images that have all these labels."""
+
+    @abstractmethod
+    def list_images(self):
+        """Every image Refinery made: {"name", "size" (bytes), "created", "labels"}."""
+
+    @abstractmethod
+    def remove_image(self, image):
+        """Removes an image. Returns why not, when something still uses it, else None."""
 
     @abstractmethod
     def run(self, command, container_name, test_timeout, sandbox_config, tag, read_output):

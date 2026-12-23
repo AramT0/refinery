@@ -2,6 +2,9 @@
 What an improvement returns: its result, and the changes that need approval.
 """
 
+import difflib
+
+from services.file_manager import read_project_file, split_lines
 from services.pending_reviews import save_review
 from languages import find_language
 
@@ -57,6 +60,9 @@ def create_project_result(status, config, initial_report=None, report=None, deta
         # Tests that already failed before any change; changes were
         # only accepted if they did not add new failures.
         "known_test_failures": config["sandbox"].get("known_failures", []),
+        # What the user should know about the test sandbox, e.g. packages
+        # that were left out.
+        "sandbox_notes": config["sandbox"].get("notes", []),
         "initial_project_score": initial_report["project_score"] if initial_report else None,
         "final_project_score": report["project_score"] if report else None,
         "initial_ratings": initial_report.get("sonar_ratings") if initial_report else None,
@@ -74,10 +80,20 @@ def create_project_result(status, config, initial_report=None, report=None, deta
         "backup_paths": details.get("backup_paths", [])
     }
 
+def create_diff(old_code, new_code):
+    """The changed lines with a few lines around them, as in "git diff"."""
+
+    lines = difflib.unified_diff(split_lines(old_code), split_lines(new_code), lineterm="")
+
+    # Without the two lines that name the files.
+    return "\n".join(list(lines)[2:])
+
 def create_review_payload(project_root, project_key, candidates, manifest, generated_tests):
     """
     The change set for the user to review. It is saved under its
-    review_id, which is all apply_approved_changes needs.
+    review_id, which is all apply_approved_changes needs. The conversation
+    only gets the changed lines, because whole files would fill it.
+    generated_tests: source path → (test path, code), or None.
     """
 
     payload = {
@@ -90,16 +106,21 @@ def create_review_payload(project_root, project_key, candidates, manifest, gener
             for path in sorted(candidates)
         ],
         "generated_tests": [
-            {"path": test_path, "code": test_code}
-            for test_path, test_code in sorted(generated_tests.items())
+            {"path": test[0], "source": source, "code": test[1]}
+            for source, test in sorted(generated_tests.items()) if test is not None
         ],
         "project_key": project_key,
         "project_root": str(project_root)
     }
 
-    payload["review_id"] = save_review(project_root, payload)
-
-    return payload
+    return {
+        **payload,
+        "changes": [
+            {"path": path, "diff": create_diff(read_project_file(project_root, path), candidates[path])}
+            for path in sorted(candidates)
+        ],
+        "review_id": save_review(project_root, payload)
+    }
 
 def get_review_reason(config, details, candidates):
     """Why the candidates need the user's approval, or None when they do not."""
@@ -111,6 +132,6 @@ def get_review_reason(config, details, candidates):
     if any(details["test_origins"][path] == "generated" for path in candidates):
         return "generated_tests"
 
-    # The project's tests only check what they cover, so a user can
-    # choose to review every change, not just those on generated tests.
+    # The project's tests only check what they cover, so by default
+    # nothing is written without a yes.
     return "review_all_changes" if config.get("review_all_changes") else None

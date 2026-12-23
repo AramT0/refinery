@@ -1,5 +1,28 @@
 # Changelog
 
+## 5.0.0 (2026-12-23)
+
+Refinery asks before it changes your code. The test sandbox fits the project, and every release brings a fresh one.
+
+### Changed
+- **Breaking: nothing is written without your yes.** `improve_project` and `improve_code` prepare and test the fixes and return them for approval (`review_required`). Changes to Python files that had tests used to be written without asking. To have that back, set `review_all_changes` to `false` in your `config.json`; a project cannot do it.
+- **Breaking: a review holds the changed lines of each file (`diff`)** instead of whole files (`proposed_code`, `original_hash`), which filled the conversation. The full change set is still kept under its `review_id`.
+- A refused fix is tried again before you are asked. Until now a run that needed approval ended after its first attempt. If a retry fails for another reason, such as Docker having stopped, you still get the fixes that are ready (`stopped_early`).
+- **The analyze Skill ends with the next step,** and every fix after it goes through the improve Skill, also for a single issue. Claude could edit the file directly, without tests, backup and a new analysis.
+- **Every project has a Docker image of its own for its tests.** It is built again with each Refinery version and when the packages change, from the newest base image; the project's previous image is then removed. Python used one image for all projects, which was never renewed. The first improvement run of a project after an update takes longer. Without internet, the earlier image is used, and `sandbox_notes` in the result says so.
+- **The Python sandbox has more room:** 2 CPUs instead of half a one, 1 GB of memory instead of 256 MB, and a test run may take 300 seconds (`project_test_timeout`) instead of 120. Tests ran up to 40% faster, and jmespath's no longer run out of memory.
+- `sandbox.image` in your `config.json` is the base of the image now. Any image with Python and pip works; Refinery adds pytest and the packages. The default is `null`: the official Python image.
+
+### Added
+- **Choose what to improve and what to apply:** `improve_project` takes the `files` you want fixed, and `apply_approved_changes` the `files` you approve.
+- **`clean_up_docker` removes Docker images Refinery no longer needs.** It lists them first, with project, size, age and why they are outdated, and removes only those you agree to. Claude mentions outdated images after it built a new one for a project, and in `check_setup`. Images that Refinery did not make are never listed or removed.
+- **The sandbox uses the Python version the project asks for** (`requires-python`, or the settings of Poetry or `setup.cfg`), from 3.9 to 3.15. It was always 3.12, which is still the choice when it fits.
+- **When the tests miss a module, `hint` in the result says what to do.** Packages that only exist for Windows, such as `pywin32`, are left out of the Linux sandbox, and `sandbox_notes` names them.
+
+### Fixed
+- A project whose package list Refinery cannot read is no longer stopped before its tests ran. They may not need the packages (since 4.6.1).
+- An image name in `sandbox.image` that was not on the computer was given to Refinery's own image with Python 3.12.
+
 ## 4.7.0 (2026-12-22)
 
 Fixes cost less: about 30% fewer tokens for the same fixes, measured on 10 files of three projects, and fewer requests. No settings or tool arguments changed.
