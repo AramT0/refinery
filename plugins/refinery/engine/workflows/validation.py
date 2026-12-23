@@ -35,6 +35,16 @@ def validate_file_path(file_path: str, project_root: Path) -> Path:
 
     return resolved_path
 
+def validate_chosen_files(files, project_root: Path):
+    """Paths the user or a report named, relative to the project or absolute → relative ones, each once."""
+
+    if not files:
+        raise ValueError("No files were named. Leave files out to improve the whole project.")
+
+    paths = [validate_file_path(str(project_root / file), project_root) for file in files]
+
+    return list(dict.fromkeys(path.relative_to(project_root).as_posix() for path in paths))
+
 def validate_project_key(project_key: str) -> str:
     if not re.fullmatch(r"[a-zA-Z0-9_.:-]+", project_key):
         raise ValueError("Invalid project key format.")

@@ -365,3 +365,12 @@ Each stage is its own commit, and the unit tests run at the end of each stage.
 - **JSON reports instead of JUnit.** Both tools write the same JSON format without an extra package, which JUnit would need for Jest.
 - **The project's `test` script is never run.** It can do anything. Only `--config` and `--experimental-vm-modules` are read from it.
 - **Packages** come from `package-lock.json` only, from the npm registry only, with `--ignore-scripts`. The image is keyed by the lock file and the dependency part of `package.json`. `.npmrc` may hold a token and is not copied.
+
+## 11. Asking first
+
+- **Nothing is written without a yes.** `review_all_changes` is on by default. Tests only show what they cover, and people who install the plugin do not expect a tool to change their code because they asked for "an improvement". Only the user's own settings can turn it off, never a project's.
+- **One question.** Tested changes are collected in `ImprovementRun.proposed`. Files whose fix was refused get their next attempts first, tested together with the collected ones; other files are not added, so a review stays within `max_files_per_run`.
+- **Approving some files is safe,** because `apply_change_set` repeats every check and runs the tests on exactly the approved files.
+- **The conversation gets diffs.** The review file in the data folder holds the complete code, which is what is applied.
+- **`improve` always analyzes again,** also right after `analyze`. Reusing that report would save 15 to 20 seconds, but fixes based on an outdated report are worse than waiting.
+- **After an analysis, every fix goes through the improve Skill.** Without that rule, Claude edited the file itself when the user asked for a single issue.

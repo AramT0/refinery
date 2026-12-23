@@ -83,10 +83,36 @@ def find_test_coverage_problem(changes, generated_tests, graph, passed_tests=Non
 
     return None
 
-def apply_approved_changes(project_root, review_id, services):
+def choose_changes(proposal, files):
+    """
+    (changes, generated tests) for the files the user approved; files:
+    None for all of them. Tests of a change that was not approved are left out.
+    """
+
+    changes, tests = proposal["changes"], proposal["generated_tests"]
+
+    if files is None:
+        return changes, tests
+
+    names = {str(file).replace("\\", "/").removeprefix("./") for file in files}
+    unknown = sorted(names - {change["path"] for change in changes})
+
+    if unknown or not names:
+        raise ValueError(f"This review has no change to: {', '.join(unknown) or 'no file was named'}. Nothing was written.")
+
+    dropped = {change["path"] for change in changes} - names
+
+    return (
+        [change for change in changes if change["path"] in names],
+        [test for test in tests if test.get("source") not in dropped]
+    )
+
+def apply_approved_changes(project_root, review_id, services, files=None):
     """
     Applies a change set saved by improve_project under review_id, after
-    the user approved it. services: see core.services.Services.
+    the user approved it; with files, only the changes to these. That is
+    safe because every check and test runs again on exactly what is
+    written. services: see core.services.Services.
     """
 
     logger.info("Starting approved project change application.")
@@ -108,9 +134,10 @@ def apply_approved_changes(project_root, review_id, services):
             "saved_tests_note": "This review was already applied by an earlier call."
         }
 
+    changes, generated_tests = choose_changes(proposal, files)
     result = apply_change_set(
-        proposal["changes"],
-        proposal["generated_tests"],
+        changes,
+        generated_tests,
         proposal["project_key"],
         project_root,
         services,

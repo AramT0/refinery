@@ -48,7 +48,8 @@ def run_approval(
     review_id=None,
     config=CONFIG,
     collected=None,
-    project_exists=False
+    project_exists=False,
+    files=None
 ):
     project_root = tmp_path / "project"
 
@@ -78,7 +79,7 @@ def run_approval(
         )
     ):
         with baseline_through("workflows.approve", mock_tests):
-            result = apply_approved_changes(str(project_root), review_id, fake_services())
+            result = apply_approved_changes(str(project_root), review_id, fake_services(), files)
 
     return result, mock_tests, project_root
 
@@ -396,3 +397,39 @@ def test_saved_tests_removed_when_the_call_is_cancelled(tmp_path):
     # The approved change was written before; only the unfinished test files go.
     assert not (tmp_path / "project/tests/test_shop_report.py").exists()
     assert (tmp_path / "project/shop/cart.py").read_text(encoding="utf-8") == CART_FIXED
+
+# --- Only some of the files are approved ---
+
+def test_only_the_approved_files_are_written(tmp_path):
+    result, mock_tests, project_root = run_approval(tmp_path, files=["shop\\report.py"])
+
+    assert result["status"] == "completed"
+    assert result["changed_files"] == ["shop/report.py"]
+    assert (project_root / "shop/report.py").read_text(encoding="utf-8") == REPORT_FIXED
+    assert (project_root / "shop/cart.py").read_text(encoding="utf-8") != CART_FIXED
+    # The tests ran on exactly what was written.
+    assert "shop/cart.py" not in mock_tests.call_args.args[2]
+
+@pytest.mark.parametrize("files", [["shop/other.py"], ["shop/cart.py", "shop/other.py"], []])
+def test_unknown_approved_file_writes_nothing(tmp_path, files):
+    create_project(tmp_path / "project")
+    review_id = save_review(tmp_path / "project", create_payload())
+
+    with pytest.raises(ValueError, match="Nothing was written"):
+        run_approval(tmp_path, review_id=review_id, project_exists=True, files=files)
+
+    # The user can still approve the right ones.
+    assert load_review(review_id, tmp_path / "project") is not None
+    assert (tmp_path / "project/shop/cart.py").read_text(encoding="utf-8") != CART_FIXED
+
+@pytest.mark.parametrize("files, saved", [(["shop/cart.py"], []), (["shop/report.py"], ["tests/test_shop_report.py"])])
+def test_generated_test_of_a_file_that_was_not_approved_is_not_saved(tmp_path, files, saved):
+    payload = create_payload()
+    payload["generated_tests"][0]["source"] = "shop/report.py"
+
+    result, _, _ = run_approval(
+        tmp_path, payload=payload, files=files, config={**CONFIG, "save_generated_tests": True}
+    )
+
+    assert result["status"] == "completed"
+    assert result["saved_tests"] == saved
