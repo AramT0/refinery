@@ -187,7 +187,7 @@ For Java, Kotlin, Go and PHP:
 - **Tests** are found by the usual names: `src/test` and classes such as `CartTest` or `CartIT` (Java, Kotlin), `*_test.go` (Go), a `tests` folder and `*Test.php` (PHP).
 - **Skipped** are other people's packages (`vendor`), build output (`target`, `out`), Go's `testdata` and generated files, and Blade templates.
 - Imports between these files are not read yet, so the report calls their links unknown.
-- SonarQube gets no compiled Java or Kotlin code, so rules that need it can find less. Its default profile for Go has only a few rules.
+- SonarQube gets no compiled Java or Kotlin code, so rules that need it can find less.
 - C# and VB.NET need another scanner and are not supported.
 
 For every language:
