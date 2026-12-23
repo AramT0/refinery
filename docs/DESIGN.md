@@ -1,5 +1,7 @@
 # Refinery design notes
 
+> Version numbers in this document are from before the change to `0.x`: 4.3.2 is now 0.43.2, and 2.7 is 0.27 (see the [changelog](../CHANGELOG.md)).
+
 These notes record how the engine grew from single-file analysis (v1.0) into project mode (v2.x) and a Claude Code plugin (2.7), and why. Sections 1–8 are the v2.0 design and the notes written while building it. Points that later releases changed are marked **Later:**. Section 9 covers release 2.7. The full list of changes is in [`CHANGELOG.md`](../CHANGELOG.md).
 
 **Basis:** v1.0 (commit `2db0061`). **First written:** 4 December 2026.

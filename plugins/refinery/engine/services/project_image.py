@@ -47,7 +47,7 @@ def find_outdated_reason(labels):
     version = labels.get("refinery.version")
 
     if version is None:
-        return "made by a Refinery version before 5.0.0"
+        return "made by a Refinery version before 0.50.0"
 
     if version != get_engine_version():
         return f"made by another Refinery version ({version})"

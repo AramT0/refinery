@@ -1,5 +1,7 @@
 # Refinery architecture
 
+> Version numbers in this document are from before the change to `0.x`: 4.3.2 is now 0.43.2, and 2.7 is 0.27 (see the [changelog](../CHANGELOG.md)).
+
 **Status: approved on 22 December 2026. All steps of section 8 are built.** How each part works in detail is in [DESIGN.md](DESIGN.md).
 
 ## 1. Goals

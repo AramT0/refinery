@@ -1,6 +1,8 @@
 # Changelog
 
-## 5.0.0 (2026-12-23)
+Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
+
+## 0.50.0 (2026-12-23)
 
 Refinery asks before it changes your code. The test sandbox fits the project, and every release brings a fresh one.
 
@@ -20,10 +22,10 @@ Refinery asks before it changes your code. The test sandbox fits the project, an
 - **When the tests miss a module, `hint` in the result says what to do.** Packages that only exist for Windows, such as `pywin32`, are left out of the Linux sandbox, and `sandbox_notes` names them.
 
 ### Fixed
-- A project whose package list Refinery cannot read is no longer stopped before its tests ran. They may not need the packages (since 4.6.1).
+- A project whose package list Refinery cannot read is no longer stopped before its tests ran. They may not need the packages (since 0.46.1).
 - An image name in `sandbox.image` that was not on the computer was given to Refinery's own image with Python 3.12.
 
-## 4.7.0 (2026-12-22)
+## 0.47.0 (2026-12-22)
 
 Fixes cost less: about 30% fewer tokens for the same fixes, measured on 10 files of three projects, and fewer requests. No settings or tool arguments changed.
 
@@ -36,9 +38,9 @@ Fixes cost less: about 30% fewer tokens for the same fixes, measured on 10 files
 - **A good fix is no longer thrown away because Claude shortened a line next to it.** When that line does not change and only one place in the file fits, Refinery completes it from the file. Before, all fixes of that file were refused and asked for again.
 - **Your own output style no longer gets into Refinery's Claude calls.** A style such as "Explanatory" asked for explanations in every call, which cost tokens and could end up in the answers.
 
-## 4.6.1 (2026-12-22)
+## 0.46.1 (2026-12-22)
 
-The fixes of an audit of 4.6.0.
+The fixes of an audit of 0.46.0.
 
 ### Changed
 - **Requests to SonarQube are much faster on Windows.** They share one connection now. Each new one to `localhost` took 2 seconds, for every rule in a report.
@@ -50,7 +52,7 @@ The fixes of an audit of 4.6.0.
 - `from .module import *` in an `__init__.py` is protected, because it passes names on.
 - The analyze Skill writes the approved coverage commands in one way, so it does not ask again when only the slashes differ.
 
-## 4.6.0 (2026-12-22)
+## 0.46.0 (2026-12-22)
 
 The analyze Skill can measure the test coverage itself, and the fixes of two more quality audits.
 
@@ -76,7 +78,7 @@ The analyze Skill can measure the test coverage itself, and the fixes of two mor
 - A fix in a file with mixed line endings keeps the ones most lines have.
 - Coverage from tests that ran in a container is found in projects with a `src` folder, and a coverage file with an unknown encoding no longer stops the analysis.
 
-## 4.5.0 (2026-12-22)
+## 0.45.0 (2026-12-22)
 
 SonarQube gets the test coverage of Python projects, so its quality gate can judge real numbers.
 
@@ -90,9 +92,9 @@ SonarQube gets the test coverage of Python projects, so its quality gate can jud
 - The JavaScript and TypeScript test report is written to a folder of its own in the sandbox, which only the sandbox user can open, instead of `/tmp`.
 - Two regular expressions that SonarQube reported: one is faster on unusual input, the other is clearer. They match the same text as before.
 
-## 4.4.0 (2026-12-22)
+## 0.44.0 (2026-12-22)
 
-The fixes of a quality audit of 4.3.2, and the reasons for a failed quality gate.
+The fixes of a quality audit of 0.43.2, and the reasons for a failed quality gate.
 
 ### Added
 - **The report says why SonarQube's quality gate failed.** `sonar_quality_gate_problems` has a sentence for each failed condition, and the readable report lists them. A failed coverage condition comes with a note that Refinery does not send test coverage to SonarQube.
@@ -118,7 +120,7 @@ The fixes of a quality audit of 4.3.2, and the reasons for a failed quality gate
 ### Removed
 - Functions and options that only tests used.
 
-## 4.3.2 (2026-12-22)
+## 0.43.2 (2026-12-22)
 
 Internal: the last step of the rework in `docs/ARCHITECTURE.md`. Refinery works as before; no settings or tool arguments changed.
 
@@ -126,7 +128,7 @@ Internal: the last step of the rework in `docs/ARCHITECTURE.md`. Refinery works 
 - **The workflows are in `engine/workflows/`, one file per job.** `improvement.py` (1,262 lines) is split into choosing files, writing tests, asking Claude, checking a fix, applying it and the result. Its longest function went from 270 lines to 80.
 - Settings and progress are in `engine/core/`, scoring is in `engine/project/`.
 
-## 4.3.1 (2026-12-22)
+## 0.43.1 (2026-12-22)
 
 Internal: SonarQube, Claude and Docker are now separate, replaceable parts. Refinery works as before; no settings or tool arguments changed.
 
@@ -134,7 +136,7 @@ Internal: SonarQube, Claude and Docker are now separate, replaceable parts. Refi
 - **The workflows get SonarQube, Claude and Docker handed in** (`engine/core/services.py`). Only `mcp_server.py` picks the real ones, and a test keeps it that way. Tests hand in stand-ins instead of replacing functions inside the engine.
 - Everything the engine uses outside of its own code is in `engine/services/`.
 
-## 4.3.0 (2026-12-22)
+## 0.43.0 (2026-12-22)
 
 A new language can now also be improved by adding its own files, not only analyzed. Improving Python, JavaScript and TypeScript works as before; no settings or tool arguments changed.
 
@@ -144,7 +146,7 @@ A new language can now also be improved by adding its own files, not only analyz
 - The tools' descriptions list what the installed languages can do.
 - `known_type_errors` is in every improvement result; it is null when nothing checks the project's types.
 
-## 4.2.0 (2026-12-22)
+## 0.42.0 (2026-12-22)
 
 A language is now one file or folder in `engine/languages/`, and an analysis shows the links between the files of every language. No settings or tool arguments changed.
 
@@ -164,7 +166,7 @@ A language is now one file or folder in `engine/languages/`, and an analysis sho
 - An improvement could stop with an internal error when the engine could not read a JavaScript or TypeScript file that SonarQube could.
 - `analyze_code` refuses a JavaScript or TypeScript test file that the `exclude` setting matches, like a project analysis already did.
 
-## 4.1.1 (2026-12-22)
+## 0.41.1 (2026-12-22)
 
 ### Fixed
 - **A fix could hide a bug instead of leaving it visible.** For `prices.sort()`, which sorts numbers as text, Claude once wrote a compare function that sorts them as text too. The behavior was unchanged, so every check passed, and the issue would have disappeared. Claude is now told to leave code that points to a likely bug as it is, in every language.
@@ -172,7 +174,7 @@ A language is now one file or folder in `engine/languages/`, and an analysis sho
 ### Changed
 - The improve skill lists the issues that were left for you to decide, each with the likely fix, and warns about a proposed change that only hides one.
 
-## 4.1.0 (2026-12-22)
+## 0.41.0 (2026-12-22)
 
 Refinery improves JavaScript and TypeScript files that have tests. Python improvements work as before.
 
@@ -188,7 +190,7 @@ Refinery improves JavaScript and TypeScript files that have tests. Python improv
 ### Changed
 - The engine needs three more packages (tree-sitter and its JavaScript and TypeScript grammars). The plugin installs them on its first start after the update.
 
-## 4.0.0 (2026-12-22)
+## 0.40.0 (2026-12-22)
 
 Refinery analyzes JavaScript and TypeScript. Improvements still work on Python only. No settings or tool arguments changed.
 
@@ -202,7 +204,7 @@ Refinery analyzes JavaScript and TypeScript. Improvements still work on Python o
 - **The score of a Python project that also holds JavaScript or TypeScript changes,** because those files now count. The score of the Python part alone is in `languages.python`.
 - `max_project_files` counts per language. Too many JavaScript or TypeScript files do not stop the analysis of the others.
 
-## 3.6.1 (2026-12-22)
+## 0.36.1 (2026-12-22)
 
 Refinery now says so when the SonarQube token cannot read the ratings. No settings or tool arguments changed.
 
@@ -214,7 +216,7 @@ Refinery now says so when the SonarQube token cannot read the ratings. No settin
 ### Changed
 - The unit tests on GitHub are started by hand instead of on every push.
 
-## 3.6.0 (2026-12-22)
+## 0.36.0 (2026-12-22)
 
 Reports show SonarQube's own ratings next to the Refinery score, and much more detail. The checks that protect Python code are safer. No settings or tool arguments changed.
 
@@ -238,7 +240,7 @@ The seven findings LAN-01 to LAN-07 in `docs/archive/MULTILANGUAGE_DESIGN.md`:
 - **Pytest settings of the wrong type** in `pyproject.toml` are ignored with a warning instead of stopping the scan. (LAN-06)
 - **Files with an uppercase extension** (`OTHER.PY`) are refused with a clear message in single-file mode, as project mode already skips them. (LAN-07)
 
-## 3.5.0 (2026-12-16)
+## 0.35.0 (2026-12-16)
 
 Fixes cost less and run faster: Claude returns only the lines it changes. No settings or tool arguments changed.
 
@@ -248,21 +250,21 @@ Fixes cost less and run faster: Claude returns only the lines it changes. No set
 ### Fixed
 - **Edit answers whose tags sit on a code line are accepted.** Sonnet often closes a block at the end of its last code line (`    )</replace>`), and half of its answers were rejected as `invalid_edits`. A tag at the end of a code line, or code right after an opening tag, is now read as intended, and the prompt asks for each tag on its own line.
 
-## 3.4.1 (2026-12-15)
+## 0.34.1 (2026-12-15)
 
 A scoring fix. No settings or tool arguments changed.
 
 ### Fixed
 - **An issue that affects several qualities is counted once.** SonarQube can report one issue with several impacts, for example HIGH for reliability and HIGH for maintainability (rule S8510 in the shop sample). Each impact was penalized, so that issue cost 20 points, as much as a BLOCKER. It is now penalized once, at its most severe impact. Scores of files with such issues go up, so a file can pass that failed before; the issues sent to Claude still list every impact.
 
-## 3.4.0 (2026-12-15)
+## 0.34.0 (2026-12-15)
 
 The passing score and the severity weights can be changed in the plugin settings. No tool arguments changed.
 
 ### Added
 - **Score settings in the plugin settings.** The passing score and the points lost per BLOCKER, HIGH, MEDIUM, LOW and INFO issue can be set under `/plugin` → refinery → Configure, without editing `config.json`. An option left empty keeps the value from `config.json` or the default. A value set there wins over `config.json`; a project's `.refinery.json` still wins over it. Values that are not whole numbers in range stop the tools with a message naming the option.
 
-## 3.3.1 (2026-12-08)
+## 0.33.1 (2026-12-08)
 
 Fixes from trial runs on real open-source projects. No settings or tool arguments changed.
 
@@ -272,7 +274,7 @@ Fixes from trial runs on real open-source projects. No settings or tool argument
 - **Generated tests are only saved where the project's pytest collects them.** The folder is chosen from the test files pytest actually collects, so a `testpaths` setting is respected (toolz saved into `bench/`, which pytest never runs, and the check passed without running them). Tests pytest still does not collect are removed again, with a `saved_tests_note`.
 - **Two SonarQube scans no longer start at the same time.** Scans of different projects unpacked the scanner's Java into the same cache folder and could fail with "Failed to prepare unzip directory". Scans now wait for each other.
 
-## 3.3.0 (2026-12-08)
+## 0.33.0 (2026-12-08)
 
 ### Added
 - **`save_generated_tests` setting.** When `true`, the generated tests of a change set you approved are saved into the project once the changes are applied: next to the project's own tests, never over an existing file. The project's suite then runs once with them under its own pytest settings; if they fail there, they are removed again. Later fixes to that file are then checked by those tests without a review step. Default `false`. `apply_approved_changes` returns the new fields `saved_tests` and `saved_tests_note`.
@@ -287,7 +289,7 @@ Fixes from trial runs on real open-source projects. No settings or tool argument
 - **Two files no longer share one generated test file.** Modules such as `shop.checkout` and `shop_checkout` both got `test_shop_checkout.py`, so one file's tests silently replaced the other's and the approval was then refused.
 - **The `apply_approved_changes` tool description** no longer says generated tests are never saved; they are saved when `save_generated_tests` is on.
 
-## 3.2.1 (2026-12-08)
+## 0.32.1 (2026-12-08)
 
 Fixes from a review of the whole repository. No settings or tool arguments changed.
 
@@ -298,7 +300,7 @@ Fixes from a review of the whole repository. No settings or tool arguments chang
 - **A rolled-back change is retried with the reason.** When applied changes made the quality report worse, the next attempt's prompt says so, instead of asking the same question again. Such files are listed in `rejected_candidates` with the new reason `score_worse`.
 - **A follow-up that never reached Claude is not counted.** When the follow-up call for a file failed (for example a timeout), the file was reported as `left_unfixed` without Claude having been asked. It now gets its follow-up in the next attempt.
 
-## 3.2.0 (2026-12-08)
+## 0.32.0 (2026-12-08)
 
 Easier SonarQube setup, a model setting for the engine's Claude calls, and safer fixes. No tool arguments changed.
 
@@ -314,7 +316,7 @@ Easier SonarQube setup, a model setting for the engine's Claude calls, and safer
 - **Retries say what went wrong.** When a fix is rejected (not valid Python, a broken name other files use, failing tests), the next attempt's prompt says why. When generated tests are unusable or fail on the original code, the next try gets the reason and the end of the pytest output.
 - **`log_level` defaults to `INFO`** instead of `DEBUG`, so logs stay short. Set `DEBUG` in `config.json` when looking into a problem.
 
-## 3.1.0 (2026-12-07)
+## 0.31.0 (2026-12-07)
 
 Project data moves into the project; the engine no longer picks a folder per operating system.
 
@@ -323,7 +325,7 @@ Project data moves into the project; the engine no longer picks a folder per ope
 - **Breaking:** `list_backups` takes `project_root` instead of `project_key`, and `restore_backup` no longer takes `project_key`. Backups no longer have a `kind`.
 - **Breaking:** the old data folder (`%LOCALAPPDATA%\refinery`, `~/Library/Application Support/refinery` or `~/.local/share/refinery`) is no longer read. Move a `config.json` from there into the plugin's data folder. Old backups there are plain copies of your files and can be copied back by hand; single file `.bak` backups from before 3.0 can no longer be restored with `restore_backup`.
 
-## 3.0.0 (2026-12-07)
+## 0.30.0 (2026-12-07)
 
 Fewer moving parts: one improvement workflow, one approval tool, one place for the token. Read the **Breaking** entries before updating.
 
@@ -335,7 +337,7 @@ Fewer moving parts: one improvement workflow, one approval tool, one place for t
 - `review.key` and the HMAC check are gone, and so is the shape check of the returned payload, which the engine now reads from its own folder.
 - The version is set only in the plugin's `plugin.json`, no longer also in `marketplace.json`. Installed copies update only when this version changes.
 
-## 2.7.0 (2026-12-06)
+## 0.27.0 (2026-12-06)
 
 The first public release: the engine is a Claude Code plugin that other people can install.
 
@@ -394,15 +396,15 @@ The first public release: the engine is a Claude Code plugin that other people c
 - Empty modules (such as an empty `__init__.py`) are not listed as untested.
 - Modules tested through their package (`import attr; attr.asdict(...)`) count as tested. Found by running the engine on python-attrs/attrs, as were the known test failures.
 
-### Upgrading from 2.6
+### Upgrading from 0.26
 - Install the plugin (see the README), then remove the old registration with `claude mcp remove code-quality -s user` and delete the old Skill copies in `~/.claude/skills/analyze` and `~/.claude/skills/improve`.
 - Old backups and reports in `python-analysis-demo/backups` and `python-analysis-demo/reports` are not moved. Delete that folder when you no longer need them.
 
-## 2.6
+## 0.26
 - Skills and README for project mode; requirements pinned.
 
-## 2.5
+## 0.25
 - Project mode: analysis and improvement of linked files, review flow for generated tests.
 
-## 1.0
+## 0.10
 - Single-file analysis and improvement.

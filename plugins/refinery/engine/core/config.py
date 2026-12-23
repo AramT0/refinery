@@ -34,7 +34,7 @@ PROJECT_CONFIG_NAME = ".refinery.json"
 DEFAULT_SONAR_HOST_URL = "http://localhost:9000"
 
 def get_engine_version():
-    """The version in the plugin's manifest, e.g. "5.0.0"; "unknown" when the engine runs without it."""
+    """The version in the plugin's manifest, e.g. "0.50.0"; "unknown" when the engine runs without it."""
 
     try:
         manifest = json.loads((ENGINE_ROOT.parent / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))

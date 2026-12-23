@@ -1,5 +1,7 @@
 # Multi-language support: design proposal
 
+> Version numbers in this document are from before the change to `0.x`: 4.3.2 is now 0.43.2, and 2.7 is 0.27 (see the [changelog](../CHANGELOG.md)).
+
 **Status:** agreed on 22 December 2026, in this order. Where the text below differs, this list counts.
 
 1. **4.0: analysis of JavaScript and TypeScript, nothing else.** Improvement refuses these files.
@@ -10,7 +12,7 @@
 6. **Later: generated Jest and Vitest tests** for files without tests, after the rework in [ARCHITECTURE.md](ARCHITECTURE.md). Since 4.2 a language is one file or folder in `languages/`.
 7. **Other languages after that,** one at a time.
 
-**Original proposal:** not started at the time. **Basis:** release 2.7.0 (tag `v2.7.0`). **Written:** 6 December 2026.
+**Original proposal:** not started at the time. **Basis:** release 2.7.0 (tag `v0.27.0`). **Written:** 6 December 2026.
 
 Refinery analyzes and improves Python code only. This document describes how it could support other languages, what would change in the engine, and in which order to do it. Nothing here is built yet.
 
