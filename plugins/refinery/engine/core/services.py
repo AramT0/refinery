@@ -73,8 +73,12 @@ class Containers(ABC):
         """The names of the images that have all these labels."""
 
     @abstractmethod
+    def list_images(self):
+        """Every image Refinery made: {"name", "size" (bytes), "created", "labels"}."""
+
+    @abstractmethod
     def remove_image(self, image):
-        """Removes an image, unless something still uses it."""
+        """Removes an image. Returns why not, when something still uses it, else None."""
 
     @abstractmethod
     def run(self, command, container_name, test_timeout, sandbox_config, tag, read_output):

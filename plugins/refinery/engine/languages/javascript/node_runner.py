@@ -53,7 +53,7 @@ def prepare_node_sandbox(project_root, config, containers):
     node_config = {**config["sandbox"], **config["sandbox"]["node"]}
     steps = create_node_image_steps(project.install_options)
 
-    image, note = ensure_project_image(
+    image, notes = ensure_project_image(
         project_root,
         ImageRecipe(NODE_IMAGE, node_config["image"], steps, project.package_files),
         node_config.get("build_timeout", DEFAULT_BUILD_TIMEOUT),
@@ -65,7 +65,7 @@ def prepare_node_sandbox(project_root, config, containers):
         "sandbox": {
             **node_config,
             "image": image,
-            "notes": [note] if note else [],
+            "notes": notes,
             "test_command": project.test_command,
             "type_configs": project.type_configs
         }

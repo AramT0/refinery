@@ -398,17 +398,14 @@ def prepare_python_sandbox(project_root, config, containers):
             )
 
     files = {"requirements.txt": "\n".join(requirements) + "\n"} if requirements else {}
-    image, note = ensure_project_image(
+    image, image_notes = ensure_project_image(
         project_root,
         ImageRecipe(PYTHON_IMAGE, base_image, create_image_steps(bool(files)), files),
         sandbox_config.get("build_timeout", DEFAULT_BUILD_TIMEOUT),
         containers
     )
 
-    if note:
-        notes.append(note)
-
-    return {**config, "sandbox": {**sandbox_config, "image": image, "notes": notes}}
+    return {**config, "sandbox": {**sandbox_config, "image": image, "notes": notes + image_notes}}
 
 def explain_missing_modules(project_root, output):
     """What to do about modules that the tests did not find, or None. output: of a failed test run."""

@@ -138,6 +138,7 @@ The Skills pick file mode or project mode from your request. They ask when the p
 | `apply_approved_changes(project_root, review_id)` | Applies a reviewed change set from `improve_project` or `improve_code` | Yes |
 | `list_backups(project_root)` | Lists the backups made before changes, newest first | No |
 | `restore_backup(project_root, backup_id)` | Undoes a change by restoring a backup | Yes |
+| `clean_up_docker(images)` | Lists the Docker images Refinery made; with `images`, removes those you agreed to | No, only Docker images |
 
 Call the `apply_*` tools only with the `review_id` returned by an `improve_*` tool, and only after the user approved the proposal. The engine keeps every proposal under its `review_id` in the plugin's data folder, so the code that is applied is exactly the code that was reviewed. A `review_id` can be applied once; an unknown one, or one from another project, is refused (`review_mismatch`). Every check is repeated before writing. If a file changed since the review, they refuse with `source_changed`.
 
@@ -382,7 +383,7 @@ Start with `check_setup`. It names the failing part and the fix.
 | `baseline_failed` | Read `failed_tests` and `test_output` in the result. Tests that need services or the network cannot pass in the sandbox. Tests that simply fail before any change are accepted as known failures (`known_test_failures`). |
 | Dependency image build fails | Check the project's `requirements*.txt`. Set `install_project_dependencies` to `false` to skip it. For JavaScript and TypeScript, `npm ci` must work with the project's `package-lock.json`; run `npm install` to update it. |
 | `The tests need ..., which the test sandbox does not have` | Refinery installs what `requirements*.txt` in the project's folder and the standard lists of `pyproject.toml` name. Write the missing packages to a `requirements.txt`, as the message says. |
-| Docker uses much disk space | Every project keeps one sandbox image, also when you no longer work on it. `docker image prune --all --filter label=refinery.sandbox=1` removes them; the next run builds the one it needs. Images named `python-test-sandbox` are from versions before 4.8.0 and can go, too. |
+| Docker uses much disk space | Ask Claude to *"clean up Refinery's Docker images"*. It shows what is outdated (images of earlier versions and of deleted projects) and removes what you agree to. The next run builds an image again when it needs one. |
 | `The project has no package-lock.json` / `does not use Vitest or Jest` | See [Improving JavaScript and TypeScript](#improving-javascript-and-typescript). Such a project can still be analyzed. |
 | `Another ... is already working on this project` | Wait for the other run. A lock left by a crashed run is removed automatically. |
 | A tool call stops after a long time | Long runs report progress every few minutes. If your MCP client still times out, lower `max_files_per_run`. |

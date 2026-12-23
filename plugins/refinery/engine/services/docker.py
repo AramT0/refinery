@@ -6,6 +6,7 @@ services/project_image.py). Only the build has network access; tests still
 run with --network none.
 """
 
+import json
 import logging
 import subprocess
 import tempfile
@@ -51,7 +52,35 @@ def find_images(labels):
 
     return result.stdout.split() if result.returncode == 0 else []
 
+def list_images():
+    result = subprocess.run(
+        ["docker", "images", "--quiet", "--filter", f"label={IMAGE_LABEL}"],
+        capture_output=True, text=True, timeout=30
+    )
+    # The same image is listed once for each of its names.
+    ids = set(result.stdout.split() if result.returncode == 0 else [])
+
+    if not ids:
+        return []
+
+    result = subprocess.run(
+        ["docker", "image", "inspect", *sorted(ids)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30
+    )
+
+    return [
+        {
+            "name": name,
+            "size": image["Size"],
+            "created": image["Created"],
+            "labels": (image.get("Config") or {}).get("Labels") or {}
+        }
+        for image in json.loads(result.stdout or "[]") for name in image.get("RepoTags") or []
+    ]
+
 def remove_image(image):
+    """Returns why the image could not be removed, or None."""
+
     # Without --force: an image that a container still uses stays.
     try:
         result = subprocess.run(["docker", "rmi", image], capture_output=True, text=True, timeout=60)
@@ -60,7 +89,9 @@ def remove_image(image):
         problem = str(error)
 
     if problem:
-        logger.warning("Old sandbox image %s not removed: %s", image, problem.strip()[:300])
+        logger.warning("Sandbox image %s not removed: %s", image, problem.strip()[:300])
+
+    return problem.strip()[:300] if problem else None
 
 def build_image(tag, dockerfile_content, context_files, build_timeout, labels):
     """Builds an image from a temporary context that holds only the given files."""
@@ -73,13 +104,12 @@ def build_image(tag, dockerfile_content, context_files, build_timeout, labels):
             (context_path / name).write_text(content, encoding="utf-8")
 
         logger.info("Building sandbox image: %s", tag)
-        label_options = [IMAGE_LABEL, *(f"{name}={value}" for name, value in labels.items())]
 
         try:
             result = subprocess.run(
                 [
                     "docker", "build",
-                    *(part for label in label_options for part in ("--label", label)),
+                    *(part for name, value in labels.items() for part in ("--label", f"{name}={value}")),
                     "-t", tag, str(context_path)
                 ],
                 capture_output=True,
@@ -226,8 +256,11 @@ class Docker(Containers):
     def find_images(self, labels):
         return find_images(labels)
 
+    def list_images(self):
+        return list_images()
+
     def remove_image(self, image):
-        remove_image(image)
+        return remove_image(image)
 
     def run(self, command, container_name, test_timeout, sandbox_config, tag, read_output):
         return execute_container(command, container_name, test_timeout, sandbox_config, tag, read_output)

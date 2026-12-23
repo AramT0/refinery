@@ -34,6 +34,7 @@ def fake_docker(run=None):
     docker = create_autospec(Containers, instance=True)
     docker.image_exists.return_value = True
     docker.find_images.return_value = []
+    docker.list_images.return_value = []
     docker.run.side_effect = run
 
     return docker

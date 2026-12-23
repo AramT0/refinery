@@ -299,6 +299,16 @@ Issues that need the user's decision:
 - Do not restore files manually, and do not restore more than one backup per confirmation.
 - If no backups are listed, tell the user. Suggest git (for example git diff and git checkout) when the project is a git repository.
 
+## Cleaning Up Docker
+
+- Use this section when the user asks to clean up Refinery's Docker images, or agrees after a note in sandbox_notes or check_setup mentioned outdated ones.
+- When a note mentions outdated images, tell the user in one sentence at the end of the results and offer to clean them up. Do not start it yourself.
+- Call clean_up_docker without images to get the list. It removes nothing.
+- Show the images with project, size, age and outdated_reason, the outdated ones first. The sizes are upper limits, because images share parts.
+- Ask which ones to remove: usually all outdated ones. An image without outdated_reason is still in use; removing it only makes the next run of its project slower.
+- After a clear yes, call clean_up_docker with exactly the names the user agreed to. Report what was removed, and what was not (not_removed) with the reason.
+- Never remove Docker images, containers or volumes with other commands.
+
 ## Setup Problems
 
 - When a tool returns an error about the setup (for example a missing SONAR_TOKEN, SonarQube not reachable or rejecting the token, Docker not installed or not running, Claude Code not found or not signed in), present the error message as returned; it says how to fix the problem.

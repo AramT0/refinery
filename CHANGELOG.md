@@ -10,6 +10,7 @@ The test sandbox fits the project, and every release brings a fresh one.
 - `sandbox.image` in your `config.json` is the base of the image now. Any image with Python and pip works; Refinery adds pytest and the packages. The default is `null`: the official Python image.
 
 ### Added
+- **`clean_up_docker` removes Docker images Refinery no longer needs.** It lists them first, with project, size, age and why they are outdated, and removes only those you agree to. Claude mentions outdated images after it built a new one for a project, and in `check_setup`. Images that Refinery did not make are never listed or removed.
 - **The sandbox uses the Python version the project asks for** (`requires-python`, or the settings of Poetry or `setup.cfg`), from 3.9 to 3.15. It was always 3.12, which is still the choice when it fits.
 - **When the tests miss a module, `hint` in the result says what to do.** Packages that only exist for Windows, such as `pywin32`, are left out of the Linux sandbox, and `sandbox_notes` names them.
 

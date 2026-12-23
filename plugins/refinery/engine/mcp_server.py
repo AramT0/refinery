@@ -27,6 +27,7 @@ from services.docker import Docker
 from services.sonarqube import SonarQube
 from services.run_lock import project_lock, ProjectBusyError
 from services.file_manager import recover_interrupted_change
+from workflows.docker_cleanup import clean_up_images
 from workflows.backups import (
     BackupError,
     list_backups as find_backups,
@@ -430,6 +431,28 @@ def restore_backup(
     root_path = validate_project_root(project_root)
 
     return restore_from_backup(str(root_path), backup_id)
+
+
+@mcp.tool()
+@user_errors
+def clean_up_docker(images: list[str] | None = None) -> dict:
+    """
+    List the Docker images Refinery made for test sandboxes, or remove some.
+
+    Call it without images first: that only lists them, with the project,
+    size and age of each. outdated_reason says why no run will use an image
+    again; null means it is still in use. Show the list, ask the user which
+    ones to remove, and call it again with exactly those names after a clear
+    yes. Images not made by Refinery are refused. Refinery builds an image
+    again when a project needs it. No project file is touched.
+
+    Args:
+        images: Names from the list to remove. Leave it out to only list.
+    """
+
+    logger.info("Docker cleanup tool requested.")
+
+    return clean_up_images(Docker(), images)
 
 
 @mcp.tool()

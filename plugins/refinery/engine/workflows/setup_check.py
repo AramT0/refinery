@@ -19,7 +19,8 @@ from core.config import (
     initialize_environment
 )
 from services.claude import call_llm, find_claude
-from services.docker import ensure_docker
+from services.docker import Docker, ensure_docker
+from services.project_image import describe_outdated_images
 from services.sonar_api import PermissionDenied, sonar_get
 from services.sonar_details import TOKEN_PROBLEM
 
@@ -183,7 +184,10 @@ def check_scanner():
 def check_docker():
     ensure_docker()
 
-    return "Docker is running. Each project gets its own test sandbox on its first improvement run"
+    detail = "Docker is running. Each project gets its own test sandbox on its first improvement run"
+    notice = describe_outdated_images(Docker())
+
+    return f"{detail}. {notice}" if notice else detail
 
 def check_claude():
     path = find_claude()

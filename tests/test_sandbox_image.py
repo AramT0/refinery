@@ -84,6 +84,7 @@ class FakeDocker:
         self.builds = []
         self.pulled = []
         self.offline = offline
+        self.outdated = ""
 
     def __call__(self, command, **kwargs):
         answer = MagicMock(returncode=0, stdout="", stderr="")
@@ -93,6 +94,8 @@ class FakeDocker:
         elif command[:2] == ["docker", "pull"]:
             self.pulled.append(command[-1])
             answer.returncode = int(self.offline)
+        elif command[:3] == ["docker", "images", "--quiet"]:
+            answer.stdout = self.outdated
         elif command[:2] == ["docker", "images"]:
             wanted = {value.removeprefix("label=") for value in command if value.startswith("label=")}
             answer.stdout = "\n".join(name for name, labels in self.images.items() if wanted <= labels)
@@ -143,6 +146,14 @@ def test_image_of_a_project(tmp_path, docker):
     assert CONFIG["sandbox"]["image"] is None
     assert prepare(tmp_path)["image"] == build["tag"]
     assert len(docker.builds) == 1
+
+def test_claude_hears_about_outdated_images_only_after_a_build(tmp_path, docker, monkeypatch):
+    notice = "2 outdated Docker images of Refinery."
+    monkeypatch.setattr("services.project_image.describe_outdated_images", lambda containers: notice)
+
+    assert prepare(tmp_path)["notes"] == [notice]
+    # Once per project and version is enough.
+    assert prepare(tmp_path)["notes"] == []
 
 def test_new_packages_replace_the_projects_old_image(tmp_path, docker):
     write(tmp_path / "a", "requirements.txt", "requests\n")
