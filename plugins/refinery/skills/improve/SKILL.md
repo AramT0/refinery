@@ -19,8 +19,8 @@ The tools prepare and test the changes but write nothing. The user sees what wou
 ## Rules
 
 - Use the refinery MCP server for code improvement.
-- Only improve Python, JavaScript and TypeScript source files.
-- One run changes either Python files, or JavaScript and TypeScript files. When other_language_files is above zero, say how many files of the other languages were not checked or changed, and that another run can improve them.
+- Only improve Python, JavaScript and TypeScript source files. Java, Kotlin, Go and PHP can only be analyzed so far: say so, and do not start a run for them.
+- One run changes either Python files, or JavaScript and TypeScript files. When other_language_files is above zero, say how many files of the other languages were not checked or changed, and that another run can improve the Python, JavaScript or TypeScript files among them.
 - **Never change the user's code without a yes to the changes shown.** Asking for an improvement, or clicking a button that says so, starts the preparation. It is not that yes.
 - Every fix of a reported issue goes through these tools, also a single one-line issue: they test it, back it up and analyze it again. Edit the code by hand only when the user explicitly asks for that, and say that these checks are then missing.
 - Do not modify source code directly.

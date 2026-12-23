@@ -134,7 +134,9 @@ def test_language_files_are_found_by_themselves(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(languages, "__path__", [*languages.__path__, str(tmp_path)])
 
-    assert [language.key for language in languages.load_languages()] == ["javascript_typescript", "python", "toy"]
+    assert [language.key for language in languages.load_languages()] == [
+        "go", "javascript_typescript", "java_kotlin", "php", "python", "toy"
+    ]
 
 # ---------------------------------------------------------------------
 # Improving a made-up language: a bad line is "bad", a comment starts
@@ -332,8 +334,9 @@ SHARED = [
     *(path for folder in ("", "core", "project", "services", "workflows") for path in (ENGINE / folder).glob("*.py")
       if path.stem not in OWN_PYTHON), ENGINE / "languages/__init__.py", ENGINE / "languages/base.py"
 ]
+# "go" is left out: it is also an ordinary word, as in "may_go".
 LANGUAGE_NAME = re.compile("|".join([
-    *(name for language in languages.LANGUAGES for name in language.names), "script_", r"\.pyw?$", r"\.[jt]sx?$"
+    *(name for language in languages.LANGUAGES for name in language.names if name != "go"), "script_", r"\.pyw?$", r"\.[jt]sx?$"
 ]), re.IGNORECASE)
 
 @pytest.mark.parametrize("path", SHARED, ids=lambda path: path.relative_to(ENGINE).as_posix())

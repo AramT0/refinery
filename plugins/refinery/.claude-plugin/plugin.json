@@ -1,7 +1,7 @@
 {
     "name": "refinery",
-    "version": "0.50.0",
-    "description": "Refinery: Analyze Python, JavaScript and TypeScript code with SonarQube, and improve it with Claude, checked by the project's tests in a Docker sandbox, for a single file or a whole project with its linked files.",
+    "version": "0.51.0",
+    "description": "Refinery: Analyze Python, JavaScript, TypeScript, Java, Kotlin, Go and PHP code with SonarQube, and improve Python, JavaScript and TypeScript with Claude, checked by the project's tests in a Docker sandbox, for a single file or a whole project with its linked files.",
     "author": {
         "name": "AramT0"
     },

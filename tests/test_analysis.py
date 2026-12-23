@@ -140,7 +140,7 @@ def test_project_report_saved_and_reused(tmp_path):
 def test_project_without_sources(tmp_path):
     (tmp_path / "test_only.py").write_text("def test_x():\n    pass\n", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="No JavaScript, Python or TypeScript source files found"):
+    with pytest.raises(ValueError, match="No Go, Java, JavaScript, Kotlin, PHP, Python or TypeScript source files found"):
         run_project_analysis(str(tmp_path), "shop", fake_sonar(), CONFIG)
 
 

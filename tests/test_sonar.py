@@ -90,7 +90,7 @@ def fake_scanner(task_url, seen):
 
         metadata_path = Path(command[command.index("--sonar-scanner-metadata-filepath") + 1])
         metadata_path.write_text(f"projectKey=shop\nceTaskUrl={task_url}\n", encoding="utf-8")
-        return MagicMock(returncode=0, stderr="")
+        return MagicMock(returncode=0, stdout="", stderr="")
 
     return run
 
@@ -404,7 +404,7 @@ def test_sonarqube_scans_waits_and_reads_the_issues():
         assert sonar.find_issues("root", "shop", ["a.py"], tests=["test_a.py"]) == ["issue"]
         sonar.get_details("shop", ["python:S1"])
 
-    scan.assert_called_once_with(["a.py"], "shop", "root", "http://sonar", ["test_a.py"], None)
+    scan.assert_called_once_with(["a.py"], "shop", "root", "http://sonar", ["test_a.py"], None, set())
     wait.assert_called_once_with("task", 60, 10, 2)
     issues.assert_called_once_with("http://sonar", "shop", 10)
     details.assert_called_once_with("http://sonar", "shop", ["python:S1"], 10)
@@ -511,3 +511,35 @@ def test_requests_share_one_connection():
     assert len(connections) == 1
     # Each request signs in with its own token only.
     assert cookies == [None, None, None]
+
+def test_file_the_scanner_could_not_parse_counts_as_not_analyzed(project):
+    """SonarQube counts the lines of a broken Java file, although it found nothing in it."""
+
+    from services.sonarqube import SonarQube
+
+    seen = {}
+    scanner = fake_scanner("http://localhost:9000/api/ce/task?id=1", seen)
+    logs = ["ERROR: Unable to parse source file : 'shop/cart.py'\nERROR: Parse error at line 2\n", ""]
+
+    def scan(command, **kwargs):
+        scanner(command, **kwargs)
+        return MagicMock(returncode=0, stdout=logs.pop(0), stderr="")
+
+    def details(*args):
+        return {"files": {"shop/cart.py": {"measures": {"lines_of_code": 3}}}}
+
+    sonar = SonarQube("http://localhost:9000", 1, 1, 0)
+
+    with (
+        patch("services.sonarqube.subprocess.run", side_effect=scan),
+        patch("services.sonarqube.sonar_get"),
+        patch("services.sonarqube.wait_for_analysis"),
+        patch("services.sonarqube.get_sonar_issues", return_value=[]),
+        patch("services.sonarqube.get_sonar_details", side_effect=details)
+    ):
+        sonar.find_issues(str(project), "shop", ["shop/cart.py"])
+        assert sonar.get_details("shop", [])["files"] == {"shop/cart.py": {"measures": {}}}
+
+        # Repaired: the next scan starts from nothing.
+        sonar.find_issues(str(project), "shop", ["shop/cart.py"])
+        assert sonar.get_details("shop", []) == details()

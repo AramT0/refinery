@@ -1,13 +1,13 @@
 # Refinery
 
-Code quality for Claude Code: an MCP server and two Claude Code Skills that analyze Python, JavaScript and TypeScript code with SonarQube, and improve it with Claude, without breaking it.
+Code quality for Claude Code: an MCP server and two Claude Code Skills that analyze your code with SonarQube, and improve it with Claude, without breaking it. It analyzes Python, JavaScript, TypeScript, Java, Kotlin, Go and PHP, and improves the first three.
 
 - **Analyze** a single file, or a whole project with the import links between its files.
 - **Improve** failing code. Each fix is checked by running the project's tests in an isolated Docker sandbox and by re-analyzing it. A fix is kept only if the tests pass and the result gets better.
 - **All or nothing.** The changes you approve are applied together or not at all. They are backed up first, and rolled back automatically when they make the result worse.
 - **You stay in control.** Refinery prepares and tests the fixes and shows you the changed lines. Nothing is written before you say yes: to all of them, or to the files you choose. Every applied change can be undone with `restore_backup`.
 
-> Status: 0.50.0, an early version that is still in development. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 0.36.0. See [Limitations](#limitations) before using it on real projects.
+> Status: 0.51.0, an early version that is still in development. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 0.36.0. See [Limitations](#limitations) before using it on real projects.
 
 ## How it works
 
@@ -20,7 +20,7 @@ Claude Code ──► Skill (analyze / improve) ──► refinery MCP server
                                                                     Jest, Vitest)
 ```
 
-1. **Scan.** The engine finds the project's Python, JavaScript and TypeScript source and test files. It also builds a dependency graph (imports, dependents, tests per file, cycles) over all of them: Python is read with the `ast` module, JavaScript and TypeScript with tree-sitter.
+1. **Scan.** The engine finds the project's source and test files in every language it knows. For Python, JavaScript and TypeScript it also builds a dependency graph (imports, dependents, tests per file, cycles): Python is read with the `ast` module, JavaScript and TypeScript with tree-sitter.
 2. **Score.** SonarQube reports issues. Each file starts at 100 and loses points per issue: BLOCKER 20, HIGH 10, MEDIUM 5, LOW 2, INFO 0. The project score is the mean of the file scores, rounded down. The report shows this score next to SonarQube's own A to E ratings (see [The report](#the-report)). Improvement runs work on files below the target score (default 96).
 3. **Improve.** For each failing file, Claude gets the file (of a large one, the parts its issues are about), its issues, and the names of the files it imports and is imported by. It answers with only the lines it changes, and the engine builds the whole new file from them, so every later check sees the complete file. Proposals that cannot be applied, break syntax, hide an issue with a comment such as `# NOSONAR`, or remove or change a public name are rejected.
 4. **Verify.** The project's tests run in a Docker container with no network, a read-only file system, and no Linux capabilities. They run first on the current code (baseline), then with each proposal, then with all accepted proposals together.
@@ -170,11 +170,28 @@ For each issue the report has the code line, the rule and why it matters, SonarQ
 | Python | `.py` | Yes | Yes |
 | JavaScript | `.js` `.jsx` `.mjs` `.cjs` | Yes | Files with tests, after your approval |
 | TypeScript | `.ts` `.tsx` `.mts` `.cts` | Yes | Files with tests, after your approval |
+| Java | `.java` | Yes | Not yet |
+| Kotlin | `.kt` | Yes | Not yet |
+| Go | `.go` | Yes | Not yet |
+| PHP | `.php` | Yes | Not yet |
 
 In a project with several languages, the report has a score per language and one for the whole project, which is the average of all file scores. **When a file could not be analyzed, the project has no overall score** and gets the status Incomplete (`incomplete`); the report lists the missing files and why. An average over the rest could look better than the project is.
 
+For JavaScript and TypeScript:
+
 - **Tests** are files named `*.test.*`, `*.spec.*` or `*.cy.*`, and everything in a `test`, `tests`, `__tests__` or `__mocks__` folder. They are not scored.
 - **Skipped** are `node_modules`, build output (`dist`, `build`, `out`, `coverage`), minified files (`*.min.js`) and type declarations (`*.d.ts`).
+
+For Java, Kotlin, Go and PHP:
+
+- **Tests** are found by the usual names: `src/test` and classes such as `CartTest` or `CartIT` (Java, Kotlin), `*_test.go` (Go), a `tests` folder and `*Test.php` (PHP).
+- **Skipped** are other people's packages (`vendor`), build output (`target`, `out`), Go's `testdata` and generated files, and Blade templates.
+- Imports between these files are not read yet, so the report calls their links unknown.
+- SonarQube gets no compiled Java or Kotlin code, so rules that need it can find less.
+- C# and VB.NET need another scanner and are not supported.
+
+For every language:
+
 - SonarQube sees only the source files, without installed packages and `tsconfig.json`. Rules that need the types of a package can therefore find less.
 - An improvement run scans only the language it changes, so on the SonarQube website the project shows only those files until you analyze it again.
 
@@ -258,7 +275,7 @@ All layers together are checked when a tool runs: a threshold from 1 to 100, a w
 | `severity_weights` | 20 / 10 / 5 / 2 / 0 | Points lost per issue severity |
 | `max_attempts` | 3 | Improvement attempts per run |
 | `max_files_per_run` | 10 | Failing files improved per attempt |
-| `max_project_files` | 200 | Limit per language. More Python files are refused; more JavaScript or TypeScript files are left out of the analysis, which the report says (excluded files do not count) |
+| `max_project_files` | 200 | Limit per language. With more files, a language is left out of the analysis, which the report says, and an improvement run is refused (excluded files do not count) |
 | `exclude` | [] | Source files that are not scored or changed, as glob patterns on project-relative paths |
 | `coverage_report` | null | The coverage file of your tests, sent to SonarQube (see [Test coverage](#test-coverage)) |
 | `max_file_size_kb` | 512 | Larger files are not improved |
@@ -474,6 +491,7 @@ plugins/refinery/                 The plugin: everything a user installs
       base.py                     What the engine asks a language
       python/                     Python: files, imports, fix checks, pytest runs, generated tests
       javascript/                 JavaScript and TypeScript: files, imports, fix checks, Jest and Vitest runs
+      jvm.py, go.py, php.py       Java and Kotlin, Go, PHP: files only, for the analysis
     services/                     Everything outside of the engine's own code
       sonarqube.py                SonarQube: scanner, tasks and issues
       sonar_api.py                Requests to SonarQube
