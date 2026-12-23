@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import time
 import logging
@@ -64,6 +65,10 @@ def create_scan_copy(project_root, relative_paths, copy_dir):
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(resolve_project_path(project_root, relative_path), destination)
 
+# The only place where some analyzers say that a file is broken: they
+# still count its lines, and no issue would make it look perfect.
+UNPARSED_FILE = re.compile(r"Unable to parse source file : '(.+)'")
+
 def get_scanner_path():
     """
     pysonar is installed as a script of the Python environment that runs
@@ -83,7 +88,8 @@ def run_sonar_scan(
     project_root: str,
     base_url: str,
     tests=None,
-    coverage=None
+    coverage=None,
+    unparsed=None
 ):
     """
     sources: one absolute path (analyze_code) or a list of paths relative
@@ -91,6 +97,8 @@ def run_sonar_scan(
     tests: optional list of test file paths. Test files are analyzed with
     test rules, so they are not reported as source code issues.
     coverage: optional, SonarQube setting → content of the coverage file.
+    unparsed: optional set, filled with the files the scanner could not
+    parse, as relative paths.
     Returns the URL of the SonarQube task that processes the analysis.
 
     The scanner runs on a copy of the Python files (see create_scan_copy)
@@ -124,12 +132,14 @@ def run_sonar_scan(
 
     try:
         return run_scan_in(
-            work_dir, scanner_path, sources, tests, project_key, project_root, base_url, coverage or {}
+            work_dir, scanner_path, sources, tests, project_key, project_root, base_url, coverage or {}, unparsed
         )
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
-def run_scan_in(work_dir, scanner_path, sources, tests, project_key, project_root, base_url, coverage):
+def run_scan_in(
+    work_dir, scanner_path, sources, tests, project_key, project_root, base_url, coverage, unparsed=None
+):
     metadata_path = work_dir / "report-task.txt"
 
     source_paths = to_relative_paths(sources, project_root)
@@ -191,6 +201,9 @@ def run_scan_in(work_dir, scanner_path, sources, tests, project_key, project_roo
             ) from error
 
     logger.debug(result.stderr)
+
+    if unparsed is not None:
+        unparsed.update(UNPARSED_FILE.findall(f"{result.stdout}\n{result.stderr}"))
 
     logger.info(
         "SonarScanner completed. Return code: %s",
@@ -401,6 +414,8 @@ class SonarQube(CodeAnalyzer):
         self.max_wait_time = max_wait_time
         self.api_timeout = api_timeout
         self.polling_interval = polling_interval
+        # Files the scanner could not parse in the last analysis.
+        self.unparsed = set()
 
     @contextmanager
     def keep_results(self, project_key):
@@ -417,10 +432,18 @@ class SonarQube(CodeAnalyzer):
             yield
 
     def find_issues(self, project_root, project_key, sources, tests=None, coverage=None):
-        task_url = run_sonar_scan(sources, project_key, project_root, self.url, tests, coverage)
+        self.unparsed = set()
+        task_url = run_sonar_scan(sources, project_key, project_root, self.url, tests, coverage, self.unparsed)
         wait_for_analysis(task_url, self.max_wait_time, self.api_timeout, self.polling_interval)
 
         return get_sonar_issues(self.url, project_key, self.api_timeout)
 
     def get_details(self, project_key, rule_keys):
-        return get_sonar_details(self.url, project_key, rule_keys, self.api_timeout)
+        details = get_sonar_details(self.url, project_key, rule_keys, self.api_timeout)
+
+        # Without measures, a file counts as not analyzed.
+        for path in self.unparsed:
+            if path in details["files"]:
+                details["files"][path] = {**details["files"][path], "measures": {}}
+
+        return details

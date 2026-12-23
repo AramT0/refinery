@@ -31,7 +31,13 @@ def choose_target(scan, only, language):
 
         if language is None and not found:
             names = join_names([name for item in LANGUAGES if item.can_improve for name in item.names.values()], "or")
-            raise ValueError(f"No {names} source files found in project.")
+            analyzed = sorted(
+                name for item in LANGUAGES for key, name in item.names.items() if scan.paths(SOURCE, {key})
+            )
+            raise ValueError(
+                f"No {names} source files found in project."
+                + (f" {join_names(analyzed, 'and')} files can be analyzed, but not improved yet." if analyzed else "")
+            )
 
         target = language or max(found, key=lambda item: item.improve_first).key
         other_files = sum(count for key, count in counts.items() if key != target)

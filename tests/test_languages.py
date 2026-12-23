@@ -187,7 +187,7 @@ def test_project_without_python(tmp_path):
 def test_project_without_source_files(tmp_path):
     create(tmp_path, "a.d.ts")
 
-    with pytest.raises(ValueError, match="No JavaScript, Python or TypeScript source files"):
+    with pytest.raises(ValueError, match="No Go, Java, JavaScript, Kotlin, PHP, Python or TypeScript source files"):
         analyze(tmp_path, ANSWERS)
 
 def test_only_scripts_and_too_many_of_them(tmp_path):

@@ -1,13 +1,13 @@
 ---
 name: analyze
-description: Analyze Python, JavaScript and TypeScript code quality using the refinery MCP server, for a single file or a whole project with its linked files. Use when the user requests code analysis, project or directory analysis, static analysis, quality scoring, dependency or import analysis, or SonarQube issue detection.
+description: Analyze Python, JavaScript, TypeScript, Java, Kotlin, Go and PHP code quality using the refinery MCP server, for a single file or a whole project with its linked files. Use when the user requests code analysis, project or directory analysis, static analysis, quality scoring, dependency or import analysis, or SonarQube issue detection.
 ---
 
 # Code Quality Analysis
 
 ## Objective
 
-Analyze Python, JavaScript and TypeScript code using the refinery MCP server and present the analysis results to the user. The server supports two modes:
+Analyze Python, JavaScript, TypeScript, Java, Kotlin, Go and PHP code using the refinery MCP server and present the analysis results to the user. The server supports two modes:
 
 - **File mode** analyzes a single source file with the analyze_code tool.
 - **Project mode** analyzes every source file of a project together with the analyze_project tool, including how the Python files import each other.
@@ -19,7 +19,7 @@ Analyze Python, JavaScript and TypeScript code using the refinery MCP server and
 - Do not modify the source code, and do not write or change tests.
 - The only files this skill may create or change are those of the Test Coverage section: the coverage data and XML file, the coverage_report setting, and the list of approved projects.
 - This skill never fixes anything. When the user wants a fix, see Next Step.
-- Only analyze Python, JavaScript and TypeScript code.
+- Only analyze Python, JavaScript, TypeScript, Java, Kotlin, Go and PHP code.
 
 ## Mode Selection
 
@@ -34,7 +34,7 @@ Analyze Python, JavaScript and TypeScript code using the refinery MCP server and
 - Accept absolute paths, relative paths, file names, and natural language references.
 - Search within the current project when the file path is incomplete.
 - Verify that the source file exists.
-- Verify that the source file has one of these extensions: .py, .js, .jsx, .mjs, .cjs, .ts, .tsx, .mts, .cts.
+- Verify that the source file has one of these extensions: .py, .js, .jsx, .mjs, .cjs, .ts, .tsx, .mts, .cts, .java, .kt, .go, .php.
 - If multiple files match the request, ask the user to select one.
 - If no matching file is found, ask the user to provide a valid file path.
 - If the requested file has another extension, explain that it is unsupported.
@@ -108,7 +108,7 @@ Analyze Python, JavaScript and TypeScript code using the refinery MCP server and
 
 SonarQube does not run tests. The engine sends it the coverage file (Cobertura XML) that the coverage_report setting in the project's .refinery.json names. Before calling analyze_project on a project with Python source files, make sure that file is current. Coverage never decides whether the analysis runs: whatever goes wrong here, analyze anyway and say why there is no coverage.
 
-Skip this section in file mode: running a whole test suite for one file is out of proportion. The engine then uses a coverage file that is already current. Skip it too for projects without Python files; coverage of JavaScript and TypeScript is not sent yet.
+Skip this section in file mode: running a whole test suite for one file is out of proportion. The engine then uses a coverage file that is already current. Skip it too for projects without Python files; coverage of the other languages is not sent yet.
 
 ### 1. Is the file current?
 
@@ -199,6 +199,7 @@ Present a detailed report, not a verdict. Do not say that the project or a file 
 - When coverage_problem is set, say that this language's score is not confirmed, and give the reason.
 - When imports is null, the file's imports could not be read (dependency_graph.unknown_links lists these files). Say that its links are unknown, not that it has none.
 - The improve skill can also fix JavaScript and TypeScript files, but only those that a Jest or Vitest test covers.
+- Java, Kotlin, Go and PHP are only analyzed: Refinery cannot fix these files yet.
 
 ### Status
 
@@ -233,9 +234,10 @@ Present a detailed report, not a verdict. Do not say that the project or a file 
 
 ### Next Step
 
-- When files are below the target score, end with one offer: let Refinery prepare the fixes. Say that it tests them and changes nothing before the user has seen and approved them. Name the choice: all failing files, or only some.
+- When files are below the target score, end with one offer: let Refinery prepare the fixes. Say that it tests them and changes nothing before the user has seen and approved them. Name the choice: all failing files, or only some. Count and offer only files that the improve skill can fix (Python, JavaScript and TypeScript). For Java, Kotlin, Go and PHP, say in one sentence that Refinery only analyzes them so far.
 - Many users only want the report. Offer once, and do not repeat it.
 - When everything is clean, say so and offer nothing.
 - When the user then wants something fixed, use the improve skill, whatever words they use and however small it is: "fix the issues", "fix the blocker", "fix cart.py line 17", or a button with such a text. Never edit the code yourself for it: a direct edit is not tested in the sandbox, not backed up and not analyzed again. The only exception is a user who explicitly asks for a change by hand.
+- When the user wants a Java, Kotlin, Go or PHP file fixed, say that Refinery cannot do it yet and that you could edit the file yourself, without its sandbox tests and backup. Do that only after a yes, then offer to analyze again.
 
 Respond in the user's language.

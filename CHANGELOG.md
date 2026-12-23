@@ -2,6 +2,14 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
+## Unreleased
+
+### Added
+- **Java, Kotlin, Go and PHP can be analyzed,** alone or together with the other languages, with a score and SonarQube's ratings for each. They cannot be improved yet, and Refinery says so instead of offering it. A file with a syntax error is reported as not analyzed, also in Java, where SonarQube itself shows it without any issue.
+
+### Changed
+- A project that holds files of these languages now gets them in its score and in the 200 files per language. Use `exclude` to leave them out.
+
 ## 0.50.0 (2026-12-23)
 
 Refinery asks before it changes your code. The test sandbox fits the project, and every release brings a fresh one.
