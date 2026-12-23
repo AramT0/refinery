@@ -7,7 +7,7 @@ Code quality for Claude Code: an MCP server and two Claude Code Skills that anal
 - **All or nothing.** The changes you approve are applied together or not at all. They are backed up first, and rolled back automatically when they make the result worse.
 - **You stay in control.** Refinery prepares and tests the fixes and shows you the changed lines. Nothing is written before you say yes: to all of them, or to the files you choose. Every applied change can be undone with `restore_backup`.
 
-> Status: 4.7.0. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
+> Status: 5.0.0. Developed and tested on Windows 11. The unit tests last ran on Windows, Linux and macOS for 3.6.0. See [Limitations](#limitations) before using it on real projects.
 
 ## How it works
 

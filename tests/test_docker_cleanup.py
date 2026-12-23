@@ -11,7 +11,7 @@ from workflows.docker_cleanup import clean_up_images
 
 MB = 1024 * 1024
 
-def image(name, version="4.8.0", path=None, size=200 * MB):
+def image(name, version="5.0.0", path=None, size=200 * MB):
     labels = {"refinery.sandbox": "1"}
 
     if version is not None:
@@ -21,13 +21,13 @@ def image(name, version="4.8.0", path=None, size=200 * MB):
 
 @pytest.fixture
 def docker(tmp_path, monkeypatch):
-    monkeypatch.setattr(project_image, "get_engine_version", lambda: "4.8.0")
+    monkeypatch.setattr(project_image, "get_engine_version", lambda: "5.0.0")
     docker = fake_docker()
     docker.list_images.return_value = [
         image("refinery-python-sandbox:current", path=tmp_path),
         image("refinery-python-sandbox:earlier", "4.7.9", tmp_path),
         image("refinery-python-sandbox:gone", path=tmp_path / "deleted"),
-        # Before 4.8.0 an image had neither a version nor a project.
+        # Before 5.0.0 an image had neither a version nor a project.
         image("python-test-sandbox-deps:1", None, size=300 * MB)
     ]
     docker.remove_image.return_value = None
@@ -45,7 +45,7 @@ def test_images_are_only_listed_at_first(docker, tmp_path):
         "refinery-python-sandbox:current": None,
         "refinery-python-sandbox:earlier": "made by another Refinery version (4.7.9)",
         "refinery-python-sandbox:gone": "its project folder no longer exists",
-        "python-test-sandbox-deps:1": "made by a Refinery version before 4.8.0"
+        "python-test-sandbox-deps:1": "made by a Refinery version before 5.0.0"
     }
     assert images["refinery-python-sandbox:current"]["project"] == str(tmp_path)
     assert images["python-test-sandbox-deps:1"] | {"created": "2026-12-22", "size_mb": 300} == images["python-test-sandbox-deps:1"]

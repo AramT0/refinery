@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.0.0 (2026-12-23)
 
 Refinery asks before it changes your code. The test sandbox fits the project, and every release brings a fresh one.
 
