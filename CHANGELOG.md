@@ -339,7 +339,7 @@ Fewer moving parts: one improvement workflow, one approval tool, one place for t
 
 ## 0.27.0 (2026-12-06)
 
-The first public release: the engine is a Claude Code plugin that other people can install.
+The engine is now a Claude Code plugin.
 
 ### Claude Code plugin
 - **Tests found in more layouts.** Imports are also resolved through pytest's `pythonpath` setting, through nested projects (for example `examples/app/pyproject.toml`) and their `src/` folders, and through the folder of each test file. Before this, flat layouts such as the engine's own reported every file as untested, and `improve_project` generated tests for them.
