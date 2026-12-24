@@ -56,26 +56,31 @@ function summarize(check: Check) {
 
 type Value = { label: string; value: string; color: 'success' | 'error' | 'inactive' | 'suggestion' }
 
-function getValues(check: Check): Value[] {
-    const values: Value[] = []
-
+function describeTests(check: Check): Value {
     if (!check.test) {
-        values.push({ label: 'Tests', value: 'Not run', color: 'inactive' })
-    } else if (check.test === 'passed') {
-        values.push({ label: 'Tests', value: `✓ ${check.count || 'Passed'}, ${check.seconds} s`, color: 'success' })
-    } else {
-        values.push({ label: 'Tests', value: '✗ Failed', color: 'error' })
+        return { label: 'Tests', value: 'Not run', color: 'inactive' }
     }
 
-    if (check.gate) {
-        const hasPassed = check.gate === 'passed'
-        const issues = check.issueCount ? `, ${check.issueCount} ${check.issueCount === 1 ? 'issue' : 'issues'}` : ''
-        values.push({
-            label: 'SonarQube', value: (hasPassed ? '✓ Passed' : '✗ Failed') + issues, color: hasPassed ? 'success' : 'error'
-        })
-    } else {
-        values.push({ label: 'SonarQube', value: check.hasSonar ? 'Not run' : 'Not used', color: 'inactive' })
+    return check.test === 'passed'
+        ? { label: 'Tests', value: `✓ ${check.count || 'Passed'}, ${check.seconds} s`, color: 'success' }
+        : { label: 'Tests', value: '✗ Failed', color: 'error' }
+}
+
+function describeSonar(check: Check): Value {
+    if (!check.gate) {
+        return { label: 'SonarQube', value: check.hasSonar ? 'Not run' : 'Not used', color: 'inactive' }
     }
+
+    const noun = check.issueCount === 1 ? 'issue' : 'issues'
+    const issues = check.issueCount ? `, ${check.issueCount} ${noun}` : ''
+
+    return check.gate === 'passed'
+        ? { label: 'SonarQube', value: `✓ Passed${issues}`, color: 'success' }
+        : { label: 'SonarQube', value: `✗ Failed${issues}`, color: 'error' }
+}
+
+function getValues(check: Check): Value[] {
+    const values = [describeTests(check), describeSonar(check)]
 
     if (check.head) {
         values.push({ label: 'Checked', value: `${check.head.slice(0, 7)} → ${check.main}`, color: 'suggestion' })
