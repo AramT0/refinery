@@ -128,7 +128,7 @@ The Skills pick file mode or project mode from your request. They ask when the p
 
 ### Is my branch ready to merge?
 
-Ask Claude: "Is this branch ready to merge?" The check Skill merges your commits with the newest main branch in a temporary copy, and installs, builds, tests and starts the project in a Docker container. The answer is READY, NOT READY with the reason, or COULD NOT CHECK. It works for any language that runs in a Linux container, and needs Git 2.38 or newer but no SonarQube. The commands are in `refinery-check.json` in your project; Claude writes it, and nothing runs before you approve it. This part is new and has not been tried on many projects yet. See [docs/BRANCH_CHECK.md](docs/BRANCH_CHECK.md).
+Ask Claude: "Is this branch ready to merge?" The check Skill merges your commits with the newest main branch in a temporary copy, and installs, builds, tests and starts the project in a Docker container. Then SonarQube judges the code that the branch changes, and only that, also with the free version. The answer is READY, NOT READY with the reason, or COULD NOT CHECK. It works for any language that runs in a Linux container, and needs Git 2.38 or newer. A project can leave out SonarQube. The commands are in `refinery-check.json` in your project; Claude writes it, and nothing runs before you approve it. This part is new and has not been tried on many projects yet. See [docs/BRANCH_CHECK.md](docs/BRANCH_CHECK.md).
 
 ### MCP tools
 

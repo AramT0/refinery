@@ -14,6 +14,15 @@
                 "REFINERY_WEIGHT_INFO": "${user_config.weight_info}",
                 "PYTHONUTF8": "1"
             }
+        },
+        "check": {
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/refinery-server",
+            "args": ["${CLAUDE_PLUGIN_DATA}"],
+            "env": {
+                "REFINERY_SCRIPT": "scripts/server.py",
+                "SONAR_TOKEN": "${user_config.sonar_token}",
+                "SONAR_HOST_URL": "${user_config.sonar_host_url}"
+            }
         }
     }
 }

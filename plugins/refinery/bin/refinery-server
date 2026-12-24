@@ -1,9 +1,10 @@
 #!/bin/sh
-# Starts the refinery MCP server through engine/launcher.py.
+# Starts an MCP server of the plugin: engine/launcher.py, or the script
+# that REFINERY_SCRIPT names, relative to the plugin.
 # Picks REFINERY_PYTHON, or the first Python 3.12+ on PATH. With no
 # such Python, any Python runs the launcher so it can report the problem.
 
-LAUNCHER="$(dirname "$0")/../engine/launcher.py"
+LAUNCHER="$(dirname "$0")/../${REFINERY_SCRIPT:-engine/launcher.py}"
 
 if [ -n "$REFINERY_PYTHON" ]; then
     exec "$REFINERY_PYTHON" "$LAUNCHER" "$@"

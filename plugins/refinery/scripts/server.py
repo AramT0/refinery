@@ -1,0 +1,142 @@
+"""
+The plugin's MCP server: one tool, which runs check.py.
+
+Claude Code gives the SonarQube token of the plugin's settings only to
+this program, so neither Claude nor a file ever holds it. It speaks the
+Model Context Protocol (JSON lines) itself, without any package.
+"""
+
+import json
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+# Claude Code stops a call that is silent for too long.
+PROGRESS_SECONDS = 10
+
+TOOL = {
+    "name": "check_branch",
+    "description": (
+        "Check whether the current Git branch of a project is ready to merge: merges it with the newest main in a "
+        "temporary copy, installs, builds, tests and starts it in a Docker container, and lets SonarQube judge the "
+        "new code. The first line of the answer is READY, NOT READY, COULD NOT CHECK or NEEDS APPROVAL. Can take "
+        "many minutes. Changes no file of the project."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "project": {"type": "string", "description": "Absolute path of the project folder."},
+            "into": {"type": "string", "description": "The branch to merge into, when it is not the main branch."},
+            "approve": {
+                "type": "string",
+                "description": "The code of a NEEDS APPROVAL answer, only after the user agreed to the shown commands."
+            }
+        },
+        "required": ["project"]
+    }
+}
+
+class Server:
+    def __init__(self, data_folder, output):
+        self.data_folder = data_folder
+        self.output = output
+        self.lock = threading.Lock()
+        self.running = {}
+
+    def send(self, **message):
+        with self.lock:
+            self.output.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+            self.output.flush()
+
+    def handle(self, message):
+        method, request_id = message.get("method"), message.get("id")
+        parameters = message.get("params") or {}
+
+        if method == "initialize":
+            self.send(id=request_id, result={
+                "protocolVersion": parameters.get("protocolVersion", "2025-06-18"),
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "refinery-check", "version": "1"}
+            })
+        elif method == "tools/list":
+            self.send(id=request_id, result={"tools": [TOOL]})
+        elif method == "tools/call" and parameters.get("name") == TOOL["name"]:
+            # In a thread: the server has to answer and to cancel meanwhile.
+            threading.Thread(target=self.call, args=(request_id, parameters), daemon=True).start()
+        elif method == "notifications/cancelled":
+            self.cancel(parameters.get("requestId"))
+        elif method == "ping":
+            self.send(id=request_id, result={})
+        elif request_id is not None:
+            self.send(id=request_id, error={"code": -32601, "message": f"Unknown request: {method}"})
+
+    def call(self, request_id, parameters):
+        arguments = parameters.get("arguments") or {}
+        project = arguments.get("project")
+
+        if not isinstance(project, str) or not Path(project).is_absolute():
+            self.answer(request_id, "project must be the absolute path of a folder.", True)
+            return
+
+        command = [
+            sys.executable, "-B", "-X", "utf8", str(Path(__file__).with_name("check.py")), project,
+            f"--data={self.data_folder}",
+            # In one piece, so that no value can become an option.
+            *(f"--{name}={arguments[name]}" for name in ("into", "approve") if arguments.get(name))
+        ]
+        # A program of its own, which a cancelled call can stop. Its input is
+        # closed: the server's own is the protocol.
+        process = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            encoding="utf-8", errors="replace"
+        )
+        self.running[request_id] = process
+        text = self.wait(process, (parameters.get("_meta") or {}).get("progressToken"))
+
+        # A cancelled call gets no answer.
+        if self.running.pop(request_id, None):
+            self.answer(request_id, text, False)
+
+    def wait(self, process, progress_token):
+        seconds = 0
+
+        while True:
+            try:
+                return process.communicate(timeout=PROGRESS_SECONDS)[0]
+            except subprocess.TimeoutExpired:
+                seconds += PROGRESS_SECONDS
+
+                if progress_token is not None:
+                    self.send(method="notifications/progress", params={
+                        "progressToken": progress_token, "progress": seconds,
+                        "message": f"Checking the branch ({seconds} s)"
+                    })
+
+    def answer(self, request_id, text, is_error):
+        self.send(id=request_id, result={"content": [{"type": "text", "text": text}], "isError": is_error})
+
+    def cancel(self, request_id):
+        process = self.running.pop(request_id, None)
+
+        if process:
+            process.kill()
+
+    def stop(self):
+        for request_id in list(self.running):
+            self.cancel(request_id)
+
+def main():
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    server = Server(sys.argv[1], sys.stdout)
+
+    try:
+        for line in sys.stdin:
+            if line.strip():
+                server.handle(json.loads(line))
+    finally:
+        server.stop()
+
+if __name__ == "__main__":
+    main()

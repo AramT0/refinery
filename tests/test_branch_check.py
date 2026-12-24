@@ -11,6 +11,7 @@ import prepare
 import run
 from prepare import CouldNotCheck
 from run import Step
+from sonar import Gate
 
 SETTINGS = {"image": "python:3.12", "install": "pip install x", "build": "make", "test": "pytest", "start": "serve"}
 
@@ -330,6 +331,38 @@ def test_missing_settings(project, run_check):
 
     assert "has no refinery-check.json yet" in run_check()[1]
 
+@pytest.fixture
+def with_sonar(project):
+    settings = {**SETTINGS, "sonar": {"sonar.sources": "."}}
+    (project / "refinery-check.json").write_text(json.dumps(settings))
+
+@pytest.mark.parametrize("gate, expected", [(Gate(True), 0), (Gate(False, ["issues on new code: 1"]), 1)])
+def test_the_quality_gate_decides_too(with_sonar, run_check, docker, monkeypatch, gate, expected):
+    copies = []
+
+    def judge(server, settings, container, main_copy):
+        copies.append((main_copy / "app.py").read_text())
+        return gate
+
+    monkeypatch.setattr(check, "connect", lambda: "server")
+    monkeypatch.setattr(check, "judge", judge)
+    code, output = run_check()
+
+    assert code == expected
+    assert copies == ["a = 1\n"]
+    assert "quality gate" in output and "not part of this check" not in output
+
+def test_no_test_runs_when_sonarqube_cannot_be_used(with_sonar, run_check, docker, monkeypatch):
+    monkeypatch.delenv("SONAR_TOKEN")
+    code, output = run_check()
+
+    assert code == 2
+    assert "no SonarQube token" in output
+    assert docker.calls == []
+
+def test_without_sonarqube_the_answer_says_so(run_check):
+    assert "SonarQube is not part of this check" in run_check()[1]
+
 # ---------------------------------------------------------------------
 # run: Docker commands
 # ---------------------------------------------------------------------
@@ -392,7 +425,7 @@ def test_the_container_has_no_internet_and_is_removed(monkeypatch):
 
     command, process = started[0]
     assert command[command.index("--network") + 1] == "none"
-    assert ("rm", "--force", "box") in calls
+    assert ("rm", "--force", "--volumes", "box") in calls
     assert process.poll() is not None
 
 def test_a_container_that_does_not_start_says_why(monkeypatch):
