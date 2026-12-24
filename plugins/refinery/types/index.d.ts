@@ -10,7 +10,8 @@ export type Check = {
     gate: 'passed' | 'FAILED' | null
     /** False when the project's settings leave SonarQube out. */
     hasSonar: boolean
-    issues: string[]
+    /** How many the answer lists. */
+    issueCount: number
     /** The first 12 characters of the checked commit; empty when there was no check. */
     head: string
     main: string

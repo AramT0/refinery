@@ -24,28 +24,9 @@ export function readAnswer(text: string, project: string): Check | null {
         count: output.match(/\b\d+ passed\b/g)?.at(-1) ?? '',
         gate: (gate?.[1] ?? null) as Check['gate'],
         hasSonar: !head.includes('\nNote: SonarQube is not part of this check'),
-        issues: gate ? [...head.matchAll(/^ {2}- (.+)$/gm)].map(match => match[1] ?? '') : [],
+        issueCount: gate ? (head.match(/^ {2}- /gm)?.length ?? 0) : 0,
         head: checked?.[1] ?? '',
         main: checked?.[2] ?? '',
         project
     }
-}
-
-export type IssueGroup = { message: string; file: string; lines: string[] }
-
-/** The same problem in the same file becomes one entry. issues: "shop/a.py:3 Unused. (python:S1481)" */
-export function groupIssues(issues: string[]): IssueGroup[] {
-    const groups = new Map<string, IssueGroup>()
-
-    for (const issue of issues) {
-        const [, file = '', line = '', text = issue] = /^(.+?):(\d+) (.*)$/.exec(issue) ?? []
-        // Without the rule's name, which the chat shows.
-        const message = text.replace(/ \([\w-]+:\w+\)$/, '').replaceAll('`', '')
-        const key = `${file} ${message}`
-        const group = groups.get(key) ?? { message, file, lines: [] }
-        group.lines.push(line)
-        groups.set(key, group)
-    }
-
-    return [...groups.values()]
 }

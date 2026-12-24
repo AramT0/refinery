@@ -1,11 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { Check } from '../types'
-import { groupIssues, readAnswer } from './answer'
+import { readAnswer } from './answer'
 
 const TOOLS = ['mcp__plugin_refinery_check__merge_ready', 'mcp__plugin_refinery_check__scan_only'] as const
-const SHOWN_ISSUES = 5
-const SHOWN_LINES = 4
 
 const last = atom({ plugin: 'refinery', key: 'last' } as const, null)
 const isRunning = atom({ plugin: 'refinery', key: 'isRunning' } as const, false)
@@ -48,19 +46,19 @@ function summarize(check: Check) {
         return [check.test && (check.count || 'Tests passed'), check.gate && 'Quality gate passed'].filter(Boolean).join('  ·  ')
     }
 
-    // The verdict and the details say already that it is the quality gate.
+    // Short, because the chat has the whole answer.
     const reason = check.reason.replace(/^SonarQube's quality gate failed: /, '').replace(/ \([^()]*\)/g, '').replace(/\.$/, '')
 
     return reason.charAt(0).toUpperCase() + reason.slice(1)
 }
 
-type Value = { label: string; value: string; color?: 'success' | 'error' }
+type Value = { label: string; value: string; color: 'success' | 'error' | 'inactive' | 'suggestion' }
 
 function getValues(check: Check): Value[] {
     const values: Value[] = []
 
     if (!check.test) {
-        values.push({ label: 'Tests', value: 'Not run' })
+        values.push({ label: 'Tests', value: 'Not run', color: 'inactive' })
     } else if (check.test === 'passed') {
         values.push({ label: 'Tests', value: `✓ ${check.count || 'Passed'}, ${check.seconds} s`, color: 'success' })
     } else {
@@ -69,13 +67,16 @@ function getValues(check: Check): Value[] {
 
     if (check.gate) {
         const hasPassed = check.gate === 'passed'
-        values.push({ label: 'SonarQube', value: hasPassed ? '✓ Passed' : '✗ Failed', color: hasPassed ? 'success' : 'error' })
+        const issues = check.issueCount ? `, ${check.issueCount} ${check.issueCount === 1 ? 'issue' : 'issues'}` : ''
+        values.push({
+            label: 'SonarQube', value: (hasPassed ? '✓ Passed' : '✗ Failed') + issues, color: hasPassed ? 'success' : 'error'
+        })
     } else {
-        values.push({ label: 'SonarQube', value: check.hasSonar ? 'Not run' : 'Not used' })
+        values.push({ label: 'SonarQube', value: check.hasSonar ? 'Not run' : 'Not used', color: 'inactive' })
     }
 
     if (check.head) {
-        values.push({ label: 'Checked', value: `${check.head.slice(0, 7)} → ${check.main}` })
+        values.push({ label: 'Checked', value: `${check.head.slice(0, 7)} → ${check.main}`, color: 'suggestion' })
     }
 
     return values
@@ -140,10 +141,6 @@ export const register: Register = on => {
 
         const open = await read($, isOpen)
         const outdated = await read($, isOutdated)
-        const groups = groupIssues(check.issues)
-        const hidden = groups.slice(SHOWN_ISSUES).reduce((sum, group) => sum + group.lines.length, 0)
-        // The line above shows a single reason already, and the list says more than its number.
-        const showsReason = !isGood(check) && (check.issues.length === 0 || check.reason.includes(';'))
 
         return (
             <Box flexDirection="column" gap={1} width={width}>
@@ -152,7 +149,9 @@ export const register: Register = on => {
                         <Text color={outdated ? 'inactive' : getColor(check)} bold>● {capitalize(check.verdict)}</Text>
                     </Box>
                     <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                        <Text dimColor wrap="truncate-end">{outdated ? 'Outdated: the project is on another commit now' : summarize(check)}</Text>
+                        <Text color={outdated ? 'warning' : undefined} dimColor={!outdated} wrap="truncate-end">
+                            {outdated ? 'Outdated: the project is on another commit now' : summarize(check)}
+                        </Text>
                     </Box>
                     <Box flexDirection="row" flexShrink={0} gap={1}>
                         <Button key="check" plain label="Check" onPress={() => $.command.run({ command: 'refinery:merge-ready' })} />
@@ -168,22 +167,6 @@ export const register: Register = on => {
                                 <Text color={color} bold>{value}</Text>
                             </Box>
                         ))}
-                    </Box>
-                )}
-                {open && showsReason && <Text>{check.reason}</Text>}
-                {open && groups.length > 0 && (
-                    <Box flexDirection="column">
-                        {groups.slice(0, SHOWN_ISSUES).map(({ message, file, lines }) => (
-                            <Box key={`${file} ${message}`} flexDirection="row" gap={2}>
-                                <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                                    <Text wrap="truncate-end">{message}</Text>
-                                </Box>
-                                <Box flexShrink={0}>
-                                    <Text dimColor>{file.split('/').at(-1)}:{lines.slice(0, SHOWN_LINES).join(', ')}{lines.length > SHOWN_LINES ? ', …' : ''}</Text>
-                                </Box>
-                            </Box>
-                        ))}
-                        {hidden > 0 && <Text dimColor size="caption">+{hidden} more in the chat</Text>}
                     </Box>
                 )}
             </Box>

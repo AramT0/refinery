@@ -63,33 +63,16 @@ test('READY, on every surface, whatever the tests printed', async ($, on) => {
     }
 })
 
-test('a failed gate lists the first issues in the details', async ($, on) => {
+test('a failed gate shows how many issues there are, not which', async ($, on) => {
     setUp(on, FAILED_GATE)
     await call($)
     const ui = await $.ui.mount(BAND)
-    expect(await has(ui, /a\.py/)).toBe(false)
     await ui.press({ key: 'details' })
 
     expect(await has(ui, /● Not ready$/)).toBe(true)
     expect(await has(ui, /^Issues on new code: 7$/)).toBe(true)
-    expect(await has(ui, /quality gate failed/)).toBe(false)
-    expect(await has(ui, /^Unused 4 x\.$/)).toBe(true)
-    expect(await has(ui, /^a\.py:5$/)).toBe(true)
-    expect(await has(ui, /^a\.py:6$/)).toBe(false)
-    expect(await has(ui, /\+2 more/)).toBe(true)
-    await ui.unmount()
-})
-
-test('the same problem on several lines is one entry', async ($, on) => {
-    const lines = [70, 76, 87, 130, 140].map(line => `  - hooks/b.tsx:${line} Rename \`$\`. (typescript:S7718)`)
-    setUp(on, FAILED_GATE.replace(issues.join('\n'), () => lines.join('\n')))
-    await call($)
-    const ui = await $.ui.mount(BAND)
-    await ui.press({ key: 'details' })
-
-    expect(await has(ui, /^Rename \$\.$/)).toBe(true)
-    expect(await has(ui, /^b\.tsx:70, 76, 87, 130, …$/)).toBe(true)
-    expect(await has(ui, /more in the chat/)).toBe(false)
+    expect(await has(ui, /^✗ Failed, 7 issues$/)).toBe(true)
+    expect(await has(ui, /a\.py|Unused/)).toBe(false)
     await ui.unmount()
 })
 
@@ -101,7 +84,7 @@ test('SonarQube did not run after a failed test', async ($, on) => {
 
     expect(await has(ui, /^✗ Failed$/)).toBe(true)
     expect(await has(ui, /^Not run$/)).toBe(true)
-    expect(await has(ui, /^The test step failed with exit code 1\.$/)).toBe(true)
+    expect(await has(ui, /^The test step failed with exit code 1$/)).toBe(true)
     await ui.unmount()
 })
 

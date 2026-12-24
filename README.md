@@ -22,7 +22,7 @@ Ask Claude: *"Is this branch ready to merge?"*, or type `/refinery:merge-ready`.
 
 For a quick look while you are still working, ask Claude to *scan this branch*, or type `/refinery:scan-only`. It does the same without tests, coverage and start: SonarQube alone judges the new code. The answer is `PASSED` or `NOT PASSED`, and never means that the branch is ready to merge.
 
-From the first check of a session on, a bar above the message box shows the last answer. **Check** and **Scan** start a new one, and **Details** shows the tests and SonarQube's issues. When you commit or switch to another commit, the answer turns grey and is marked as outdated. The bar does not notice new commits on main.
+From the first check of a session on, a bar above the message box shows the last answer. **Check** and **Scan** start a new one, and **Details** shows how the tests and SonarQube went. The issues themselves are in the chat. When you commit or switch to another commit, the answer turns grey and is marked as outdated. The bar does not notice new commits on main.
 
 Small scripts decide the answer, not Claude. Claude works out the project's commands, explains a failure, and offers you ways to fix it. It changes nothing before you choose one.
 
