@@ -20,6 +20,6 @@ export type Check = {
 
 declare module 'claude-code' {
     interface PluginState {
-        refinery: { last: Check | null; isRunning: boolean; isOutdated: boolean; isOpen: boolean }
+        refinery: { last: Check | null; running: 'Checking' | 'Scanning' | null; isOutdated: boolean; isOpen: boolean }
     }
 }

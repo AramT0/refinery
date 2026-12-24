@@ -3,12 +3,13 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Check } from '../types'
 import { readAnswer } from './answer'
 
-const TOOLS = ['mcp__plugin_refinery_check__check', 'mcp__plugin_refinery_check__scan'] as const
+const CHECK = 'mcp__plugin_refinery_check__check'
+const SCAN = 'mcp__plugin_refinery_check__scan'
 // A thin line, in cells. The terminal has only whole ones, so it gets characters.
 const LINE = 0.12
 
 const last = atom({ plugin: 'refinery', key: 'last' } as const, null)
-const isRunning = atom({ plugin: 'refinery', key: 'isRunning' } as const, false)
+const running = atom({ plugin: 'refinery', key: 'running' } as const, null)
 const isOutdated = atom({ plugin: 'refinery', key: 'isOutdated' } as const, false)
 const isOpen = atom({ plugin: 'refinery', key: 'isOpen' } as const, false)
 
@@ -97,8 +98,8 @@ function getValues(check: Check): Value[] {
 }
 
 export const register: Register = on => {
-    on('tool.call', { tool: TOOLS }, async ($, e, next) => {
-        await update($, isRunning, () => true)
+    on('tool.call', { tool: [CHECK, SCAN] }, async ($, e, next) => {
+        await update($, running, () => (e.tool === SCAN ? 'Scanning' : 'Checking'))
 
         try {
             const ran = await next(e)
@@ -112,7 +113,7 @@ export const register: Register = on => {
 
             return ran
         } finally {
-            await update($, isRunning, () => false)
+            await update($, running, () => null)
         }
     })
 
@@ -125,7 +126,7 @@ export const register: Register = on => {
     on('turn.complete', async ($, e, next) => {
         if (e.agentId === undefined) {
             // A check that was cut off, for example by a reload, must not look as if it still runs.
-            await update($, isRunning, () => false)
+            await update($, running, () => null)
         }
 
         await compareCommit($)
@@ -135,10 +136,10 @@ export const register: Register = on => {
 
     on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
         const check = await read($, last)
-        const running = await read($, isRunning)
+        const activity = await read($, running)
 
         // Hidden until the first check of the session.
-        if (e.props.hasSurvey || (!check && !running)) {
+        if (e.props.hasSurvey || (!check && !activity)) {
             return next(e)
         }
 
@@ -146,10 +147,10 @@ export const register: Register = on => {
         const isTerminal = e.surface === 'terminal'
         const width = isTerminal ? e.props.bodyColumns : undefined
 
-        if (running || !check) {
+        if (activity || !check) {
             return (
                 <Box flexDirection="row" alignItems="center" gap={2} width={width}>
-                    <Text color="suggestion" bold>● Checking…</Text>
+                    <Text color="suggestion" bold>● {activity}…</Text>
                     <Text dimColor>This can take a few minutes</Text>
                 </Box>
             )

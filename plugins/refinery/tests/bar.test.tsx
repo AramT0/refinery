@@ -8,6 +8,7 @@ const BAND = {
     }
 } as const
 const TOOL = 'mcp__plugin_refinery_check__check'
+const SCAN = 'mcp__plugin_refinery_check__scan'
 const HEAD = '0123456789ab'
 const END = `Checked: ${HEAD} merged into origin/main (ba9876543210)`
 const READY = [
@@ -48,6 +49,29 @@ test('it is hidden until the first check, also after a text that is no answer', 
 
     expect(await has(ui, /nothing/)).toBe(true)
     await ui.unmount()
+})
+
+test('it says what is running', async ($, on) => {
+    let finish = () => {}
+    let begin = () => {}
+    on('tool.call', () => new Promise(resolve => {
+        finish = () => resolve({ result: {}, text: READY })
+        begin()
+    }))
+
+    for (const [tool, shown] of [[TOOL, /^● Checking…$/], [SCAN, /^● Scanning…$/]] as const) {
+        const begun = new Promise<void>(resolve => { begin = resolve })
+        const running = $.tool.call({ tool, project: '/shop' } as any)
+        await begun
+        const ui = await $.ui.mount(BAND)
+        expect(await has(ui, shown)).toBe(true)
+        expect(await ui.find({ key: 'scan' })).toBe(undefined)
+
+        finish()
+        await running
+        expect(await has(ui, /^● Ready$/)).toBe(true)
+        await ui.unmount()
+    }
 })
 
 test('READY, on every surface, whatever the tests printed', async ($, on) => {
