@@ -1,6 +1,6 @@
 # Is my branch ready to merge? One-page design
 
-**Status: approved on 24 December 2026. Steps 1 and 2 are done: the scripts gave the right answer on small Python, TypeScript and Go projects in real containers.** When all steps are done, it replaces the current engine.
+**Status: approved and built on 24 December 2026.** It gave the right answer on small Python, TypeScript and Go projects and on Refinery itself, in real containers and with a real SonarQube. It replaced the old engine.
 
 ## Goal
 
@@ -40,7 +40,7 @@ Claude never decides the verdict. After a fix, the whole check runs again. After
 
 ## The project's settings file
 
-Claude writes it, you approve it, and it is saved with the project as `refinery-check.json` (not in `.refinery`, which Git ignores):
+Claude writes it, you approve it, and it is saved with the project as `refinery-check.json`:
 
 ```json
 {
@@ -60,11 +60,11 @@ Without `sonar`, the check runs without SonarQube, and the answer says so.
 
 **The SonarQube token** is in the plugin's settings. Claude Code gives it only to the `server` program. It is never in a command, a file or an answer.
 
-## What goes, what stays
+## What went, what stayed
 
-- **Goes:** the engine, file scan, import map, scores, reports, backups, score settings, and the `analyze` and `improve` skills. Git does the undoing.
-- **Stays:** the plugin itself, the SonarQube address and token settings, `compose.yaml`, and the safety limits of the Docker sandbox (no internet during tests, limited memory and time).
-- **The old version** stays available under the tag `v0.51.0`.
+- **Gone:** the engine, file scan, import map, scores, reports, backups, score settings, and the `analyze` and `improve` skills. Git does the undoing.
+- **Stayed:** the plugin itself, the SonarQube address and token settings, `compose.yaml`, and the safety limits of the Docker sandbox (no internet during tests, limited memory and time).
+- **The old version** is available under the tag `v0.81.0`, its last release.
 
 ## Known limits
 
@@ -81,13 +81,6 @@ Without `sonar`, the check runs without SonarQube, and the answer says so.
 1. No code for a specific language.
 2. Each script does one job and can be tested on its own.
 3. Before adding code, ask whether Claude, Git, Docker or the test tool can already do it.
-
-## Steps
-
-1. Build it next to the old engine, which keeps working.
-2. Try it on a small Python, a TypeScript and a Go project.
-3. Add SonarQube and coverage (done, tried on the same three languages).
-4. Remove the old engine.
 
 ## Decided
 

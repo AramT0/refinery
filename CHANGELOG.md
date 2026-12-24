@@ -2,6 +2,18 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
+## Unreleased
+
+Refinery now does one thing: it checks whether a branch is ready to merge.
+
+### Removed
+- **The old engine**, with its file scan, import map, scores, reports, backups and generated tests, and the `analyze` and `improve` skills. Claude reads and fixes code in every language itself, and Git does the undoing. The last version with the engine is 0.81.0.
+- The settings for the passing score and the points per issue. The SonarQube token and URL stay.
+- The plugin's own Python environment. It needs no packages anymore, so it starts at once.
+
+### Changed
+- `.refinery.json` and the `.refinery` folder in a project are not used anymore and can be deleted. Backups of the old engine are in `.refinery`, so look there first.
+
 ## 0.81.0 (2026-12-24)
 
 The branch check does what a company's CI and SonarQube do together.

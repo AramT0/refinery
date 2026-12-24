@@ -1,25 +1,17 @@
 #!/bin/sh
-# Starts an MCP server of the plugin: engine/launcher.py, or the script
-# that REFINERY_SCRIPT names, relative to the plugin.
-# Picks REFINERY_PYTHON, or the first Python 3.12+ on PATH. With no
-# such Python, any Python runs the launcher so it can report the problem.
+# Starts the plugin's MCP server, scripts/server.py, with REFINERY_PYTHON
+# or the first Python 3.12+ on PATH.
 
-LAUNCHER="$(dirname "$0")/../${REFINERY_SCRIPT:-engine/launcher.py}"
+SERVER="$(dirname "$0")/../scripts/server.py"
 
 if [ -n "$REFINERY_PYTHON" ]; then
-    exec "$REFINERY_PYTHON" "$LAUNCHER" "$@"
+    exec "$REFINERY_PYTHON" "$SERVER" "$@"
 fi
 
-for candidate in python3.13 python3.12 python3 python; do
+for candidate in python3 python python3.13 python3.12; do
     if command -v "$candidate" >/dev/null 2>&1 &&
         "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)' >/dev/null 2>&1; then
-        exec "$candidate" "$LAUNCHER" "$@"
-    fi
-done
-
-for candidate in python3 python; do
-    if command -v "$candidate" >/dev/null 2>&1; then
-        exec "$candidate" "$LAUNCHER" "$@"
+        exec "$candidate" "$SERVER" "$@"
     fi
 done
 

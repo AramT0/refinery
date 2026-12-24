@@ -111,7 +111,7 @@ def ask_for_approval(settings, code):
         "",
         *(f"- {name}: {'(none)' if value is None else value}" for name, value in settings.items()),
         "",
-        f"After a yes, run check.py again with: --approve {code}"
+        f"After a yes, call check_branch again with approve set to: {code}"
     ])
 
 def check_main(branch, settings, steps, folder):
