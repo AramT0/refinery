@@ -76,6 +76,23 @@ test('a failed gate shows how many issues there are, not which', async ($, on) =
     await ui.unmount()
 })
 
+test('coverage is shown in percent, with what it needs', async ($, on) => {
+    const current = setUp(on, '')
+
+    for (const [reason, shown] of [
+        ['coverage on new code: 0.0 (at least 80 required)', 'Test coverage: 0% (needs 80%)'],
+        ['issues on new code: 7 (at most 0 allowed); coverage on new code: 79.96 (at least 80 required)',
+            'Issues on new code: 7; test coverage: 79.9% (needs 80%)']
+    ] as const) {
+        current.text = `NOT READY\nSonarQube's quality gate failed: ${reason}.\n\n- SonarQube's quality gate: FAILED\n\n${END}`
+        await call($)
+        const ui = await $.ui.mount(BAND)
+
+        expect((await ui.find({ type: 'Text', text: /coverage/ }))?.text.trim()).toBe(shown)
+        await ui.unmount()
+    }
+})
+
 test('the details are drawn on every surface', async ($, on) => {
     setUp(on, READY)
     await call($)

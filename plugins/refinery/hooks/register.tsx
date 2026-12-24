@@ -49,7 +49,14 @@ function summarize(check: Check) {
     }
 
     // Short, because the chat has the whole answer.
-    const reason = check.reason.replace(/^SonarQube's quality gate failed: /, '').replace(/ \([^()]*\)/g, '').replace(/\.$/, '')
+    const reason = check.reason
+        .replace(/^SonarQube's quality gate failed: /, '')
+        // Rounded down, so that 79.96 does not look like the 80 it needs.
+        .replace(/\bcoverage on new code: ([\d.]+) \(at least ([\d.]+) required\)/, (_, actual, needed) => (
+            `test coverage: ${Math.floor(Number(actual) * 10) / 10}% (needs ${needed}%)`
+        ))
+        .replace(/ \(at (?:most|least) [^()]*\)/g, '')
+        .replace(/\.$/, '')
 
     return reason.charAt(0).toUpperCase() + reason.slice(1)
 }
