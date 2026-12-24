@@ -22,6 +22,8 @@ Ask Claude: *"Is this branch ready to merge?"*, or type `/refinery:merge-ready`.
 
 For a quick look while you are still working, ask Claude to *scan this branch*, or type `/refinery:scan-only`. It does the same without tests, coverage and start: SonarQube alone judges the new code. The answer is `PASSED` or `NOT PASSED`, and never means that the branch is ready to merge.
 
+From the first check of a session on, a bar above the message box shows the last answer. **Check** and **Scan** start a new one, and **Details** shows the tests and SonarQube's issues. When you commit or switch to another commit, the answer turns grey and is marked as outdated. The bar does not notice new commits on main.
+
 Small scripts decide the answer, not Claude. Claude works out the project's commands, explains a failure, and offers you ways to fix it. It changes nothing before you choose one.
 
 ## Requirements
@@ -144,13 +146,16 @@ py -3.12 -m venv .venv
 
 On macOS and Linux, use `python3 -m venv .venv` and `.venv/bin/python`.
 
-The tests need Git, but no Docker and no SonarQube. To try the plugin from your clone, start Claude Code with `claude --plugin-dir plugins/refinery`. `claude plugin validate plugins/refinery` checks the plugin.
+The tests need Git, but no Docker and no SonarQube. To try the plugin from your clone, start Claude Code with `claude --plugin-dir plugins/refinery`. `claude plugin validate plugins/refinery` checks the plugin, and `claude plugin test plugins/refinery` tests its bar.
 
 ```
 plugins/refinery/             The plugin: everything a user installs
   .claude-plugin/plugin.json  Name, version, icon and settings
   .mcp.json                   Starts the server
   bin/                        Start scripts that find Python
+  hooks/                      The bar above the message box
+  types/                      The values the bar remembers
+  tests/                      The bar's tests
   skills/                     What Claude does: merge-ready and scan-only
   scripts/
     server.py                 Gives Claude the two tools
