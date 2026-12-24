@@ -1,34 +1,49 @@
-"""Decides READY or NOT READY from the results alone, and writes the answer."""
+"""Decides the answer from the results alone, and writes it."""
 
 READY = "READY"
 NOT_READY = "NOT READY"
+# Without tests, a branch is never called ready.
+PASSED = "PASSED"
+NOT_PASSED = "NOT PASSED"
 COULD_NOT_CHECK = "COULD NOT CHECK"
 
-def decide(branch, steps, gate=None):
+def decide(branch, steps, gate=None, has_tests=True):
     """
     Returns (verdict, reason). steps: what ran on the combined copy.
     gate: SonarQube's answer, None when the project does not use it.
+    has_tests: False for an analysis, which SonarQube alone decides.
     """
 
+    bad = NOT_READY if has_tests else NOT_PASSED
+
     if branch.tree is None:
-        return NOT_READY, f"The branch conflicts with {branch.main_name} in: {', '.join(branch.conflicts)}"
+        return bad, f"The branch conflicts with {branch.main_name} in: {', '.join(branch.conflicts)}"
 
     # Never READY without a test that passed.
     failed = next((step for step in steps if not step.passed), None)
 
     if failed is None:
-        if not any(step.name == "test" for step in steps):
+        if has_tests and not any(step.name == "test" for step in steps):
             return COULD_NOT_CHECK, "The tests did not run."
 
+        if not has_tests and not gate:
+            return COULD_NOT_CHECK, "SonarQube did not judge the code."
+
         if gate and not gate.passed:
-            return NOT_READY, f"SonarQube's quality gate failed: {'; '.join(gate.problems)}."
+            return bad, f"SonarQube's quality gate failed: {'; '.join(gate.problems)}."
+
+        if not has_tests:
+            return PASSED, (
+                "SonarQube's quality gate passed for the new code. No tests ran, so this does not mean that the "
+                "branch is ready to merge."
+            )
 
         return READY, f"It merges with {branch.main_name} without conflicts, and every step passed."
 
     if failed.exit_code is None:
-        return NOT_READY, f"The {failed.name} step was stopped after {failed.seconds} seconds."
+        return bad, f"The {failed.name} step was stopped after {failed.seconds} seconds."
 
-    return NOT_READY, f"The {failed.name} step failed with exit code {failed.exit_code}."
+    return bad, f"The {failed.name} step failed with exit code {failed.exit_code}."
 
 def compare_with_main(main_name, steps, main_steps):
     """Whether main has the problem too. It never changes the verdict."""

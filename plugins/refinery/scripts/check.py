@@ -4,7 +4,9 @@ Is the current branch ready to merge? Runs prepare, run, sonar and verdict.
     python check.py <project> --data <folder> [--into <branch>]
     python check.py <project> --data <folder> --approve <code>
 
-Exit codes: 0 READY, 1 NOT READY, 2 COULD NOT CHECK, 3 NEEDS APPROVAL.
+With --analyze, SonarQube judges the new code without any test.
+
+Exit codes: 0 READY or PASSED, 1 NOT READY or NOT PASSED, 2 COULD NOT CHECK, 3 NEEDS APPROVAL.
 """
 
 import argparse
@@ -17,7 +19,9 @@ from pathlib import Path
 from prepare import CouldNotCheck, combine, read_git, write_copy
 from run import run_steps
 from sonar import RESERVED, connect, judge
-from verdict import COULD_NOT_CHECK, NOT_READY, READY, compare_with_main, decide, write_answer
+from verdict import (
+    COULD_NOT_CHECK, NOT_PASSED, NOT_READY, PASSED, READY, compare_with_main, decide, write_answer
+)
 
 SETTINGS_FILE = "refinery-check.json"
 COMMANDS = ("install", "build", "test", "start")
@@ -25,8 +29,12 @@ COMMANDS = ("install", "build", "test", "start")
 PROPERTIES = ("sonar", "coverage")
 ALLOWED = ("image", *COMMANDS, *PROPERTIES)
 IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]*")
+# In the order they run. The start comes last, so a server never takes a
+# port the tests need.
+CHECK_STEPS = ("build", "test", "start")
+ANALYSIS_STEPS = ("build",)
 NEEDS_APPROVAL = "NEEDS APPROVAL"
-EXIT_CODES = {READY: 0, NOT_READY: 1, COULD_NOT_CHECK: 2, NEEDS_APPROVAL: 3}
+EXIT_CODES = {READY: 0, PASSED: 0, NOT_READY: 1, NOT_PASSED: 1, COULD_NOT_CHECK: 2, NEEDS_APPROVAL: 3}
 
 def read_settings(root, copy):
     """
@@ -111,25 +119,34 @@ def ask_for_approval(settings, code):
         "",
         *(f"- {name}: {'(none)' if value is None else value}" for name, value in settings.items()),
         "",
-        f"After a yes, call check_branch again with approve set to: {code}"
+        f"After a yes, call the tool again with approve set to: {code}"
     ])
 
-def check_main(branch, settings, steps, folder):
+def leave_out_coverage(settings):
+    """Without tests there is no coverage, and SonarQube would count all new code as untested."""
+
+    if settings["sonar"] is None:
+        raise CouldNotCheck(f"An analysis needs SonarQube, but {SETTINGS_FILE} has no sonar.")
+
+    return {**settings, "sonar": {**settings["sonar"], "sonar.coverage.exclusions": "**/*"}, "coverage": None}
+
+def check_main(branch, settings, names, steps, folder):
     """Runs the same commands on main alone. Returns (its steps, what that says)."""
 
     try:
         if not (folder / "main").exists():
             write_copy(branch.root, branch.main, folder / "main")
 
-        main_steps = run_steps(settings, folder / "main")
+        main_steps = run_steps(settings, folder / "main", names)
     except CouldNotCheck as error:
         return [], f"Whether {branch.main_name} has the same problem is not known: {error}"
 
     return main_steps, compare_with_main(branch.main_name, steps, main_steps)
 
-def check(project, data_folder, main_branch=None):
+def check(project, data_folder, main_branch=None, has_tests=True):
     """Returns (verdict, the answer as text)."""
 
+    names = CHECK_STEPS if has_tests else ANALYSIS_STEPS
     branch = combine(project, main_branch)
 
     # Something that is still open for a moment must not hide the answer.
@@ -145,6 +162,9 @@ def check(project, data_folder, main_branch=None):
             if not is_approved(data_folder, code):
                 return NEEDS_APPROVAL, ask_for_approval(settings, code)
 
+            if not has_tests:
+                settings = leave_out_coverage(settings)
+
             finish = None
 
             if settings["sonar"] is None:
@@ -157,14 +177,14 @@ def check(project, data_folder, main_branch=None):
                 def finish(container):
                     gates.append(judge(server, settings, container, folder / "main"))
 
-            steps = run_steps(settings, folder / "project", finish=finish)
+            steps = run_steps(settings, folder / "project", names, finish)
 
             if not steps[-1].passed:
-                main_steps, note = check_main(branch, settings, steps, folder)
+                main_steps, note = check_main(branch, settings, names, steps, folder)
                 branch.notes.append(note)
 
     gate = gates[0] if gates else None
-    verdict, reason = decide(branch, steps, gate)
+    verdict, reason = decide(branch, steps, gate, has_tests)
 
     return verdict, write_answer(verdict, reason, branch, steps, main_steps, branch.notes, gate)
 
@@ -174,6 +194,7 @@ def main(arguments=None):
     parser.add_argument("--data", required=True, help="the folder that keeps the approvals")
     parser.add_argument("--into", help="the branch to merge into (default: the main branch)")
     parser.add_argument("--approve", metavar="CODE", help="remember that the user approved the shown commands")
+    parser.add_argument("--analyze", action="store_true", help="run no tests; SonarQube alone judges the new code")
     options = parser.parse_args(arguments)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -181,7 +202,7 @@ def main(arguments=None):
         if options.approve:
             approve(options.data, options.approve)
 
-        verdict, answer = check(options.project, options.data, options.into)
+        verdict, answer = check(options.project, options.data, options.into, not options.analyze)
     except CouldNotCheck as error:
         verdict, answer = COULD_NOT_CHECK, write_answer(COULD_NOT_CHECK, str(error))
     # An error in the check itself must not look like a verdict.

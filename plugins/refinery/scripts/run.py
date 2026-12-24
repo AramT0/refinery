@@ -163,7 +163,7 @@ def run_in_container(container, name, command):
 
     return step
 
-def run_steps(settings, copy, names=("build", "test", "start"), finish=None):
+def run_steps(settings, copy, names, finish=None):
     """
     Runs install and the named steps on a copy of the project, up to the
     first that fails. The copy is only read. finish: called with the name
@@ -193,7 +193,6 @@ def run_steps(settings, copy, names=("build", "test", "start"), finish=None):
         steps = [install]
 
         with open_container(name):
-            # The start comes last, so a server never takes a port the tests need.
             for step_name in names:
                 if settings[step_name]:
                     steps.append(run_in_container(name, step_name, settings[step_name]))

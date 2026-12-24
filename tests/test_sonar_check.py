@@ -351,6 +351,6 @@ def test_the_scans_run_only_after_every_step_passed(tmp_path, monkeypatch, exit_
     monkeypatch.setattr(
         run, "run_docker", lambda *arguments, **options: (exit_code if arguments[0] == "exec" else 0, "")
     )
-    run.run_steps(SETTINGS, tmp_path / "copy", finish=lambda name: calls.append("box"))
+    run.run_steps(SETTINGS, tmp_path / "copy", ("test",), lambda name: calls.append("box"))
 
     assert calls == finished
