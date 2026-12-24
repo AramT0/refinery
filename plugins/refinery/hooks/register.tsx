@@ -4,6 +4,8 @@ import type { Check } from '../types'
 import { readAnswer } from './answer'
 
 const TOOLS = ['mcp__plugin_refinery_check__merge_ready', 'mcp__plugin_refinery_check__scan_only'] as const
+// A thin line, in cells. The terminal has only whole ones, so it gets characters.
+const LINE = 0.12
 
 const last = atom({ plugin: 'refinery', key: 'last' } as const, null)
 const isRunning = atom({ plugin: 'refinery', key: 'isRunning' } as const, false)
@@ -128,7 +130,8 @@ export const register: Register = on => {
         }
 
         const { Box, Button, Text } = $.ui.resolve(e)
-        const width = e.surface === 'terminal' ? e.props.bodyColumns : undefined
+        const isTerminal = e.surface === 'terminal'
+        const width = isTerminal ? e.props.bodyColumns : undefined
 
         if (running || !check) {
             return (
@@ -141,6 +144,7 @@ export const register: Register = on => {
 
         const open = await read($, isOpen)
         const outdated = await read($, isOutdated)
+        const values = getValues(check)
 
         return (
             <Box flexDirection="column" gap={1} width={width}>
@@ -159,14 +163,20 @@ export const register: Register = on => {
                         <Button key="details" plain dimColor label={open ? 'Hide' : 'Details'} onPress={() => update($, isOpen, now => !now)} />
                     </Box>
                 </Box>
+                {open && (isTerminal
+                    ? <Text dimColor>{'─'.repeat(e.props.bodyColumns)}</Text>
+                    : <Box width="100%" height={LINE} backgroundColor="promptBorder" />)}
                 {open && (
-                    <Box flexDirection="row" gap={4}>
-                        {getValues(check).map(({ label, value, color }) => (
-                            <Box key={label} flexDirection="column">
+                    <Box flexDirection="row" alignItems="stretch" width="100%">
+                        {values.flatMap(({ label, value, color }, index) => [
+                            index > 0 && (isTerminal
+                                ? <Text dimColor>{'│\n│'}</Text>
+                                : <Box flexShrink={0} width={LINE} backgroundColor="promptBorder" />),
+                            <Box key={label} flexDirection="column" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0} width={`${Math.floor(100 / values.length)}%`}>
                                 <Text dimColor size="caption">{label}</Text>
-                                <Text color={color} bold>{value}</Text>
+                                <Text color={color} bold wrap="truncate-end">{value}</Text>
                             </Box>
-                        ))}
+                        ])}
                     </Box>
                 )}
             </Box>

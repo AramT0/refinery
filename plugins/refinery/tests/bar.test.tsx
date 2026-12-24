@@ -76,6 +76,24 @@ test('a failed gate shows how many issues there are, not which', async ($, on) =
     await ui.unmount()
 })
 
+test('the details are drawn on every surface', async ($, on) => {
+    setUp(on, READY)
+    await call($)
+
+    for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+        const ui = await $.ui.mount({ ...BAND, surface } as any)
+
+        if (!await has(ui, /^Tests$/)) {
+            await ui.press({ key: 'details' })
+        }
+
+        expect(await has(ui, /^✓ 140 passed, 94 s$/)).toBe(true)
+        expect(await has(ui, /^✓ Passed$/)).toBe(true)
+        expect(await has(ui, /^0123456 → origin\/main$/)).toBe(true)
+        await ui.unmount()
+    }
+})
+
 test('SonarQube did not run after a failed test', async ($, on) => {
     setUp(on, FAILED_TEST)
     await call($)
