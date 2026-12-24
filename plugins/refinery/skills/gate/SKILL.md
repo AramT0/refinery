@@ -1,5 +1,5 @@
 ---
-name: check
+name: gate
 description: Check whether the current Git branch is ready to merge, in any programming language. Merges it with the newest main branch in a temporary copy, then installs, builds, tests and starts the project in a Docker container, and lets SonarQube judge the new code. Use when the user asks whether a branch or pull request is ready or safe to merge, wants a check before merging, or wants the project's tests run in a container.
 ---
 

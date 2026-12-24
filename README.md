@@ -6,7 +6,7 @@
 
 ## How it works
 
-Ask Claude: *"Is this branch ready to merge?"*
+Ask Claude: *"Is this branch ready to merge?"*, or type `/refinery:gate`.
 
 1. **Combine.** Your commits are merged with the newest main branch in a temporary copy. Your own files are not touched.
 2. **Run.** The project is installed, built, tested and started in a Docker container. Only the install has internet.
@@ -133,7 +133,7 @@ plugins/refinery/             The plugin: everything a user installs
   .claude-plugin/plugin.json  Name, version, icon and settings
   .mcp.json                   Starts the server
   bin/                        Start scripts that find Python
-  skills/check/               What Claude does
+  skills/gate/                What Claude does
   scripts/
     server.py                 Gives Claude the check as a tool
     check.py                  Runs the steps in order, after your approval

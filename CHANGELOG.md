@@ -2,6 +2,11 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
+## Unreleased
+
+### Changed
+- The `check` skill is now called `gate`: type `/refinery:gate`, or ask as before.
+
 ## 0.82.0 (2026-12-24)
 
 Refinery now does one thing: it checks whether a branch is ready to merge.

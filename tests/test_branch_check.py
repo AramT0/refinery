@@ -1,4 +1,4 @@
-"""The check skill's scripts, with real Git repositories and a stand-in for Docker."""
+"""The gate skill's scripts, with real Git repositories and a stand-in for Docker."""
 
 import json
 import shutil

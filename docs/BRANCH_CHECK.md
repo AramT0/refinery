@@ -4,7 +4,7 @@
 
 ## Goal
 
-One skill, `check`, answers one question: **is this branch ready to merge?** It works for any language that runs in a Linux container.
+One skill, `gate`, answers one question: **is this branch ready to merge?** It works for any language that runs in a Linux container.
 
 **Claude does the thinking. Small scripts do what must happen the same way every time.**
 
