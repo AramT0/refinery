@@ -90,7 +90,8 @@ export const register: Register = on => {
 
         try {
             const ran = await next(e)
-            const check = readAnswer(ran.text ?? '', String((e as { project?: unknown }).project ?? ''))
+            const project = 'project' in e && typeof e.project === 'string' ? e.project : ''
+            const check = readAnswer(ran.text ?? '', project)
 
             if (check) {
                 await update($, last, () => check)
@@ -101,13 +102,13 @@ export const register: Register = on => {
         } finally {
             await update($, isRunning, () => false)
         }
-    }).catch(($, e, next) => next(e))
+    })
 
     on('prompt.submit', async ($, e, next) => {
         await compareCommit($)
 
         return next(e)
-    }).catch(($, e, next) => next(e))
+    })
 
     on('turn.complete', async ($, e, next) => {
         if (e.agentId === undefined) {
@@ -118,7 +119,7 @@ export const register: Register = on => {
         await compareCommit($)
 
         return next(e)
-    }).catch(($, e, next) => next(e))
+    })
 
     on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
         const check = await read($, last)
@@ -167,8 +168,8 @@ export const register: Register = on => {
                     <Box flexDirection="row" alignItems="stretch" width="100%">
                         {values.flatMap(({ label, value, color }, index) => [
                             index > 0 && (isTerminal
-                                ? <Text dimColor>{'│\n│'}</Text>
-                                : <Box flexShrink={0} width={LINE} backgroundColor="promptBorder" />),
+                                ? <Box key={`${label} line`} flexShrink={0}><Text dimColor>{'│\n│'}</Text></Box>
+                                : <Box key={`${label} line`} flexShrink={0} width={LINE} backgroundColor="promptBorder" />),
                             <Box key={label} flexDirection="column" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0} width={`${Math.floor(100 / values.length)}%`}>
                                 <Text dimColor size="caption">{label}</Text>
                                 <Text color={color} bold wrap="truncate-end">{value}</Text>
@@ -178,5 +179,5 @@ export const register: Register = on => {
                 )}
             </Box>
         )
-    }).catch(($, e, next) => next(e))
+    })
 }
