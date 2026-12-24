@@ -4,7 +4,7 @@ Is the current branch ready to merge? Runs prepare, run, sonar and verdict.
     python check.py <project> --data <folder> [--into <branch>]
     python check.py <project> --data <folder> --approve <code>
 
-With --scan-only, SonarQube judges the new code without any test.
+With --scan, SonarQube judges the new code without any test.
 
 Exit codes: 0 READY or PASSED, 1 NOT READY or NOT PASSED, 2 COULD NOT CHECK, 3 NEEDS APPROVAL.
 """
@@ -261,7 +261,7 @@ def main(arguments=None):
     parser.add_argument("--data", required=True, help="the folder that keeps the approvals")
     parser.add_argument("--into", help="the branch to merge into (default: the main branch)")
     parser.add_argument("--approve", metavar="CODE", help="remember that the user approved the shown commands")
-    parser.add_argument("--scan-only", action="store_true", help="run no tests; SonarQube alone judges the new code")
+    parser.add_argument("--scan", action="store_true", help="run no tests; SonarQube alone judges the new code")
     options = parser.parse_args(arguments)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     # The scanner is another user in its container, and must be able to read
@@ -274,7 +274,7 @@ def main(arguments=None):
         if options.approve:
             approve(options.data, options.approve)
 
-        verdict, answer = check(options.project, options.data, options.into, not options.scan_only)
+        verdict, answer = check(options.project, options.data, options.into, not options.scan)
     except CouldNotCheck as error:
         verdict, answer = COULD_NOT_CHECK, write_answer(COULD_NOT_CHECK, str(error))
     # An error in the check itself must not look like a verdict.

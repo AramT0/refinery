@@ -7,7 +7,7 @@ const BAND = {
         scroll: { offset: 0, bodyRows: 20 }, view: {}
     }
 } as const
-const TOOL = 'mcp__plugin_refinery_check__merge_ready'
+const TOOL = 'mcp__plugin_refinery_check__check'
 const HEAD = '0123456789ab'
 const END = `Checked: ${HEAD} merged into origin/main (ba9876543210)`
 const READY = [
@@ -152,6 +152,6 @@ test('the buttons start the skills', async ($, on) => {
     await ui.press({ key: 'check' })
     await ui.press({ key: 'scan' })
 
-    expect(current.commands).toEqual(['refinery:merge-ready', 'refinery:scan-only'])
+    expect(current.commands).toEqual(['refinery:check', 'refinery:scan'])
     await ui.unmount()
 })

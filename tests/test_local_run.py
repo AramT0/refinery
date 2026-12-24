@@ -197,7 +197,7 @@ def test_an_analysis_that_has_nothing_to_run(run_local, monkeypatch):
     monkeypatch.setattr(check, "judge", lambda server, settings, place, main: Gate(isinstance(place, Folder)))
     run_local(sonar={"sonar.sources": "."})
 
-    assert run_local("--scan-only")[1].startswith("PASSED\n")
+    assert run_local("--scan")[1].startswith("PASSED\n")
 
 def test_the_scanner_sees_the_folder(tmp_path):
     folder = Folder(tmp_path)

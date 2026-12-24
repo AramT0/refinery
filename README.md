@@ -6,7 +6,7 @@
 
 ## How it works
 
-Ask Claude: *"Is this branch ready to merge?"*, or type `/refinery:merge-ready`.
+Ask Claude: *"Is this branch ready to merge?"*, or type `/refinery:check`.
 
 1. **Combine.** Your commits are merged with the newest main branch in a temporary copy. Your own files are not touched.
 2. **Run.** The project is installed, built, tested and started in a Docker container, or on your own computer if you choose so (see [Docker or local](#docker-or-local)).
@@ -20,7 +20,7 @@ Ask Claude: *"Is this branch ready to merge?"*, or type `/refinery:merge-ready`.
 | `COULD NOT CHECK` | The check itself could not run, for example because Docker is off. This says nothing about your branch. |
 | `NEEDS APPROVAL` | You have not approved the project's commands yet. |
 
-For a quick look while you are still working, ask Claude to *scan this branch*, or type `/refinery:scan-only`. It does the same without tests, coverage and start: SonarQube alone judges the new code. The answer is `PASSED` or `NOT PASSED`, and never means that the branch is ready to merge.
+For a quick look while you are still working, ask Claude to *scan this branch*, or type `/refinery:scan`. It does the same without tests, coverage and start: SonarQube alone judges the new code. The answer is `PASSED` or `NOT PASSED`, and never means that the branch is ready to merge.
 
 From the first check of a session on, a bar above the message box shows the last answer. **Check** and **Scan** start a new one, and **Details** shows how the tests and SonarQube went. The issues themselves are in the chat. When you commit or switch to another commit, the answer turns grey and is marked as outdated. The bar does not notice new commits on main.
 
@@ -156,7 +156,7 @@ plugins/refinery/             The plugin: everything a user installs
   hooks/                      The bar above the message box
   types/                      The values the bar remembers
   tests/                      The bar's tests
-  skills/                     What Claude does: merge-ready and scan-only
+  skills/                     What Claude does: check and scan
   scripts/
     server.py                 Gives Claude the two tools
     check.py                  Runs the steps in order, after your approval

@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Check } from '../types'
 import { readAnswer } from './answer'
 
-const TOOLS = ['mcp__plugin_refinery_check__merge_ready', 'mcp__plugin_refinery_check__scan_only'] as const
+const TOOLS = ['mcp__plugin_refinery_check__check', 'mcp__plugin_refinery_check__scan'] as const
 // A thin line, in cells. The terminal has only whole ones, so it gets characters.
 const LINE = 0.12
 
@@ -171,8 +171,8 @@ export const register: Register = on => {
                         </Text>
                     </Box>
                     <Box flexDirection="row" flexShrink={0} gap={1}>
-                        <Button key="check" plain label="Check" onPress={() => $.command.run({ command: 'refinery:merge-ready' })} />
-                        <Button key="scan" plain label="Scan" onPress={() => $.command.run({ command: 'refinery:scan-only' })} />
+                        <Button key="check" plain label="Check" onPress={() => $.command.run({ command: 'refinery:check' })} />
+                        <Button key="scan" plain label="Scan" onPress={() => $.command.run({ command: 'refinery:scan' })} />
                         <Button key="details" plain dimColor label={open ? 'Hide' : 'Details'} onPress={() => update($, isOpen, now => !now)} />
                     </Box>
                 </Box>
