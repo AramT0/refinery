@@ -4,6 +4,9 @@ Refinery is still in development, so its versions start with 0: `0.features.fixe
 
 ## Unreleased
 
+### Changed
+- `refinery-check.json` stays on your computer. Claude tells Git to ignore it there, and no longer suggests committing it. Files that are already committed keep working.
+
 ### Fixed
 - **On Windows, a project can no longer run its own `git.exe`** or `docker.exe` in place of the real one, before you approved anything.
 - A check keeps its answer when SonarQube fails to delete the temporary project afterwards.

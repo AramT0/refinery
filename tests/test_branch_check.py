@@ -331,6 +331,14 @@ def test_missing_settings(project, run_check):
 
     assert "has no refinery-check.json yet" in run_check()[1]
 
+    # The way the skill sets it up: only on this computer.
+    (project / ".git/info").mkdir(exist_ok=True)
+    (project / ".git/info/exclude").write_text("/refinery-check.json\n")
+    (project / "refinery-check.json").write_text(json.dumps(SETTINGS))
+
+    assert run_check()[0] == 0
+    assert git(project, "status", "--porcelain") == ""
+
 @pytest.fixture
 def with_sonar(project):
     settings = {**SETTINGS, "sonar": {"sonar.sources": "."}}
