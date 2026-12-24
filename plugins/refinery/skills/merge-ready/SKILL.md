@@ -5,7 +5,7 @@ description: Check whether the current Git branch is ready to merge, in any prog
 
 # Is this branch ready to merge?
 
-The script decides, not you. Your part is to work out the project's commands, explain a failure, and fix it when the user asks.
+The script decides, not you. Your part is to work out the project's commands, explain a failure, offer ways to fix it, and fix it when the user agrees.
 
 ## Run the check
 
@@ -22,7 +22,7 @@ The first line of the output is the answer:
 | Answer | What you do |
 |---|---|
 | `READY` | Say so. Look at the test output: when no test ran, say clearly that nothing was tested. |
-| `NOT READY` | Explain the reason in plain words, and whether main has the problem too. |
+| `NOT READY` | Explain the reason in plain words, and whether main has the problem too. Then offer fix options, see below. |
 | `COULD NOT CHECK` | Say why. This says nothing about the branch, so never present it as ready or not ready. |
 | `NEEDS APPROVAL` | See below. |
 
@@ -99,9 +99,26 @@ After `READY` or `NOT READY`, look at `git diff <main commit>...<branch commit>`
 
 This is your own reading, so say that it does not change the answer.
 
+## Offer fix options
+
+After every `NOT READY`, end with a question that offers two to four ways to go on. Use the AskUserQuestion tool when you have it. Look at the code first, so that each option says what would change and in which files. Put the one you recommend first, and always include not fixing anything now.
+
+| Problem | Options that can fit |
+|---|---|
+| Conflict with main | Merge main into the branch and solve the conflicts; show both sides first |
+| A step failed | Fix the cause; when there are several ways, one option for each |
+| The same step fails on main | Fix it in this branch, or in a branch of its own first |
+| SonarQube issues | Fix all; fix only the serious ones, and say that the answer stays `NOT READY` |
+| Too little coverage | Write tests for the new code that has none |
+| Security hotspot | Change the code; or the user reviews it, and say that the answer stays `NOT READY` |
+
+- With several kinds of problems, the first option is to fix all of them.
+- Never offer to make the check easier: no skipped tests, no `# noqa` or `# NOSONAR`, no exclusions, no lower limits.
+- After `READY`, offer something only when your own reading above found a real problem. After `COULD NOT CHECK`, say what the user can do so that the check can run.
+
 ## Fixing
 
-- Fix only when the user asks. Edit the files as in any other task.
+- Fix only what the user chose. Edit the files as in any other task.
 - Fix the code, not the test, unless the test itself is wrong. Then say so and ask first.
 - The check sees only commits. Ask before you commit, then run the whole check again.
 - After three tries that did not help, stop. Say what you tried and ask the user how to go on.

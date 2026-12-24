@@ -22,7 +22,7 @@ Ask Claude: *"Is this branch ready to merge?"*, or type `/refinery:merge-ready`.
 
 For a quick look while you are still working, ask Claude to *scan this branch*, or type `/refinery:scan`. It does the same without tests, coverage and start: SonarQube alone judges the new code. The answer is `PASSED` or `NOT PASSED`, and never means that the branch is ready to merge.
 
-Small scripts decide the answer, not Claude. Claude works out the project's commands, explains a failure, and fixes it when you ask.
+Small scripts decide the answer, not Claude. Claude works out the project's commands, explains a failure, and offers you ways to fix it. It changes nothing before you choose one.
 
 ## Requirements
 

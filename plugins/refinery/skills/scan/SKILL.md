@@ -9,12 +9,12 @@ The same check as the `merge-ready` skill, but without tests, coverage and start
 
 Call the `scan` tool of the plugin's `check` server with `project`, the absolute path of the project's folder.
 
-Read `${CLAUDE_PLUGIN_ROOT}/skills/merge-ready/SKILL.md` first. Its rules for the settings file, the approval, SonarQube and fixing count here too. An approval covers both tools. The settings need `sonar`.
+Read `${CLAUDE_PLUGIN_ROOT}/skills/merge-ready/SKILL.md` first. Its rules for the settings file, the approval, SonarQube, the fix options and fixing count here too. An approval covers both tools. The settings need `sonar`.
 
 | Answer | What you do |
 |---|---|
 | `PASSED` | Say so, and that no test ran. |
-| `NOT PASSED` | Explain each issue, or the step that failed, in plain words. |
+| `NOT PASSED` | Explain each issue, or the step that failed, in plain words. Then offer fix options, as in the `merge-ready` skill. |
 | `COULD NOT CHECK` | Say why. This says nothing about the branch. |
 | `NEEDS APPROVAL` | Show the commands and ask, as in the `merge-ready` skill. |
 

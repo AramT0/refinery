@@ -7,6 +7,7 @@ Refinery is still in development, so its versions start with 0: `0.features.fixe
 ### Added
 - **`scan`:** the same check without tests, coverage and start, for a quick look at the new code with SonarQube. Its answer is PASSED or NOT PASSED, never READY.
 - **Local runs:** with `"run": "local"` in `refinery-check.json`, the commands run on your own computer instead of in a container. That is for Windows and Mac programs, and for tests that need a screen, a local database or the internet. There is no protection, so the approval warns about it. The commands run with `sh` on every system (on Windows the one from Git), so a project needs only one settings file.
+- **Fix options:** after NOT READY or NOT PASSED, Claude offers ways to fix the problems, and changes nothing before you choose one.
 
 ### Changed
 - The `check` skill is now called `merge-ready`: type `/refinery:merge-ready`, or ask as before. Its tool is called `merge_ready`.

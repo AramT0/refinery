@@ -31,7 +31,7 @@ If the check itself cannot run (Docker or SonarQube is off, main cannot be downl
 |---|---|
 | Works out the project's commands, once | `prepare`: make the combined copy |
 | Explains why something failed | `run`: run the commands in a container |
-| Fixes it in the normal session, when you ask | `verdict`: read the results, give the answer |
+| Offers ways to fix it, and does the one you choose in the normal session | `verdict`: read the results, give the answer |
 | | `sonar`: the two scans and the quality gate |
 | | `check`: call them in order, after checking your approval |
 | | `server`: gives Claude the check as a tool |
