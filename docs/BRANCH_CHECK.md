@@ -4,7 +4,7 @@
 
 ## Goal
 
-One skill, `gate`, answers one question: **is this branch ready to merge?** It works for any language that runs in a Linux container.
+The skill `gate` answers one question: **is this branch ready to merge?** It works for any language. A second skill, `analyze`, is the same check without tests, coverage and start, for a quick look. It says PASSED or NOT PASSED, never READY.
 
 **Claude does the thinking. Small scripts do what must happen the same way every time.**
 
@@ -37,6 +37,16 @@ If the check itself cannot run (Docker or SonarQube is off, main cannot be downl
 | | `server`: gives Claude the check as a tool |
 
 Claude never decides the verdict. After a fix, the whole check runs again. After three failed tries, Claude stops and asks you.
+
+## Docker or local
+
+The commands run in a container, unless the settings say `"run": "local"`. That is for programs that need Windows, macOS, a screen or a local database.
+
+- **Same check, other place.** The copy, the steps, the time limits and SonarQube are the same. Only `run` knows the difference.
+- **No protection.** The commands have all the user's rights. So local is part of what the user approves, the approval warns about it, and Docker never becomes local by itself.
+- **Nothing stays.** The copy is in `refinery-checks` in the home folder and is deleted. Every program a command started ends with it, also when the check is stopped halfway.
+- **No token.** The commands do not get the variables that hold the plugin's settings.
+- **Coverage files** can hold full Windows paths. They are translated in the copy, because the scanner runs in a Linux container.
 
 ## The project's settings file
 
@@ -74,7 +84,7 @@ Without `sonar`, the check runs without SonarQube, and the answer says so.
 - A security hotspot in new code fails the usual gate, because nobody can review it in a temporary project.
 - For fewer than 20 new lines, SonarQube does not judge coverage. The answer says so.
 - Main must build, or there is nothing to compare with.
-- Tests that need a database or the internet do not work in the first version.
+- Tests that need a database or the internet do not work in a container, only locally.
 
 ## Rules that keep it small
 

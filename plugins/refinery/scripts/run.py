@@ -1,16 +1,19 @@
 """
-Runs a project's own commands in a container. Knows nothing about any
-language: a command that ends with 0 passed, anything else failed.
+Runs a project's own commands, in a container or on this computer. Knows
+nothing about any language: a command that ends with 0 passed, anything
+else failed.
 """
 
 import json
 import os
+import re
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from prepare import CouldNotCheck
@@ -22,6 +25,9 @@ START_SECONDS = 10
 MEMORY = "4g"
 LABEL = "refinery.check=1"
 OUTPUT_BYTES = 6000
+
+# What the commands of a local run have no business with.
+PRIVATE_VARIABLES = ("SONAR_", "CLAUDE", "ANTHROPIC_")
 
 LIMITS = (
     "--network", "none", "--memory", MEMORY, "--memory-swap", MEMORY, "--pids-limit", "2048",
@@ -39,8 +45,54 @@ class Step:
     output: str
     seconds: int
 
+@dataclass
+class Container:
+    """Where the steps ran. mount: docker options that show its files to the SonarQube scanner."""
+
+    name: str
+
+    @property
+    def mount(self):
+        return "--volumes-from", f"{self.name}:ro"
+
+    def has_file(self, path):
+        return run_docker("exec", self.name, "test", "-f", path)[0] == 0
+
+    def adapt(self, pattern):
+        """Nothing to do: the scanner sees the same paths as the tests did."""
+
+@dataclass
+class Folder:
+    """The same for a run on this computer."""
+
+    path: Path
+
+    @property
+    def mount(self):
+        return "--volume", f"{self.path}:/app:ro"
+
+    def has_file(self, path):
+        return (self.path / path).is_file()
+
+    def adapt(self, pattern):
+        """
+        Coverage files can name the code by its full path on this
+        computer. The scanner finds the same files under /app.
+        """
+
+        # Windows accepts both slashes, and any upper and lower case.
+        parts = r"[\\/]".join(re.escape(part) for part in re.split(r"[\\/]", str(self.path)))
+        full_path = re.compile(parts + r"""((?:[\\/][^\\/<>"'|:*?\r\n]*)*)""", re.IGNORECASE if os.name == "nt" else 0)
+
+        for path in self.path.glob(pattern):
+            # Never a file outside of the copy.
+            if path.is_file() and path.resolve().is_relative_to(self.path):
+                text = path.read_bytes().decode("utf-8", errors="surrogateescape")
+                text = full_path.sub(lambda match: "/app" + match[1].replace("\\", "/"), text)
+                path.write_bytes(text.encode("utf-8", errors="surrogateescape"))
+
 def stop(process):
-    # Docker starts helper programs, which must end with it.
+    # With the helper programs it started.
     if os.name == "nt":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
     else:
@@ -49,22 +101,24 @@ def stop(process):
     process.wait()
 
 def run_docker(*arguments, timeout=DOCKER_TIMEOUT, env=None):
-    """
-    Returns (exit code, end of the output); the exit code is None after
-    the time limit. env: more variables for docker itself.
-    """
+    """The same as run_program. env: more variables for docker itself."""
+
+    env = {**os.environ, "BUILDKIT_PROGRESS": "plain", "DOCKER_CLI_HINTS": "false", **(env or {})}
+
+    try:
+        return run_program(["docker", *arguments], timeout, env=env, stdin=subprocess.DEVNULL)
+    except FileNotFoundError as error:
+        raise CouldNotCheck("Docker was not found. Install Docker Desktop first.") from error
+
+def run_program(command, timeout, **options):
+    """Returns (exit code, end of the output); the exit code is None after the time limit."""
 
     # A file, not a pipe: it cannot fill up, and a helper program that is
     # still running does not keep us waiting for its end.
     with tempfile.TemporaryFile() as output:
-        try:
-            process = subprocess.Popen(
-                ["docker", *arguments], stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                env={**os.environ, "BUILDKIT_PROGRESS": "plain", "DOCKER_CLI_HINTS": "false", **(env or {})},
-                start_new_session=os.name != "nt"
-            )
-        except FileNotFoundError as error:
-            raise CouldNotCheck("Docker was not found. Install Docker Desktop first.") from error
+        process = subprocess.Popen(
+            command, stdout=output, stderr=subprocess.STDOUT, start_new_session=os.name != "nt", **options
+        )
 
         try:
             code = process.wait(timeout)
@@ -74,10 +128,18 @@ def run_docker(*arguments, timeout=DOCKER_TIMEOUT, env=None):
             if process.poll() is None:
                 stop(process)
 
+            if process.stdin:
+                process.stdin.close()
+
+            if os.name != "nt":
+                # Helpers can outlive the program, but they are still in its group.
+                with suppress(OSError):
+                    os.killpg(process.pid, signal.SIGKILL)
+
         size = output.seek(0, os.SEEK_END)
         output.seek(max(0, size - OUTPUT_BYTES))
 
-        return code, output.read().decode("utf-8", errors="replace").strip()
+        return code, output.read().decode("utf-8", errors="replace").replace("\r\n", "\n").strip()
 
 def ensure_docker():
     code, output = run_docker("version", "--format", "{{.Server.Version}}")
@@ -142,20 +204,18 @@ def open_container(name):
 def is_running(container):
     return run_docker("inspect", "--format", "{{.State.Running}}", container) == (0, "true")
 
-def run_step(name, command, *arguments, timeout=STEP_TIMEOUT):
-    started = time.monotonic()
-    code, output = run_docker(*arguments, timeout=timeout)
+def run_step(name, command, run):
+    """run: called with the time limit, returns (exit code, output)."""
 
-    return Step(name, command, code == 0, code, output, round(time.monotonic() - started))
+    is_start = name == "start"
+    started = time.monotonic()
+    code, output = run(START_SECONDS if is_start else STEP_TIMEOUT)
+    has_passed = code == 0 or (is_start and code is None)
+
+    return Step(name, command, has_passed, code, output, round(time.monotonic() - started))
 
 def run_in_container(container, name, command):
-    is_start = name == "start"
-    step = run_step(
-        name, command, "exec", container, "sh", "-c", command, timeout=START_SECONDS if is_start else STEP_TIMEOUT
-    )
-
-    if is_start and step.exit_code is None:
-        step.passed = True
+    step = run_step(name, command, lambda limit: run_docker("exec", container, "sh", "-c", command, timeout=limit))
 
     # When Docker itself broke, the command's exit code says nothing.
     if not step.passed and not is_running(container):
@@ -163,27 +223,54 @@ def run_in_container(container, name, command):
 
     return step
 
+def run_locally(name, command, folder):
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith(PRIVATE_VARIABLES)}
+    program = [sys.executable, "-B", str(Path(__file__).with_name("local.py")), command]
+
+    # Its input stays open for as long as this program runs.
+    return run_step(name, command, lambda limit: run_program(
+        program, limit, cwd=folder, env={**env, "CI": "true"}, stdin=subprocess.PIPE
+    ))
+
 def run_steps(settings, copy, names, finish=None):
     """
     Runs install and the named steps on a copy of the project, up to the
-    first that fails. The copy is only read. finish: called with the name
-    of the container, still running, when every step passed.
+    first that fails. finish: called with the Container or Folder they
+    ran in, while it still exists, when every step passed.
     """
 
+    run = run_steps_locally if settings.get("run") == "local" else run_steps_in_container
+
+    return run(settings, Path(copy), names, finish)
+
+def run_steps_locally(settings, copy, names, finish):
+    steps = [] if settings["install"] else [Step("install", "(nothing to install)", True, 0, "", 0)]
+
+    for name in ("install", *names):
+        if settings[name]:
+            steps.append(run_locally(name, settings[name], copy))
+
+            if not steps[-1].passed:
+                return steps
+
+    if finish:
+        finish(Folder(copy))
+
+    return steps
+
+def run_steps_in_container(settings, copy, names, finish):
     ensure_docker()
     ensure_image(settings["image"])
 
-    copy = Path(copy)
     name = f"refinery-check-{uuid.uuid4().hex[:12]}"
     # Next to the copy, where a .dockerignore of the project has no effect.
     dockerfile = copy.parent / f"{copy.name}.Dockerfile"
     dockerfile.write_text(create_dockerfile(settings, copy.name), encoding="utf-8")
 
     try:
-        install = run_step(
-            "install", settings["install"] or "(copy the files)",
-            "build", "--label", LABEL, "--tag", name, "--file", str(dockerfile), str(copy.parent)
-        )
+        install = run_step("install", settings["install"] or "(copy the files)", lambda limit: run_docker(
+            "build", "--label", LABEL, "--tag", name, "--file", str(dockerfile), str(copy.parent), timeout=limit
+        ))
 
         if not install.passed:
             ensure_docker()
@@ -201,7 +288,7 @@ def run_steps(settings, copy, names, finish=None):
                         return steps
 
             if finish:
-                finish(name)
+                finish(Container(name))
 
         return steps
     finally:

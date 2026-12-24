@@ -158,8 +158,8 @@ def get_address(url, platform=sys.platform):
     # Docker Desktop's name for this computer.
     return parts._replace(netloc=f"host.docker.internal:{parts.port or 80}").geturl(), ()
 
-def scan(server, key, container, properties):
-    """Scans the files of a running container and waits until SonarQube has processed them."""
+def scan(server, key, place, properties):
+    """Scans the files of a Container or Folder and waits until SonarQube has processed them."""
 
     url, network = get_address(server.url)
     fixed = {
@@ -173,7 +173,7 @@ def scan(server, key, container, properties):
         "project.settings": "/dev/null"
     }
     code, output = run_docker(
-        "run", "--rm", "--volumes-from", f"{container}:ro", "--volume", f"{CACHE_VOLUME}:/opt/sonar-scanner/.sonar",
+        "run", "--rm", *place.mount, "--volume", f"{CACHE_VOLUME}:/opt/sonar-scanner/.sonar",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges", *network, "--env", "SONAR_TOKEN", SCANNER_IMAGE,
         *(f"-D{name}={value}" for name, value in {**properties, **fixed}.items()),
         timeout=STEP_TIMEOUT, env={"SONAR_TOKEN": server.token}
@@ -251,34 +251,38 @@ def read_gate(server, key):
 
     return gate
 
-def find_missing_file(container, properties):
+def find_missing_file(place, properties):
     """A coverage file that the tests did not write, or None. Only single, plain paths are looked up."""
 
     for path in properties.values():
-        if not set(path) & set("*?,") and run_docker("exec", container, "test", "-f", path)[0] != 0:
+        if not set(path) & set("*?,") and not place.has_file(path):
             return path
 
     return None
 
-def judge(server, settings, container, main_copy):
-    """container: the running one with the combined copy, after its tests. Returns a Gate."""
+def judge(server, settings, place, main_copy):
+    """place: the Container or Folder with the combined copy, after its tests. Returns a Gate."""
 
-    missing = find_missing_file(container, settings["coverage"] or {})
+    missing = find_missing_file(place, settings["coverage"] or {})
 
     if missing:
         raise CouldNotCheck(f"The test step did not write the coverage file {missing}.")
+
+    for paths in (settings["coverage"] or {}).values():
+        for path in paths.split(","):
+            place.adapt(path.strip())
 
     ensure_image(SCANNER_IMAGE)
 
     with open_project(server) as key:
         # Built like the branch, or SonarQube would know more about one of them.
         steps = run_steps(
-            settings, main_copy, ("build",), lambda main_container: scan(server, key, main_container, settings["sonar"])
+            settings, main_copy, ("build",), lambda main_place: scan(server, key, main_place, settings["sonar"])
         )
 
         if not steps[-1].passed:
             raise CouldNotCheck(f"Main alone fails at the {steps[-1].name} step, so there is nothing to compare with.")
 
-        scan(server, key, container, {**settings["sonar"], **(settings["coverage"] or {})})
+        scan(server, key, place, {**settings["sonar"], **(settings["coverage"] or {})})
 
         return read_gate(server, key)
