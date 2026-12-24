@@ -4,8 +4,11 @@ READY = "READY"
 NOT_READY = "NOT READY"
 COULD_NOT_CHECK = "COULD NOT CHECK"
 
-def decide(branch, steps):
-    """Returns (verdict, reason). steps: what ran on the combined copy."""
+def decide(branch, steps, gate=None):
+    """
+    Returns (verdict, reason). steps: what ran on the combined copy.
+    gate: SonarQube's answer, None when the project does not use it.
+    """
 
     if branch.tree is None:
         return NOT_READY, f"The branch conflicts with {branch.main_name} in: {', '.join(branch.conflicts)}"
@@ -16,6 +19,9 @@ def decide(branch, steps):
     if failed is None:
         if not any(step.name == "test" for step in steps):
             return COULD_NOT_CHECK, "The tests did not run."
+
+        if gate and not gate.passed:
+            return NOT_READY, f"SonarQube's quality gate failed: {'; '.join(gate.problems)}."
 
         return READY, f"It merges with {branch.main_name} without conflicts, and every step passed."
 
@@ -43,11 +49,16 @@ def describe_step(step, title):
 
     return f"{title}{step.name}: {result} in {step.seconds} s: {step.command}"
 
-def write_answer(verdict, reason, branch=None, steps=(), main_steps=(), notes=()):
+def write_answer(verdict, reason, branch=None, steps=(), main_steps=(), notes=(), gate=None):
     lines = [verdict, reason]
 
     if steps:
         lines += ["", *(describe_step(step, "- ") for step in steps)]
+
+    if gate:
+        lines += [f"- SonarQube's quality gate: {'passed' if gate.passed else 'FAILED'}"]
+        lines += [f"  - {issue}" for issue in gate.issues]
+        notes = [*notes, *gate.notes]
 
     if notes:
         lines += ["", *(f"Note: {note}" for note in notes)]

@@ -1,9 +1,11 @@
 @echo off
-rem Starts the refinery MCP server through engine\launcher.py.
+rem Starts an MCP server of the plugin: engine\launcher.py, or the script
+rem that REFINERY_SCRIPT names, relative to the plugin.
 rem Picks REFINERY_PYTHON, or the first Python 3.12+ found. With no
 rem such Python, any Python runs the launcher so it can report the problem.
 setlocal
-set "LAUNCHER=%~dp0..\engine\launcher.py"
+if not defined REFINERY_SCRIPT set "REFINERY_SCRIPT=engine\launcher.py"
+set "LAUNCHER=%~dp0..\%REFINERY_SCRIPT%"
 
 if defined REFINERY_PYTHON (
     "%REFINERY_PYTHON%" "%LAUNCHER%" %*

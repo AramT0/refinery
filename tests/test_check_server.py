@@ -1,0 +1,91 @@
+"""The plugin's own MCP server, started as a real program, with a stand-in for check.py."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+import pytest
+
+PLUGIN = Path(__file__).parent.parent / "plugins/refinery"
+
+CHECK = """
+import os, sys, time
+if "slow" in sys.argv[1]:
+    open(os.path.join(os.path.dirname(__file__), "started"), "w").close()
+    time.sleep(60)
+print("READY\\n\\u00e7", sys.argv[2:], os.environ.get("SONAR_TOKEN"))
+"""
+
+class Client:
+    def __init__(self, folder):
+        shutil.copy(PLUGIN / "scripts/server.py", folder)
+        (folder / "check.py").write_text(CHECK, encoding="utf-8")
+        self.process = subprocess.Popen(
+            [sys.executable, str(folder / "server.py"), "the data"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            encoding="utf-8", env={**os.environ, "SONAR_TOKEN": "secret"}
+        )
+
+    def send(self, method, request_id=None, **parameters):
+        message = {"jsonrpc": "2.0", "method": method, "params": parameters}
+        self.process.stdin.write(json.dumps(message if request_id is None else {**message, "id": request_id}) + "\n")
+        self.process.stdin.flush()
+
+    def ask(self, method, **parameters):
+        self.send(method, 1, **parameters)
+
+        return json.loads(self.process.stdout.readline())
+
+    def check(self, **arguments):
+        result = self.ask("tools/call", name="check_branch", arguments=arguments)["result"]
+
+        return result["isError"], result["content"][0]["text"]
+
+@pytest.fixture
+def client(tmp_path):
+    client = Client(tmp_path)
+    yield client
+    client.process.kill()
+    client.process.communicate()
+
+def test_the_start_of_a_session(client):
+    assert client.ask("initialize", protocolVersion="2025-06-18")["result"]["protocolVersion"] == "2025-06-18"
+    client.send("notifications/initialized")
+    assert [tool["name"] for tool in client.ask("tools/list")["result"]["tools"]] == ["check_branch"]
+    assert client.ask("ping")["result"] == {}
+    assert client.ask("resources/list")["error"]["code"] == -32601
+
+def test_a_check(client, tmp_path):
+    is_error, text = client.check(project=str(tmp_path), into="--data=x", approve="abc")
+
+    assert not is_error
+    assert text.startswith("READY\n\u00e7")
+    assert "['--data=the data', '--into=--data=x', '--approve=abc'] secret" in text
+
+@pytest.mark.parametrize("project", [None, "shop", "--data=x", 5])
+def test_a_project_without_a_full_path(client, project):
+    assert client.check(project=project)[0]
+
+def test_the_server_answers_during_a_check_and_ends_with_its_input(client, tmp_path):
+    slow = str(tmp_path / "slow")
+    client.send("tools/call", 7, name="check_branch", arguments={"project": slow})
+    deadline = time.monotonic() + 20
+
+    while not (tmp_path / "started").exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+    assert client.ask("ping")["id"] == 1
+    client.send("notifications/cancelled", requestId=7)
+    # The cancelled call has no answer.
+    assert client.ask("ping")["id"] == 1
+    client.process.stdin.close()
+    assert client.process.wait(10) == 0
+
+def test_the_plugin_starts_it_with_the_token():
+    server = json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["check"]
+
+    assert server["env"]["SONAR_TOKEN"] == "${user_config.sonar_token}"
+    assert (PLUGIN / server["env"]["REFINERY_SCRIPT"]).is_file()

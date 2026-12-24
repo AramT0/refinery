@@ -48,8 +48,11 @@ def stop(process):
 
     process.wait()
 
-def run_docker(*arguments, timeout=DOCKER_TIMEOUT):
-    """Returns (exit code, end of the output); the exit code is None after the time limit."""
+def run_docker(*arguments, timeout=DOCKER_TIMEOUT, env=None):
+    """
+    Returns (exit code, end of the output); the exit code is None after
+    the time limit. env: more variables for docker itself.
+    """
 
     # A file, not a pipe: it cannot fill up, and a helper program that is
     # still running does not keep us waiting for its end.
@@ -57,7 +60,7 @@ def run_docker(*arguments, timeout=DOCKER_TIMEOUT):
         try:
             process = subprocess.Popen(
                 ["docker", *arguments], stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                env={**os.environ, "BUILDKIT_PROGRESS": "plain", "DOCKER_CLI_HINTS": "false"},
+                env={**os.environ, "BUILDKIT_PROGRESS": "plain", "DOCKER_CLI_HINTS": "false", **(env or {})},
                 start_new_session=os.name != "nt"
             )
         except FileNotFoundError as error:
@@ -110,6 +113,8 @@ def open_container(name):
         process = subprocess.Popen(
             [
                 "docker", "run", "--rm", "--interactive", "--init", "--name", name, *LIMITS,
+                # A volume, so that the SonarQube scanner can read the files too.
+                "--volume", "/app",
                 "--entrypoint", "sh", name, "-c", "cat"
             ],
             stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT, start_new_session=os.name != "nt"
@@ -128,7 +133,7 @@ def open_container(name):
 
             yield
         finally:
-            run_docker("rm", "--force", name)
+            run_docker("rm", "--force", "--volumes", name)
             process.stdin.close()
 
             if process.poll() is None:
@@ -158,10 +163,11 @@ def run_in_container(container, name, command):
 
     return step
 
-def run_steps(settings, copy):
+def run_steps(settings, copy, names=("build", "test", "start"), finish=None):
     """
-    Runs install, build, test and start on a copy of the project, up to
-    the first that fails. The copy is only read.
+    Runs install and the named steps on a copy of the project, up to the
+    first that fails. The copy is only read. finish: called with the name
+    of the container, still running, when every step passed.
     """
 
     ensure_docker()
@@ -188,12 +194,15 @@ def run_steps(settings, copy):
 
         with open_container(name):
             # The start comes last, so a server never takes a port the tests need.
-            for step_name in ("build", "test", "start"):
+            for step_name in names:
                 if settings[step_name]:
                     steps.append(run_in_container(name, step_name, settings[step_name]))
 
                     if not steps[-1].passed:
-                        break
+                        return steps
+
+            if finish:
+                finish(name)
 
         return steps
     finally:

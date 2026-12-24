@@ -1,5 +1,5 @@
 """
-Is the current branch ready to merge? Runs prepare, run and verdict.
+Is the current branch ready to merge? Runs prepare, run, sonar and verdict.
 
     python check.py <project> --data <folder> [--into <branch>]
     python check.py <project> --data <folder> --approve <code>
@@ -16,10 +16,14 @@ import tempfile
 from pathlib import Path
 from prepare import CouldNotCheck, combine, read_git, write_copy
 from run import run_steps
+from sonar import RESERVED, connect, judge
 from verdict import COULD_NOT_CHECK, NOT_READY, READY, compare_with_main, decide, write_answer
 
 SETTINGS_FILE = "refinery-check.json"
 COMMANDS = ("install", "build", "test", "start")
+# SonarQube properties: for both scans, and for the one after the tests.
+PROPERTIES = ("sonar", "coverage")
+ALLOWED = ("image", *COMMANDS, *PROPERTIES)
 IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]*")
 NEEDS_APPROVAL = "NEEDS APPROVAL"
 EXIT_CODES = {READY: 0, NOT_READY: 1, COULD_NOT_CHECK: 2, NEEDS_APPROVAL: 3}
@@ -43,18 +47,40 @@ def read_settings(root, copy):
     except ValueError as error:
         raise CouldNotCheck(f"{SETTINGS_FILE} is not valid JSON: {error}") from error
 
-    if not isinstance(settings, dict) or not settings.keys() <= {"image", *COMMANDS}:
-        raise CouldNotCheck(f"{SETTINGS_FILE} may only hold image, {', '.join(COMMANDS)}.")
+    if not isinstance(settings, dict) or not settings.keys() <= set(ALLOWED):
+        raise CouldNotCheck(f"{SETTINGS_FILE} may only hold {', '.join(ALLOWED)}.")
 
-    settings = {name: settings.get(name) for name in ("image", *COMMANDS)}
+    settings = {name: settings.get(name) for name in ALLOWED}
 
-    if any(value is not None and (not isinstance(value, str) or not value.strip()) for value in settings.values()):
-        raise CouldNotCheck(f"Every value in {SETTINGS_FILE} must be a text or null.")
+    if any(value is not None and (not isinstance(value, str) or not value.strip())
+           for value in (settings["image"], *(settings[name] for name in COMMANDS))):
+        raise CouldNotCheck(f"The image and the commands in {SETTINGS_FILE} must be a text or null.")
 
     if not settings["test"] or not IMAGE_NAME.fullmatch(settings["image"] or ""):
         raise CouldNotCheck(f"{SETTINGS_FILE} needs a test command and the name of a Docker image.")
 
+    check_properties(settings)
+
     return settings
+
+def check_properties(settings):
+    for name in PROPERTIES:
+        properties = settings[name]
+
+        if properties is None:
+            continue
+
+        if not isinstance(properties, dict) or not all(isinstance(value, str) for value in properties.values()):
+            raise CouldNotCheck(f"{name} in {SETTINGS_FILE} must hold SonarQube properties with text values.")
+
+        for key in properties:
+            if not re.fullmatch(r"sonar\.[A-Za-z0-9._-]+", key) or key.lower().startswith(
+                tuple(prefix.lower() for prefix in RESERVED)
+            ):
+                raise CouldNotCheck(f"{key} cannot be set in {SETTINGS_FILE}.")
+
+    if settings["coverage"] and settings["sonar"] is None:
+        raise CouldNotCheck(f"coverage in {SETTINGS_FILE} needs sonar as well.")
 
 def get_approval_code(root, settings):
     # For this project and exactly these commands.
@@ -83,7 +109,7 @@ def ask_for_approval(settings, code):
         NEEDS_APPROVAL,
         "The user has not approved these commands for this project yet:",
         "",
-        *(f"- {name}: {value or '(none)'}" for name, value in settings.items()),
+        *(f"- {name}: {'(none)' if value is None else value}" for name, value in settings.items()),
         "",
         f"After a yes, run check.py again with: --approve {code}"
     ])
@@ -92,7 +118,9 @@ def check_main(branch, settings, steps, folder):
     """Runs the same commands on main alone. Returns (its steps, what that says)."""
 
     try:
-        write_copy(branch.root, branch.main, folder / "main")
+        if not (folder / "main").exists():
+            write_copy(branch.root, branch.main, folder / "main")
+
         main_steps = run_steps(settings, folder / "main")
     except CouldNotCheck as error:
         return [], f"Whether {branch.main_name} has the same problem is not known: {error}"
@@ -107,7 +135,7 @@ def check(project, data_folder, main_branch=None):
     # Something that is still open for a moment must not hide the answer.
     with tempfile.TemporaryDirectory(prefix="refinery-check-", ignore_cleanup_errors=True) as folder:
         folder = Path(folder).resolve()
-        steps, main_steps = [], []
+        steps, main_steps, gates = [], [], []
 
         if branch.tree:
             write_copy(branch.root, branch.tree, folder / "project")
@@ -117,15 +145,28 @@ def check(project, data_folder, main_branch=None):
             if not is_approved(data_folder, code):
                 return NEEDS_APPROVAL, ask_for_approval(settings, code)
 
-            steps = run_steps(settings, folder / "project")
+            finish = None
+
+            if settings["sonar"] is None:
+                branch.notes.append("SonarQube is not part of this check: the project's settings have no sonar.")
+            else:
+                # First, so that a missing token does not cost a whole test run.
+                server = connect()
+                write_copy(branch.root, branch.main, folder / "main")
+
+                def finish(container):
+                    gates.append(judge(server, settings, container, folder / "main"))
+
+            steps = run_steps(settings, folder / "project", finish=finish)
 
             if not steps[-1].passed:
                 main_steps, note = check_main(branch, settings, steps, folder)
                 branch.notes.append(note)
 
-    verdict, reason = decide(branch, steps)
+    gate = gates[0] if gates else None
+    verdict, reason = decide(branch, steps, gate)
 
-    return verdict, write_answer(verdict, reason, branch, steps, main_steps, branch.notes)
+    return verdict, write_answer(verdict, reason, branch, steps, main_steps, branch.notes, gate)
 
 def main(arguments=None):
     parser = argparse.ArgumentParser(description="Is the current branch ready to merge?")

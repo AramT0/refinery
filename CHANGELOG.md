@@ -2,6 +2,15 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
+## Unreleased
+
+### Added
+- **SonarQube is part of the branch check.** After the tests, it scans main and then main with the branch in a temporary project, so the quality gate judges only the code that the branch changes, with the free SonarQube too. The test coverage goes with it. The answer lists the new issues and names the quality gate and rule sets. Set `sonar` and `coverage` in `refinery-check.json`; without them, the check runs without SonarQube and says so.
+
+### Changed
+- The check is now a tool of the plugin (`check_branch`), so that it can use the SonarQube token of the plugin's settings without showing it to Claude.
+- Commands that were approved before have to be approved once more.
+
 ## 0.80.0 (2026-12-24)
 
 A new, much smaller way to check code starts here: is my branch ready to merge? The versions 0.52 to 0.79 were skipped.
