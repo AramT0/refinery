@@ -1,4 +1,0 @@
-{
-    "exclude": ["examples/*"],
-    "coverage_report": "coverage.xml"
-}

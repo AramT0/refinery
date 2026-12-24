@@ -13,12 +13,6 @@ coverage.xml
 # SonarScanner
 .scannerwork/
 
-# Engine output
-backups/
-reports/
-*.bak
-*.log
-
 # Docs
 NEXT_SESSION.md
 WORK_SUMMARY.md

@@ -8,16 +8,12 @@
         {
             "name": "refinery",
             "source": "./plugins/refinery",
-            "description": "Check whether a branch is ready to merge, in any language. Analyze Python, JavaScript, TypeScript, Java, Kotlin, Go and PHP code with SonarQube, and improve Python, JavaScript and TypeScript with Claude, checked by the project's tests in a Docker sandbox.",
+            "description": "Is my branch ready to merge? Merges it with the newest main in a temporary copy, builds and tests it in a Docker container, and lets SonarQube judge the new code. For any language.",
             "category": "development",
             "tags": [
-                "python",
-                "javascript",
-                "typescript",
-                "java",
-                "kotlin",
-                "go",
-                "php",
+                "code-review",
+                "testing",
+                "docker",
                 "sonarqube",
                 "code-quality"
             ]

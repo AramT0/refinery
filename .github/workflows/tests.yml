@@ -7,7 +7,7 @@ on:
 
 jobs:
   unit-tests:
-    # The unit tests mock SonarQube, Claude and Docker, so they run on
+    # The tests use stand-ins for SonarQube and Docker, so they run on
     # every operating system without any service.
     strategy:
       fail-fast: false
@@ -23,9 +23,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: |
-            requirements-dev.txt
-            plugins/refinery/engine/requirements.txt
+          cache-dependency-path: requirements-dev.txt
 
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt

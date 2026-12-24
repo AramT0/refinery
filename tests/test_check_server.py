@@ -85,8 +85,18 @@ def test_the_server_answers_during_a_check_and_ends_with_its_input(client, tmp_p
     client.process.stdin.close()
     assert client.process.wait(10) == 0
 
-def test_the_plugin_starts_it_with_the_token():
+def test_the_plugin_gives_it_the_token():
     server = json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["check"]
 
     assert server["env"]["SONAR_TOKEN"] == "${user_config.sonar_token}"
-    assert (PLUGIN / server["env"]["REFINERY_SCRIPT"]).is_file()
+    assert server["command"] == "${CLAUDE_PLUGIN_ROOT}/bin/refinery-server"
+
+@pytest.mark.parametrize("python", [sys.executable, ""])
+def test_the_start_script(python):
+    script = PLUGIN / "bin" / ("refinery-server.cmd" if os.name == "nt" else "refinery-server")
+    result = subprocess.run(
+        [str(script), "the data"], input='{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n', capture_output=True,
+        encoding="utf-8", env={**os.environ, "REFINERY_PYTHON": python}, timeout=60
+    )
+
+    assert json.loads(result.stdout) == {"jsonrpc": "2.0", "id": 1, "result": {}}

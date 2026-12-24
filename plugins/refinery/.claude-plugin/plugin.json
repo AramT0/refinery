@@ -1,38 +1,35 @@
 {
     "name": "refinery",
     "version": "0.81.0",
-    "description": "Refinery: Check whether a branch is ready to merge, in any language. Analyze Python, JavaScript, TypeScript, Java, Kotlin, Go and PHP code with SonarQube, and improve Python, JavaScript and TypeScript with Claude, checked by the project's tests in a Docker sandbox, for a single file or a whole project with its linked files.",
+    "description": "Is my branch ready to merge? Merges it with the newest main in a temporary copy, builds and tests it in a Docker container, and lets SonarQube judge the new code. For any language.",
     "author": {
         "name": "AramT0"
     },
     "license": "MIT",
     "keywords": [
-        "python",
-        "javascript",
-        "typescript",
+        "code-review",
+        "merge",
+        "ci",
+        "testing",
+        "docker",
         "sonarqube",
         "code-quality",
-        "static-analysis",
-        "refactoring",
         "mcp"
     ],
     "icon": ".claude-plugin/icon.png",
     "network": {
         "hosts": [
             "localhost",
-            "pypi.org",
-            "files.pythonhosted.org",
             "registry-1.docker.io",
             "auth.docker.io",
-            "production.cloudflare.docker.com",
-            "api.anthropic.com"
+            "production.cloudflare.docker.com"
         ]
     },
     "userConfig": {
         "sonar_token": {
             "type": "string",
             "title": "SonarQube token",
-            "description": "Create it in SonarQube under My Account > Security, with the type User Token. Analysis tokens cannot read the ratings for the report.",
+            "description": "Create it in SonarQube under My Account > Security, with the type User Token. Its user must be allowed to create projects.",
             "sensitive": true,
             "required": false
         },
@@ -41,54 +38,6 @@
             "title": "SonarQube URL",
             "description": "Address of your SonarQube server.",
             "default": "http://localhost:9000",
-            "required": false
-        },
-        "threshold": {
-            "type": "number",
-            "title": "Passing score",
-            "description": "Score from 1 to 100 a file needs to pass. Each file starts at 100 and loses points per issue. Leave empty for 96, or the value in your config.json.",
-            "min": 1,
-            "max": 100,
-            "required": false
-        },
-        "weight_blocker": {
-            "type": "number",
-            "title": "Points lost per BLOCKER issue",
-            "description": "Whole number from 0 to 100. Leave empty for 20, or the value in your config.json.",
-            "min": 0,
-            "max": 100,
-            "required": false
-        },
-        "weight_high": {
-            "type": "number",
-            "title": "Points lost per HIGH issue",
-            "description": "Whole number from 0 to 100. Leave empty for 10, or the value in your config.json.",
-            "min": 0,
-            "max": 100,
-            "required": false
-        },
-        "weight_medium": {
-            "type": "number",
-            "title": "Points lost per MEDIUM issue",
-            "description": "Whole number from 0 to 100. Leave empty for 5, or the value in your config.json.",
-            "min": 0,
-            "max": 100,
-            "required": false
-        },
-        "weight_low": {
-            "type": "number",
-            "title": "Points lost per LOW issue",
-            "description": "Whole number from 0 to 100. Leave empty for 2, or the value in your config.json.",
-            "min": 0,
-            "max": 100,
-            "required": false
-        },
-        "weight_info": {
-            "type": "number",
-            "title": "Points lost per INFO issue",
-            "description": "Whole number from 0 to 100. Leave empty for 0, or the value in your config.json.",
-            "min": 0,
-            "max": 100,
             "required": false
         }
     }

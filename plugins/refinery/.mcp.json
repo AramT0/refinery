@@ -1,25 +1,9 @@
 {
     "mcpServers": {
-        "engine": {
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/refinery-server",
-            "args": ["${CLAUDE_PLUGIN_DATA}"],
-            "env": {
-                "SONAR_TOKEN": "${user_config.sonar_token}",
-                "SONAR_HOST_URL": "${user_config.sonar_host_url}",
-                "REFINERY_THRESHOLD": "${user_config.threshold}",
-                "REFINERY_WEIGHT_BLOCKER": "${user_config.weight_blocker}",
-                "REFINERY_WEIGHT_HIGH": "${user_config.weight_high}",
-                "REFINERY_WEIGHT_MEDIUM": "${user_config.weight_medium}",
-                "REFINERY_WEIGHT_LOW": "${user_config.weight_low}",
-                "REFINERY_WEIGHT_INFO": "${user_config.weight_info}",
-                "PYTHONUTF8": "1"
-            }
-        },
         "check": {
             "command": "${CLAUDE_PLUGIN_ROOT}/bin/refinery-server",
             "args": ["${CLAUDE_PLUGIN_DATA}"],
             "env": {
-                "REFINERY_SCRIPT": "scripts/server.py",
                 "SONAR_TOKEN": "${user_config.sonar_token}",
                 "SONAR_HOST_URL": "${user_config.sonar_host_url}"
             }
