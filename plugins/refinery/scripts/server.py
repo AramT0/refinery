@@ -1,5 +1,5 @@
 """
-The plugin's MCP server: one tool, which runs check.py.
+The plugin's MCP server: two tools, which run check.py.
 
 Claude Code gives the SonarQube token of the plugin's settings only to
 this program, so neither Claude nor a file ever holds it. It speaks the
@@ -15,27 +15,43 @@ from pathlib import Path
 # Claude Code stops a call that is silent for too long.
 PROGRESS_SECONDS = 10
 
-TOOL = {
-    "name": "check_branch",
-    "description": (
-        "Check whether the current Git branch of a project is ready to merge: merges it with the newest main in a "
-        "temporary copy, installs, builds, tests and starts it in a Docker container, and lets SonarQube judge the "
-        "new code. The first line of the answer is READY, NOT READY, COULD NOT CHECK or NEEDS APPROVAL. Can take "
-        "many minutes. Changes no file of the project."
-    ),
-    "inputSchema": {
-        "type": "object",
-        "properties": {
-            "project": {"type": "string", "description": "Absolute path of the project folder."},
-            "into": {"type": "string", "description": "The branch to merge into, when it is not the main branch."},
-            "approve": {
-                "type": "string",
-                "description": "The code of a NEEDS APPROVAL answer, only after the user agreed to the shown commands."
-            }
-        },
-        "required": ["project"]
-    }
+INPUT = {
+    "type": "object",
+    "properties": {
+        "project": {"type": "string", "description": "Absolute path of the project folder."},
+        "into": {"type": "string", "description": "The branch to merge into, when it is not the main branch."},
+        "approve": {
+            "type": "string",
+            "description": "The code of a NEEDS APPROVAL answer, only after the user agreed to the shown commands."
+        }
+    },
+    "required": ["project"]
 }
+
+TOOLS = [
+    {
+        "name": "merge_ready",
+        "description": (
+            "Check whether the current Git branch of a project is ready to merge: merges it with the newest main in a "
+            "temporary copy, installs, builds, tests and starts it, and lets SonarQube judge the new code. The first "
+            "line of the answer is READY, NOT READY, COULD NOT CHECK or NEEDS APPROVAL. Can take many minutes. "
+            "Changes no file of the project."
+        ),
+        "inputSchema": INPUT
+    },
+    {
+        "name": "scan_only",
+        "description": (
+            "Let SonarQube judge the new code of the current Git branch, like merge_ready but without tests, "
+            "coverage and start. The first line of the answer is PASSED, NOT PASSED, COULD NOT CHECK or NEEDS "
+            "APPROVAL. PASSED does not mean ready to merge. Changes no file of the project."
+        ),
+        "inputSchema": INPUT
+    }
+]
+
+# More options of check.py per tool.
+OPTIONS = {"merge_ready": [], "scan_only": ["--scan-only"]}
 
 class Server:
     def __init__(self, data_folder, output):
@@ -60,8 +76,8 @@ class Server:
                 "serverInfo": {"name": "refinery-check", "version": "1"}
             })
         elif method == "tools/list":
-            self.send(id=request_id, result={"tools": [TOOL]})
-        elif method == "tools/call" and parameters.get("name") == TOOL["name"]:
+            self.send(id=request_id, result={"tools": TOOLS})
+        elif method == "tools/call" and parameters.get("name") in OPTIONS:
             # In a thread: the server has to answer and to cancel meanwhile.
             threading.Thread(target=self.call, args=(request_id, parameters), daemon=True).start()
         elif method == "notifications/cancelled":
@@ -81,7 +97,7 @@ class Server:
 
         command = [
             sys.executable, "-B", "-X", "utf8", str(Path(__file__).with_name("check.py")), project,
-            f"--data={self.data_folder}",
+            f"--data={self.data_folder}", *OPTIONS[parameters["name"]],
             # In one piece, so that no value can become an option.
             *(f"--{name}={arguments[name]}" for name in ("into", "approve") if arguments.get(name))
         ]

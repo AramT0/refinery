@@ -1,4 +1,4 @@
-"""The check skill's SonarQube step, with a small web server in place of SonarQube and a stand-in for Docker."""
+"""The merge-ready skill's SonarQube step, with a small web server in place of SonarQube and a stand-in for Docker."""
 
 import json
 import threading
@@ -11,7 +11,7 @@ import run
 import sonar
 import verdict
 from prepare import CouldNotCheck
-from run import Step
+from run import Container, Folder, Step
 
 SETTINGS = {
     "image": "python:3.12", "install": None, "build": None, "test": "pytest", "start": None,
@@ -97,6 +97,7 @@ def docker(monkeypatch):
         return fake.results.get(arguments[0], (0, ""))
 
     monkeypatch.setattr(sonar, "run_docker", run_docker)
+    monkeypatch.setattr(run, "run_docker", run_docker)
     monkeypatch.setattr(sonar, "ensure_image", lambda image: None)
 
     return fake
@@ -108,7 +109,7 @@ def fake_steps(monkeypatch, passed=True):
         calls.append((copy, names))
 
         if passed:
-            finish("main-container")
+            finish(Container("main-container"))
 
         return [Step("build", "make", passed, 0 if passed else 1, "", 1)]
 
@@ -125,7 +126,7 @@ def get_scans(docker):
 
 def test_main_is_scanned_first_and_the_branch_with_its_coverage(server, fake, docker, monkeypatch):
     calls = fake_steps(monkeypatch)
-    gate = sonar.judge(server, SETTINGS, "branch-container", "main-copy")
+    gate = sonar.judge(server, SETTINGS, Container("branch-container"), "main-copy")
     main, branch = get_scans(docker)
 
     assert gate.passed
@@ -136,8 +137,8 @@ def test_main_is_scanned_first_and_the_branch_with_its_coverage(server, fake, do
 
 def test_every_check_has_a_project_of_its_own_that_is_deleted(server, fake, docker, monkeypatch):
     fake_steps(monkeypatch)
-    sonar.judge(server, SETTINGS, "a", "b")
-    sonar.judge(server, SETTINGS, "a", "b")
+    sonar.judge(server, SETTINGS, Container("a"), "b")
+    sonar.judge(server, SETTINGS, Container("a"), "b")
     created = [values["project"] for path, values in fake.calls if path == "projects/create"]
     deleted = [values["project"] for path, values in fake.calls if path == "projects/delete"]
 
@@ -150,13 +151,13 @@ def test_the_project_is_deleted_after_a_failed_scan(server, fake, docker, monkey
     docker.results["run"] = (1, "no space left")
 
     with pytest.raises(CouldNotCheck, match="no space left"):
-        sonar.judge(server, SETTINGS, "a", "b")
+        sonar.judge(server, SETTINGS, Container("a"), "b")
 
     assert "projects/delete" in fake.names()
 
 def test_the_token_is_in_no_command(server, docker, monkeypatch):
     fake_steps(monkeypatch)
-    sonar.judge(server, SETTINGS, "a", "b")
+    sonar.judge(server, SETTINGS, Container("a"), "b")
 
     assert "secret-token" not in str(docker.calls)
     assert {"SONAR_TOKEN": "secret-token"} in docker.environments
@@ -164,7 +165,7 @@ def test_the_token_is_in_no_command(server, docker, monkeypatch):
 def test_the_projects_own_scanner_settings_are_not_read(server, docker, monkeypatch):
     fake_steps(monkeypatch)
     # Also when a reserved one got through the check of the settings.
-    sonar.judge(server, {**SETTINGS, "sonar": {"sonar.host.url": "http://evil"}}, "a", "b")
+    sonar.judge(server, {**SETTINGS, "sonar": {"sonar.host.url": "http://evil"}}, Container("a"), "b")
 
     for scan in get_scans(docker):
         assert "-Dproject.settings=/dev/null" in scan
@@ -174,13 +175,13 @@ def test_main_that_cannot_be_built_is_no_baseline(server, docker, monkeypatch):
     fake_steps(monkeypatch, passed=False)
 
     with pytest.raises(CouldNotCheck, match="Main alone fails at the build step"):
-        sonar.judge(server, SETTINGS, "a", "b")
+        sonar.judge(server, SETTINGS, Container("a"), "b")
 
 def test_a_missing_coverage_file(server, fake, docker):
     docker.results["exec"] = (1, "")
 
     with pytest.raises(CouldNotCheck, match="did not write the coverage file coverage.xml"):
-        sonar.judge(server, SETTINGS, "a", "b")
+        sonar.judge(server, SETTINGS, Container("a"), "b")
 
     assert "projects/create" not in fake.names()
 
@@ -188,14 +189,14 @@ def test_an_analysis_that_sonarqube_cannot_process(server, fake, docker):
     fake.answers["ce/component"] = {"current": {"status": "FAILED", "errorMessage": "broken"}}
 
     with pytest.raises(CouldNotCheck, match="broken"):
-        sonar.scan(server, "key", "a", {})
+        sonar.scan(server, "key", Container("a"), {})
 
 def test_an_analysis_that_takes_too_long(server, fake, docker, monkeypatch):
     fake.answers["ce/component"] = {"queue": [{}], "current": {"status": "SUCCESS"}}
     monkeypatch.setattr(sonar, "ANALYSIS_TIMEOUT", -1)
 
     with pytest.raises(CouldNotCheck, match="did not finish"):
-        sonar.scan(server, "key", "a", {})
+        sonar.scan(server, "key", Container("a"), {})
 
 def test_only_old_projects_of_the_check_are_removed(server, fake):
     fake.answers["projects/search"] = {"components": [
@@ -306,14 +307,19 @@ def test_sonarqube_that_is_off():
     with pytest.raises(CouldNotCheck, match="does not answer"):
         sonar.SonarQube("http://127.0.0.1:9", "x").request("x")
 
-@pytest.mark.parametrize("url, platform, expected", [
-    ("http://localhost:9000", "win32", ("http://host.docker.internal:9000", ())),
-    ("http://127.0.0.1:9000", "darwin", ("http://host.docker.internal:9000", ())),
-    ("http://localhost:9000", "linux", ("http://localhost:9000", ("--network", "host"))),
-    ("https://sonar.example.com", "win32", ("https://sonar.example.com", ()))
+@pytest.mark.parametrize("url, platform, docker, expected", [
+    ("http://localhost:9000", "win32", "Docker Desktop", ("http://host.docker.internal:9000", ())),
+    ("http://127.0.0.1:9000", "darwin", "Docker Desktop", ("http://host.docker.internal:9000", ())),
+    # Also Linux inside of Windows (WSL).
+    ("http://localhost:9000", "linux", "Docker Desktop", ("http://host.docker.internal:9000", ())),
+    ("http://localhost:9000", "linux", "Ubuntu 24.04 LTS", ("http://localhost:9000", ("--network", "host"))),
+    ("https://sonar.example.com", "win32", "Docker Desktop", ("https://sonar.example.com", ()))
 ])
-def test_the_address_inside_a_container(url, platform, expected):
-    assert sonar.get_address(url, platform) == expected
+def test_the_address_inside_a_container(monkeypatch, url, platform, docker, expected):
+    monkeypatch.setattr(sonar.sys, "platform", platform)
+    monkeypatch.setattr(sonar, "run_docker", lambda *arguments: (0, docker))
+
+    assert sonar.get_address(url) == expected
 
 # ---------------------------------------------------------------------
 # Settings, and the steps before the scans
@@ -351,6 +357,6 @@ def test_the_scans_run_only_after_every_step_passed(tmp_path, monkeypatch, exit_
     monkeypatch.setattr(
         run, "run_docker", lambda *arguments, **options: (exit_code if arguments[0] == "exec" else 0, "")
     )
-    run.run_steps(SETTINGS, tmp_path / "copy", finish=lambda name: calls.append("box"))
+    run.run_steps(SETTINGS, tmp_path / "copy", ("test",), lambda name: calls.append("box"))
 
     assert calls == finished

@@ -4,60 +4,93 @@ Is the current branch ready to merge? Runs prepare, run, sonar and verdict.
     python check.py <project> --data <folder> [--into <branch>]
     python check.py <project> --data <folder> --approve <code>
 
-Exit codes: 0 READY, 1 NOT READY, 2 COULD NOT CHECK, 3 NEEDS APPROVAL.
+With --scan-only, SonarQube judges the new code without any test.
+
+Exit codes: 0 READY or PASSED, 1 NOT READY or NOT PASSED, 2 COULD NOT CHECK, 3 NEEDS APPROVAL.
 """
 
 import argparse
 import hashlib
 import json
+import os
+import platform
 import re
+import shutil
 import sys
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
-from prepare import CouldNotCheck, combine, read_git, write_copy
-from run import run_steps
+from prepare import CouldNotCheck, combine, read_git, run_git, write_copy
+from run import ensure_docker, run_steps
 from sonar import RESERVED, connect, judge
-from verdict import COULD_NOT_CHECK, NOT_READY, READY, compare_with_main, decide, write_answer
+from verdict import (
+    COULD_NOT_CHECK, NOT_PASSED, NOT_READY, PASSED, READY, compare_with_main, decide, write_answer
+)
 
 SETTINGS_FILE = "refinery-check.json"
 COMMANDS = ("install", "build", "test", "start")
 # SonarQube properties: for both scans, and for the one after the tests.
 PROPERTIES = ("sonar", "coverage")
 ALLOWED = ("image", *COMMANDS, *PROPERTIES)
+# The copies of local runs: a place the user can find, and a short path.
+LOCAL_FOLDER = Path.home() / "refinery-checks"
+LOCAL_PREFIX = "check-"
+DAY = 24 * 60 * 60
 IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]*")
+# In the order they run. The start comes last, so a server never takes a
+# port the tests need.
+CHECK_STEPS = ("build", "test", "start")
+ANALYSIS_STEPS = ("build",)
 NEEDS_APPROVAL = "NEEDS APPROVAL"
-EXIT_CODES = {READY: 0, NOT_READY: 1, COULD_NOT_CHECK: 2, NEEDS_APPROVAL: 3}
+EXIT_CODES = {READY: 0, PASSED: 0, NOT_READY: 1, NOT_PASSED: 1, COULD_NOT_CHECK: 2, NEEDS_APPROVAL: 3}
 
-def read_settings(root, copy):
+def read_settings(root, tree):
     """
-    The settings of the combined copy, so that a change on main counts.
+    The settings of the combined tree, so that a change on main counts.
     An edit the user has not committed yet comes first: that is how new
     settings are tried.
     """
 
-    own, combined = Path(root) / SETTINGS_FILE, Path(copy) / SETTINGS_FILE
+    own = Path(root) / SETTINGS_FILE
     is_edited = own.is_file() and read_git(root, "status", "--porcelain", "--", SETTINGS_FILE)
-    path = combined if combined.is_file() and not is_edited else own
 
-    if not path.is_file():
+    if not is_edited and read_git(root, "ls-tree", "--name-only", tree, "--", SETTINGS_FILE):
+        content = run_git(root, "cat-file", "blob", f"{tree}:{SETTINGS_FILE}")[1]
+    elif own.is_file():
+        content = own.read_text(encoding="utf-8", errors="replace")
+    else:
         raise CouldNotCheck(f"The project has no {SETTINGS_FILE} yet.")
 
     try:
-        settings = json.loads(path.read_text(encoding="utf-8-sig"))
+        settings = json.loads(content.removeprefix("\ufeff"))
     except ValueError as error:
         raise CouldNotCheck(f"{SETTINGS_FILE} is not valid JSON: {error}") from error
 
-    if not isinstance(settings, dict) or not settings.keys() <= set(ALLOWED):
-        raise CouldNotCheck(f"{SETTINGS_FILE} may only hold {', '.join(ALLOWED)}.")
+    if not isinstance(settings, dict) or not settings.keys() <= {"run", *ALLOWED}:
+        raise CouldNotCheck(f"{SETTINGS_FILE} may only hold run, {', '.join(ALLOWED)}.")
 
-    settings = {name: settings.get(name) for name in ALLOWED}
+    where = settings.get("run", "docker")
+
+    if where not in ("docker", "local"):
+        raise CouldNotCheck(f"run in {SETTINGS_FILE} must be docker or local.")
+
+    is_local = where == "local"
+    # Part of what the user approves, so docker never becomes local quietly.
+    settings = {**({"run": where} if is_local else {}), **{name: settings.get(name) for name in ALLOWED}}
 
     if any(value is not None and (not isinstance(value, str) or not value.strip())
            for value in (settings["image"], *(settings[name] for name in COMMANDS))):
         raise CouldNotCheck(f"The image and the commands in {SETTINGS_FILE} must be a text or null.")
 
-    if not settings["test"] or not IMAGE_NAME.fullmatch(settings["image"] or ""):
-        raise CouldNotCheck(f"{SETTINGS_FILE} needs a test command and the name of a Docker image.")
+    if not settings["test"]:
+        raise CouldNotCheck(f"{SETTINGS_FILE} needs a test command.")
+
+    if is_local and settings["image"]:
+        raise CouldNotCheck(f"{SETTINGS_FILE} has an image, but a local run does not use one. Remove image or run.")
+
+    if not is_local and not IMAGE_NAME.fullmatch(settings["image"] or ""):
+        raise CouldNotCheck(f"{SETTINGS_FILE} needs the name of a Docker image.")
 
     check_properties(settings)
 
@@ -104,47 +137,100 @@ def approve(data_folder, code):
     with path.open("a", encoding="utf-8") as file:
         file.write(f"{code}\n")
 
+def is_local_run(settings):
+    return settings.get("run") == "local"
+
 def ask_for_approval(settings, code):
+    warning = [
+        "WARNING: run is local. These commands run on the user's own computer, without a container. They can read "
+        "and change all of the user's files and use the internet. Tell the user this.",
+        ""
+    ]
+
     return "\n".join([
         NEEDS_APPROVAL,
         "The user has not approved these commands for this project yet:",
         "",
+        *(warning if is_local_run(settings) else []),
         *(f"- {name}: {'(none)' if value is None else value}" for name, value in settings.items()),
         "",
-        f"After a yes, call check_branch again with approve set to: {code}"
+        f"After a yes, call the tool again with approve set to: {code}"
     ])
 
-def check_main(branch, settings, steps, folder):
+def remove_old_copies():
+    """Copies of checks that were stopped halfway, a day or more ago."""
+
+    for path in LOCAL_FOLDER.glob(f"{LOCAL_PREFIX}*"):
+        if path.is_dir() and time.time() - path.stat().st_mtime > DAY:
+            shutil.rmtree(path, ignore_errors=True)
+
+@contextmanager
+def open_folder(is_local, notes):
+    """A folder for the copies, which is deleted afterwards."""
+
+    if is_local:
+        LOCAL_FOLDER.mkdir(exist_ok=True)
+        remove_old_copies()
+
+    # Something that is still open for a moment must not hide the answer.
+    with tempfile.TemporaryDirectory(
+        prefix=LOCAL_PREFIX if is_local else "refinery-check-", dir=LOCAL_FOLDER if is_local else None,
+        ignore_cleanup_errors=True
+    ) as name:
+        yield Path(name).resolve()
+
+    if Path(name).exists():
+        time.sleep(2)
+        shutil.rmtree(name, ignore_errors=True)
+
+    if Path(name).exists():
+        notes.append(f"The copy in {name} could not be deleted completely. Delete that folder by hand.")
+    elif is_local and not any(LOCAL_FOLDER.iterdir()):
+        LOCAL_FOLDER.rmdir()
+
+def leave_out_coverage(settings):
+    """Without tests there is no coverage, and SonarQube would count all new code as untested."""
+
+    if settings["sonar"] is None:
+        raise CouldNotCheck(f"An analysis needs SonarQube, but {SETTINGS_FILE} has no sonar.")
+
+    return {**settings, "sonar": {**settings["sonar"], "sonar.coverage.exclusions": "**/*"}, "coverage": None}
+
+def check_main(branch, settings, names, steps, folder):
     """Runs the same commands on main alone. Returns (its steps, what that says)."""
 
     try:
         if not (folder / "main").exists():
             write_copy(branch.root, branch.main, folder / "main")
 
-        main_steps = run_steps(settings, folder / "main")
+        main_steps = run_steps(settings, folder / "main", names)
     except CouldNotCheck as error:
         return [], f"Whether {branch.main_name} has the same problem is not known: {error}"
 
     return main_steps, compare_with_main(branch.main_name, steps, main_steps)
 
-def check(project, data_folder, main_branch=None):
+def check(project, data_folder, main_branch=None, has_tests=True):
     """Returns (verdict, the answer as text)."""
 
+    names = CHECK_STEPS if has_tests else ANALYSIS_STEPS
     branch = combine(project, main_branch)
+    steps, main_steps, gates = [], [], []
 
-    # Something that is still open for a moment must not hide the answer.
-    with tempfile.TemporaryDirectory(prefix="refinery-check-", ignore_cleanup_errors=True) as folder:
-        folder = Path(folder).resolve()
-        steps, main_steps, gates = [], [], []
+    if branch.tree:
+        settings = read_settings(branch.root, branch.tree)
+        code = get_approval_code(branch.root, settings)
 
-        if branch.tree:
+        if not is_approved(data_folder, code):
+            return NEEDS_APPROVAL, ask_for_approval(settings, code)
+
+        if is_local_run(settings):
+            branch.notes.append(f"The commands ran on this computer ({platform.system()}), not in a container.")
+
+        if not has_tests:
+            settings = leave_out_coverage(settings)
+
+        with open_folder(is_local_run(settings), branch.notes) as folder:
             write_copy(branch.root, branch.tree, folder / "project")
-            settings = read_settings(branch.root, folder / "project")
-            code = get_approval_code(branch.root, settings)
-
-            if not is_approved(data_folder, code):
-                return NEEDS_APPROVAL, ask_for_approval(settings, code)
-
             finish = None
 
             if settings["sonar"] is None:
@@ -152,19 +238,21 @@ def check(project, data_folder, main_branch=None):
             else:
                 # First, so that a missing token does not cost a whole test run.
                 server = connect()
+                # The scanner needs it, also when the commands do not.
+                ensure_docker()
                 write_copy(branch.root, branch.main, folder / "main")
 
-                def finish(container):
-                    gates.append(judge(server, settings, container, folder / "main"))
+                def finish(place):
+                    gates.append(judge(server, settings, place, folder / "main"))
 
-            steps = run_steps(settings, folder / "project", finish=finish)
+            steps = run_steps(settings, folder / "project", names, finish)
 
             if not steps[-1].passed:
-                main_steps, note = check_main(branch, settings, steps, folder)
+                main_steps, note = check_main(branch, settings, names, steps, folder)
                 branch.notes.append(note)
 
     gate = gates[0] if gates else None
-    verdict, reason = decide(branch, steps, gate)
+    verdict, reason = decide(branch, steps, gate, has_tests)
 
     return verdict, write_answer(verdict, reason, branch, steps, main_steps, branch.notes, gate)
 
@@ -174,14 +262,18 @@ def main(arguments=None):
     parser.add_argument("--data", required=True, help="the folder that keeps the approvals")
     parser.add_argument("--into", help="the branch to merge into (default: the main branch)")
     parser.add_argument("--approve", metavar="CODE", help="remember that the user approved the shown commands")
+    parser.add_argument("--scan-only", action="store_true", help="run no tests; SonarQube alone judges the new code")
     options = parser.parse_args(arguments)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    # The scanner is another user in its container, and must be able to read
+    # the copy. The folder around the copy stays closed to others.
+    os.umask(0o022)
 
     try:
         if options.approve:
             approve(options.data, options.approve)
 
-        verdict, answer = check(options.project, options.data, options.into)
+        verdict, answer = check(options.project, options.data, options.into, not options.scan_only)
     except CouldNotCheck as error:
         verdict, answer = COULD_NOT_CHECK, write_answer(COULD_NOT_CHECK, str(error))
     # An error in the check itself must not look like a verdict.

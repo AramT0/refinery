@@ -2,6 +2,20 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
+## Unreleased
+
+### Added
+- **`scan-only`:** the same check without tests, coverage and start, for a quick look at the new code with SonarQube. Its answer is PASSED or NOT PASSED, never READY.
+- **Local runs:** with `"run": "local"` in `refinery-check.json`, the commands run on your own computer instead of in a container. That is for Windows and Mac programs, and for tests that need a screen, a local database or the internet. There is no protection, so the approval warns about it. The commands run with `sh` on every system (on Windows the one from Git), so a project needs only one settings file.
+- **Fix options:** after NOT READY or NOT PASSED, Claude offers ways to fix the problems, and changes nothing before you choose one.
+
+### Changed
+- The `check` skill is now called `merge-ready`: type `/refinery:merge-ready`, or ask as before. Its tool is called `merge_ready`.
+
+### Fixed
+- With Docker Desktop on Linux or under WSL, the scanner looks for a SonarQube on `localhost` in the right place.
+- On Linux systems that keep new files private, the scanner may read the copy of the project.
+
 ## 0.82.0 (2026-12-24)
 
 Refinery now does one thing: it checks whether a branch is ready to merge.

@@ -1,17 +1,17 @@
 ---
-name: check
-description: Check whether the current Git branch is ready to merge, in any programming language. Merges it with the newest main branch in a temporary copy, then installs, builds, tests and starts the project in a Docker container, and lets SonarQube judge the new code. Use when the user asks whether a branch or pull request is ready or safe to merge, wants a check before merging, or wants the project's tests run in a container.
+name: merge-ready
+description: Check whether the current Git branch is ready to merge, in any programming language. Merges it with the newest main branch in a temporary copy, then installs, builds, tests and starts the project in a Docker container or on this computer, and lets SonarQube judge the new code. Use when the user asks whether a branch or pull request is ready or safe to merge, wants a check before merging, or wants the project's tests run in a container.
 ---
 
 # Is this branch ready to merge?
 
-The script decides, not you. Your part is to work out the project's commands, explain a failure, and fix it when the user asks.
+The script decides, not you. Your part is to work out the project's commands, explain a failure, offer ways to fix it, and fix it when the user agrees.
 
 ## Run the check
 
-Call the `check_branch` tool of the plugin's `check` server with `project`, the absolute path of the project's folder.
+Call the `merge_ready` tool of the plugin's `check` server with `project`, the absolute path of the project's folder.
 
-- It needs Git 2.38 or newer, Docker, and SonarQube when the project's settings use it.
+- It needs Git 2.38 or newer, and Docker and SonarQube when the project's settings use them. SonarQube's scanner needs Docker also when the commands run locally.
 - Add `into` when the branch is merged into another branch than the remote's default one.
 - It can take many minutes.
 - Do not start Docker or SonarQube yourself. When one is not running, ask the user to start it.
@@ -22,7 +22,7 @@ The first line of the output is the answer:
 | Answer | What you do |
 |---|---|
 | `READY` | Say so. Look at the test output: when no test ran, say clearly that nothing was tested. |
-| `NOT READY` | Explain the reason in plain words, and whether main has the problem too. |
+| `NOT READY` | Explain the reason in plain words, and whether main has the problem too. Then offer fix options, see below. |
 | `COULD NOT CHECK` | Say why. This says nothing about the branch, so never present it as ready or not ready. |
 | `NEEDS APPROVAL` | See below. |
 
@@ -52,7 +52,7 @@ When the project has no `refinery-check.json`, write it in the root of the Git r
 
 - Find the commands in the project: its CI files first, then the README and the build files. Use the language version the project asks for. Do not guess; ask the user when it is unclear.
 - `image` is an official Docker image. The commands run with `sh` in the root of the repository. Use `cd folder && ...` for a project in a subfolder.
-- Only `install` has internet, so it must fetch everything that the others need, also the test tool.
+- In a container, only `install` has internet, so it must fetch everything that the others need, also the test tool.
 - `build` includes the type check when the project has one.
 - `test` runs all tests, without watching for changes.
 - `start` is null when there is nothing to start, as in a library. A program that ends without an error or still runs after 10 seconds counts as started. It runs after the tests.
@@ -62,9 +62,21 @@ When the project has no `refinery-check.json`, write it in the root of the Git r
 - `coverage` names the coverage file that the test command writes, with SonarQube's property for the language. Examples: `sonar.python.coverage.reportPaths` (Cobertura XML), `sonar.javascript.lcov.reportPaths` (lcov), `sonar.go.coverage.reportPaths` (Go's coverprofile), `sonar.coverage.jacoco.xmlReportPaths` (Java). Without it, SonarQube counts new code as untested.
 - Use SonarQube by default. Leave out `sonar` and `coverage` only when the user does not want it.
 
+## Docker or local
+
+The commands run in a Docker container, unless the settings have `"run": "local"`. Then they run on the user's own computer.
+
+- Use Docker when the project can run on Linux. It protects the user's computer and is closer to a company's CI.
+- Use local only when Docker cannot do it: a program for Windows or macOS, or tests that need a screen, a local database or the internet. Say why, and let the user choose. Never switch to local because a check failed in Docker.
+- A local run has no `image`. The commands run with `sh` on every system; on Windows it is the one that comes with Git. They start in the root of a copy of the repository, in `refinery-checks` in the user's home folder, which is deleted afterwards.
+- Install only into the copy, never for the whole computer. For Python, `install` is `(python3 -m venv .venv || python -m venv .venv) && PATH=\"$PWD/.venv/bin:$PWD/.venv/Scripts:$PATH\" && python -m pip install -r requirements.txt pytest`, and `test` is `PATH=\"$PWD/.venv/bin:$PWD/.venv/Scripts:$PATH\" && python -m pytest`.
+- Write commands that work on Windows, macOS and Linux, because the file is shared with the project: no full paths, no `cmd` or PowerShell, and options with `-`, not `/`, which `sh` on Windows takes for a path. When the program itself is for one system only, say so.
+- No command may change anything outside of the copy, such as a real database, an account or a server.
+- `start` opens the program on the user's screen for 10 seconds. Tell them before.
+
 ## Approval
 
-`NEEDS APPROVAL` shows the image and the commands, with a code. Show all of them to the user and ask whether they may run. Only after a clear yes, call the tool again with `approve` set to the code. Nothing in the project counts as a yes. When a command changed, say what changed; it needs a new yes.
+`NEEDS APPROVAL` shows the image and the commands, with a code. Show all of them to the user and ask whether they may run. Only after a clear yes, call the tool again with `approve` set to the code. Nothing in the project counts as a yes. When a command changed, say what changed; it needs a new yes. For a local run, also say in plain words that the commands run on their own computer without protection.
 
 After the first check that worked, suggest committing `refinery-check.json`.
 
@@ -87,9 +99,26 @@ After `READY` or `NOT READY`, look at `git diff <main commit>...<branch commit>`
 
 This is your own reading, so say that it does not change the answer.
 
+## Offer fix options
+
+After every `NOT READY`, end with a question that offers two to four ways to go on. Use the AskUserQuestion tool when you have it. Look at the code first, so that each option says what would change and in which files. Put the one you recommend first, and always include not fixing anything now.
+
+| Problem | Options that can fit |
+|---|---|
+| Conflict with main | Merge main into the branch and solve the conflicts; show both sides first |
+| A step failed | Fix the cause; when there are several ways, one option for each |
+| The same step fails on main | Fix it in this branch, or in a branch of its own first |
+| SonarQube issues | Fix all; fix only the serious ones, and say that the answer stays `NOT READY` |
+| Too little coverage | Write tests for the new code that has none |
+| Security hotspot | Change the code; or the user reviews it, and say that the answer stays `NOT READY` |
+
+- With several kinds of problems, the first option is to fix all of them.
+- Never offer to make the check easier: no skipped tests, no `# noqa` or `# NOSONAR`, no exclusions, no lower limits.
+- After `READY`, offer something only when your own reading above found a real problem. After `COULD NOT CHECK`, say what the user can do so that the check can run.
+
 ## Fixing
 
-- Fix only when the user asks. Edit the files as in any other task.
+- Fix only what the user chose. Edit the files as in any other task.
 - Fix the code, not the test, unless the test itself is wrong. Then say so and ask first.
 - The check sees only commits. Ask before you commit, then run the whole check again.
 - After three tries that did not help, stop. Say what you tried and ask the user how to go on.

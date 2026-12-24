@@ -1,4 +1,4 @@
-"""The check skill's scripts, with real Git repositories and a stand-in for Docker."""
+"""The merge-ready skill's scripts, with real Git repositories and a stand-in for Docker."""
 
 import json
 import shutil
@@ -362,6 +362,56 @@ def test_no_test_runs_when_sonarqube_cannot_be_used(with_sonar, run_check, docke
 
 def test_without_sonarqube_the_answer_says_so(run_check):
     assert "SonarQube is not part of this check" in run_check()[1]
+
+@pytest.fixture
+def judged(monkeypatch):
+    """The settings that SonarQube's step got; its answer is judged.gate."""
+
+    class Judged(list):
+        gate = Gate(True)
+
+    judged = Judged()
+    monkeypatch.setattr(check, "connect", lambda: "server")
+    monkeypatch.setattr(check, "judge", lambda server, settings, *others: judged.append(settings) or judged.gate)
+
+    return judged
+
+def test_an_analysis_runs_no_tests(project, run_check, docker, judged):
+    sonar = {"sonar": {"sonar.sources": "."}, "coverage": {"sonar.python.coverage.reportPaths": "coverage.xml"}}
+    commit(project, {"refinery-check.json": json.dumps({**SETTINGS, **sonar})})
+    code, output = run_check("--scan-only")
+
+    assert code == 0
+    assert output.startswith("PASSED\n") and "No tests ran" in output and "READY" not in output
+    assert docker.commands() == ["make"]
+    assert judged[0]["coverage"] is None
+    assert judged[0]["sonar"] == {"sonar.sources": ".", "sonar.coverage.exclusions": "**/*"}
+
+    # The same commands need only one approval, and a check still has its coverage.
+    assert run_check(approved=False)[0] == 0
+    assert judged[1]["coverage"] == sonar["coverage"] and judged[1]["sonar"] == sonar["sonar"]
+
+def test_an_analysis_that_finds_something(with_sonar, run_check, judged):
+    judged.gate = Gate(False, ["issues on new code: 1"], ["app.py:1 Unused."])
+    code, output = run_check("--scan-only")
+
+    assert code == 1
+    assert output.startswith("NOT PASSED\n") and "app.py:1 Unused." in output
+
+def test_an_analysis_of_code_that_does_not_build(with_sonar, run_check, docker, judged):
+    docker.failing["make"] = 2
+    code, output = run_check("--scan-only")
+
+    assert code == 1
+    assert output.startswith("NOT PASSED\n") and "fails on origin/main alone too" in output
+    assert docker.commands() == ["make", "make"]
+
+def test_an_analysis_needs_sonarqube(run_check, docker):
+    code, output = run_check("--scan-only")
+
+    assert code == 2
+    assert "has no sonar" in output
+    assert docker.calls == []
 
 # ---------------------------------------------------------------------
 # run: Docker commands

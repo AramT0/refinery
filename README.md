@@ -2,14 +2,14 @@
 
 **Is my branch ready to merge?** Refinery is a Claude Code plugin that answers this question before you merge. It does on your own computer what a company's CI and SonarQube do together, for any language that runs in a Linux container.
 
-> Status: 0.82.0, an early version that is still in development. Developed and tested on Windows 11; its tests also run on Linux. So far it has been tried on small Python, TypeScript and Go projects and on Refinery itself, not on a large project yet. See [Limitations](#limitations).
+> Status: 0.82.0, an early version that is still in development. Developed and tested on Windows 11; its tests also run on Linux. It is written for macOS too, but has not been tried there. So far it has been tried on small Python, TypeScript and Go projects and on Refinery itself, not on a large project yet. See [Limitations](#limitations).
 
 ## How it works
 
-Ask Claude: *"Is this branch ready to merge?"*
+Ask Claude: *"Is this branch ready to merge?"*, or type `/refinery:merge-ready`.
 
 1. **Combine.** Your commits are merged with the newest main branch in a temporary copy. Your own files are not touched.
-2. **Run.** The project is installed, built, tested and started in a Docker container. Only the install has internet.
+2. **Run.** The project is installed, built, tested and started in a Docker container, or on your own computer if you choose so (see [Docker or local](#docker-or-local)).
 3. **Judge the new code.** SonarQube scans main, and then main with your branch. Its quality gate judges only what your branch changes, including the test coverage. This works with the free SonarQube too.
 4. **Answer.** One of these, with the reason:
 
@@ -20,14 +20,16 @@ Ask Claude: *"Is this branch ready to merge?"*
 | `COULD NOT CHECK` | The check itself could not run, for example because Docker is off. This says nothing about your branch. |
 | `NEEDS APPROVAL` | You have not approved the project's commands yet. |
 
-Small scripts decide the answer, not Claude. Claude works out the project's commands, explains a failure, and fixes it when you ask.
+For a quick look while you are still working, ask Claude to *scan this branch*, or type `/refinery:scan-only`. It does the same without tests, coverage and start: SonarQube alone judges the new code. The answer is `PASSED` or `NOT PASSED`, and never means that the branch is ready to merge.
+
+Small scripts decide the answer, not Claude. Claude works out the project's commands, explains a failure, and offers you ways to fix it. It changes nothing before you choose one.
 
 ## Requirements
 
 - [Claude Code](https://claude.com/claude-code)
 - Python 3.12 or newer. The plugin needs no packages.
-- Git 2.38 or newer
-- Docker
+- Git 2.38 or newer. On Windows, [Git for Windows](https://git-scm.com/download/win), whose `sh` local runs use
+- Docker, for the container and for SonarQube's scanner
 - SonarQube (the free Community Build works). A project can leave it out.
 
 ## Setup
@@ -94,16 +96,27 @@ If Python is not found, set `REFINERY_PYTHON` to its full path before you start 
 
 | Key | Value |
 |---|---|
-| `image` | The Docker image the commands run in |
+| `run` | `"docker"` (the default) or `"local"` |
+| `image` | The Docker image the commands run in; not for a local run |
 | `install` | Gets everything the other steps need; the only step with internet |
 | `build`, `test`, `start` | The commands, or null when there is nothing to do |
 | `sonar` | SonarQube's properties for the scan. Without them, the check runs without SonarQube, and the answer says so. |
 | `coverage` | SonarQube's property for the coverage file that the tests write |
 
+### Docker or local
+
+| | Docker | Local |
+|---|---|---|
+| The commands run | In a clean Linux container | On your own computer, with `sh` (on Windows the one from Git) |
+| For | Everything that runs on Linux | Windows and Mac programs, tests that need a screen, a local database or the internet |
+| Protection | They cannot reach your files, and have no internet after the install | **None.** They can do everything that you can do. |
+
+Choose local only for projects you trust. A local run works in a copy in `refinery-checks` in your home folder, which is deleted afterwards. The same settings work on Windows, macOS and Linux, as long as the project's own tools do. The approval and the answer both say when a run is local.
+
 ## Safety
 
-- The commands run in a container that has a copy of the project and nothing else of your computer, with limited memory and time. After the install it has no internet.
-- Only the plugin's own small server gets the SonarQube token. It is never in a command, a file or an answer, and Claude does not see it.
+- In Docker, the commands run in a container that has a copy of the project and nothing else of your computer, with limited memory and time. After the install it has no internet.
+- Only the plugin's own small server gets the SonarQube token. It is never in a command, a file or an answer, and Claude does not see it. The commands of a local run do not get it either.
 - SonarQube judges the code in a temporary project, which is deleted afterwards. Your other projects there are not touched.
 
 ## Limitations
@@ -113,7 +126,8 @@ If Python is not found, set `REFINERY_PYTHON` to its full path before you start 
 - The answer is only as strict as the rules and the quality gate of your SonarQube. Your company's server may use others.
 - A security hotspot in new code fails the usual quality gate, because nobody can review it in a temporary project.
 - Main must build, or there is nothing to compare with.
-- Tests that need a database or the internet do not work yet.
+- Tests that need a database or the internet do not work in Docker, only locally.
+- A local run uses the tools and settings of your computer, so its answer can differ from your company's CI.
 - Docker keeps the packages it downloaded. `docker builder prune` frees the space.
 
 ## Development
@@ -126,6 +140,8 @@ py -3.12 -m venv .venv
 .venv\Scripts\python -m pytest -q
 ```
 
+On macOS and Linux, use `python3 -m venv .venv` and `.venv/bin/python`.
+
 The tests need Git, but no Docker and no SonarQube. To try the plugin from your clone, start Claude Code with `claude --plugin-dir plugins/refinery`. `claude plugin validate plugins/refinery` checks the plugin.
 
 ```
@@ -133,12 +149,13 @@ plugins/refinery/             The plugin: everything a user installs
   .claude-plugin/plugin.json  Name, version, icon and settings
   .mcp.json                   Starts the server
   bin/                        Start scripts that find Python
-  skills/check/               What Claude does
+  skills/                     What Claude does: merge-ready and scan-only
   scripts/
-    server.py                 Gives Claude the check as a tool
+    server.py                 Gives Claude the two tools
     check.py                  Runs the steps in order, after your approval
     prepare.py                Makes the merged copy
-    run.py                    Runs the commands in a container
+    run.py                    Runs the commands, in a container or locally
+    local.py                  Runs one local command and ends all it started
     sonar.py                  The two scans and the quality gate
     verdict.py                Gives the answer
 tests/                        Tests (pytest)
