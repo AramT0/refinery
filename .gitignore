@@ -10,6 +10,10 @@ __pycache__/
 .coverage.*
 coverage.xml
 
+# The bar's tests
+node_modules/
+tests/bar/coverage/
+
 # SonarScanner
 .scannerwork/
 
@@ -18,3 +22,7 @@ NEXT_SESSION.md
 WORK_SUMMARY.md
 AUDIT.md
 COMPARISON.md
+
+# Written by Claude Code while it loads the bar
+plugins/refinery/.claude-plugin/types/
+plugins/refinery/tsconfig.json

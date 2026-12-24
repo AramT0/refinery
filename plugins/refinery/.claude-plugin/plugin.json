@@ -16,6 +16,7 @@
         "code-quality",
         "mcp"
     ],
+    "types": "./types/index.d.ts",
     "icon": ".claude-plugin/icon.png",
     "network": {
         "hosts": [

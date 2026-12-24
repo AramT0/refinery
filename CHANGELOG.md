@@ -2,6 +2,14 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
+## Unreleased
+
+### Added
+- **A bar above the message box** shows the answer of the last check, with buttons to check, scan and see the details. It appears with the first check of a session, and turns grey when the project has another commit than the checked one.
+
+### Changed
+- The skills have the names of the bar's buttons: `merge-ready` is now `check`, and `scan-only` is now `scan`. Type `/refinery:check` or `/refinery:scan`, or ask as before.
+
 ## 0.83.1 (2026-12-25)
 
 ### Changed

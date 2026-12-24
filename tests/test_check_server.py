@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -47,7 +48,7 @@ class Client:
 
         return json.loads(self.process.stdout.readline())
 
-    def check(self, name="merge_ready", **arguments):
+    def check(self, name="check", **arguments):
         result = self.ask("tools/call", name=name, arguments=arguments)["result"]
 
         return result["isError"], result["content"][0]["text"]
@@ -64,7 +65,7 @@ def test_the_start_of_a_session(client):
     assert client.ask("initialize", protocolVersion="2025-06-18")["result"]["protocolVersion"] == "2025-06-18"
     client.send("notifications/initialized")
     assert [tool["name"] for tool in client.ask("tools/list")["result"]["tools"]] == [
-        "merge_ready", "scan_only"
+        "check", "scan"
     ]
     assert client.ask("ping")["result"] == {}
     assert client.ask("resources/list")["error"]["code"] == -32601
@@ -77,7 +78,7 @@ def test_a_check(client, tmp_path):
     assert "['--data=the data', '--into=--data=x', '--approve=abc'] secret" in text
 
 def test_an_analysis(client, tmp_path):
-    assert "['--data=the data', '--scan-only']" in client.check("scan_only", project=str(tmp_path))[1]
+    assert "['--data=the data', '--scan']" in client.check("scan", project=str(tmp_path))[1]
 
 @pytest.mark.parametrize("project", [None, "shop", "--data=x", 5])
 def test_a_project_without_a_full_path(client, project):
@@ -85,7 +86,7 @@ def test_a_project_without_a_full_path(client, project):
 
 def test_the_server_answers_during_a_check_and_ends_with_its_input(client, tmp_path):
     slow = str(tmp_path / "slow")
-    client.send("tools/call", 7, name="merge_ready", arguments={"project": slow})
+    client.send("tools/call", 7, name="check", arguments={"project": slow})
     deadline = time.monotonic() + 20
 
     while not (tmp_path / "started").exists():
@@ -102,7 +103,7 @@ def test_the_server_answers_during_a_check_and_ends_with_its_input(client, tmp_p
 def test_a_cancelled_check_leaves_nothing_running(client, tmp_path):
     project = tmp_path / "helper"
     project.mkdir()
-    client.send("tools/call", 7, name="merge_ready", arguments={"project": str(project)})
+    client.send("tools/call", 7, name="check", arguments={"project": str(project)})
     wait_for(project / "alive")
     assert is_alive(project)
 
@@ -132,6 +133,14 @@ def test_the_start_script_runs_no_program_of_the_project(tmp_path):
     )
 
     assert not (tmp_path / "ran").exists()
+
+def test_the_bar_uses_the_names_of_the_tools_and_skills(client):
+    bar = (PLUGIN / "hooks/register.tsx").read_text(encoding="utf-8")
+    tools = {tool["name"] for tool in client.ask("tools/list")["result"]["tools"]}
+
+    # With another name, the bar would stay hidden without any error.
+    assert set(re.findall(r"mcp__plugin_refinery_check__(\w+)", bar)) == tools
+    assert set(re.findall(r"'refinery:([\w-]+)'", bar)) == {folder.name for folder in (PLUGIN / "skills").iterdir()}
 
 def test_the_plugin_gives_it_the_token():
     server = json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["check"]
