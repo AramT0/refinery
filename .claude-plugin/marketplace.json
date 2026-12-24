@@ -8,7 +8,7 @@
         {
             "name": "refinery",
             "source": "./plugins/refinery",
-            "description": "Analyze Python, JavaScript, TypeScript, Java, Kotlin, Go and PHP code with SonarQube, and improve Python, JavaScript and TypeScript with Claude, checked by the project's tests in a Docker sandbox.",
+            "description": "Check whether a branch is ready to merge, in any language. Analyze Python, JavaScript, TypeScript, Java, Kotlin, Go and PHP code with SonarQube, and improve Python, JavaScript and TypeScript with Claude, checked by the project's tests in a Docker sandbox.",
             "category": "development",
             "tags": [
                 "python",
