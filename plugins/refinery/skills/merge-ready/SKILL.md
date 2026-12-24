@@ -1,5 +1,5 @@
 ---
-name: gate
+name: merge-ready
 description: Check whether the current Git branch is ready to merge, in any programming language. Merges it with the newest main branch in a temporary copy, then installs, builds, tests and starts the project in a Docker container or on this computer, and lets SonarQube judge the new code. Use when the user asks whether a branch or pull request is ready or safe to merge, wants a check before merging, or wants the project's tests run in a container.
 ---
 
@@ -9,7 +9,7 @@ The script decides, not you. Your part is to work out the project's commands, ex
 
 ## Run the check
 
-Call the `check_branch` tool of the plugin's `check` server with `project`, the absolute path of the project's folder.
+Call the `merge_ready` tool of the plugin's `check` server with `project`, the absolute path of the project's folder.
 
 - It needs Git 2.38 or newer, and Docker and SonarQube when the project's settings use them. SonarQube's scanner needs Docker also when the commands run locally.
 - Add `into` when the branch is merged into another branch than the remote's default one.

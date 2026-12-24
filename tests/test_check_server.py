@@ -38,7 +38,7 @@ class Client:
 
         return json.loads(self.process.stdout.readline())
 
-    def check(self, name="check_branch", **arguments):
+    def check(self, name="merge_ready", **arguments):
         result = self.ask("tools/call", name=name, arguments=arguments)["result"]
 
         return result["isError"], result["content"][0]["text"]
@@ -55,7 +55,7 @@ def test_the_start_of_a_session(client):
     assert client.ask("initialize", protocolVersion="2025-06-18")["result"]["protocolVersion"] == "2025-06-18"
     client.send("notifications/initialized")
     assert [tool["name"] for tool in client.ask("tools/list")["result"]["tools"]] == [
-        "check_branch", "analyze_branch"
+        "merge_ready", "scan"
     ]
     assert client.ask("ping")["result"] == {}
     assert client.ask("resources/list")["error"]["code"] == -32601
@@ -68,7 +68,7 @@ def test_a_check(client, tmp_path):
     assert "['--data=the data', '--into=--data=x', '--approve=abc'] secret" in text
 
 def test_an_analysis(client, tmp_path):
-    assert "['--data=the data', '--analyze']" in client.check("analyze_branch", project=str(tmp_path))[1]
+    assert "['--data=the data', '--scan']" in client.check("scan", project=str(tmp_path))[1]
 
 @pytest.mark.parametrize("project", [None, "shop", "--data=x", 5])
 def test_a_project_without_a_full_path(client, project):
@@ -76,7 +76,7 @@ def test_a_project_without_a_full_path(client, project):
 
 def test_the_server_answers_during_a_check_and_ends_with_its_input(client, tmp_path):
     slow = str(tmp_path / "slow")
-    client.send("tools/call", 7, name="check_branch", arguments={"project": slow})
+    client.send("tools/call", 7, name="merge_ready", arguments={"project": slow})
     deadline = time.monotonic() + 20
 
     while not (tmp_path / "started").exists():

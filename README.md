@@ -6,7 +6,7 @@
 
 ## How it works
 
-Ask Claude: *"Is this branch ready to merge?"*, or type `/refinery:gate`.
+Ask Claude: *"Is this branch ready to merge?"*, or type `/refinery:merge-ready`.
 
 1. **Combine.** Your commits are merged with the newest main branch in a temporary copy. Your own files are not touched.
 2. **Run.** The project is installed, built, tested and started in a Docker container, or on your own computer if you choose so (see [Docker or local](#docker-or-local)).
@@ -20,7 +20,7 @@ Ask Claude: *"Is this branch ready to merge?"*, or type `/refinery:gate`.
 | `COULD NOT CHECK` | The check itself could not run, for example because Docker is off. This says nothing about your branch. |
 | `NEEDS APPROVAL` | You have not approved the project's commands yet. |
 
-For a quick look while you are still working, ask Claude to *analyze this branch*, or type `/refinery:analyze`. It does the same without tests, coverage and start: SonarQube alone judges the new code. The answer is `PASSED` or `NOT PASSED`, and never means that the branch is ready to merge.
+For a quick look while you are still working, ask Claude to *scan this branch*, or type `/refinery:scan`. It does the same without tests, coverage and start: SonarQube alone judges the new code. The answer is `PASSED` or `NOT PASSED`, and never means that the branch is ready to merge.
 
 Small scripts decide the answer, not Claude. Claude works out the project's commands, explains a failure, and fixes it when you ask.
 
@@ -149,7 +149,7 @@ plugins/refinery/             The plugin: everything a user installs
   .claude-plugin/plugin.json  Name, version, icon and settings
   .mcp.json                   Starts the server
   bin/                        Start scripts that find Python
-  skills/gate/, analyze/      What Claude does
+  skills/merge-ready/, scan/  What Claude does
   scripts/
     server.py                 Gives Claude the two tools
     check.py                  Runs the steps in order, after your approval

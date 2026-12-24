@@ -30,7 +30,7 @@ INPUT = {
 
 TOOLS = [
     {
-        "name": "check_branch",
+        "name": "merge_ready",
         "description": (
             "Check whether the current Git branch of a project is ready to merge: merges it with the newest main in a "
             "temporary copy, installs, builds, tests and starts it, and lets SonarQube judge the new code. The first "
@@ -40,9 +40,9 @@ TOOLS = [
         "inputSchema": INPUT
     },
     {
-        "name": "analyze_branch",
+        "name": "scan",
         "description": (
-            "Let SonarQube judge the new code of the current Git branch, like check_branch but without tests, "
+            "Let SonarQube judge the new code of the current Git branch, like merge_ready but without tests, "
             "coverage and start. The first line of the answer is PASSED, NOT PASSED, COULD NOT CHECK or NEEDS "
             "APPROVAL. PASSED does not mean ready to merge. Changes no file of the project."
         ),
@@ -51,7 +51,7 @@ TOOLS = [
 ]
 
 # More options of check.py per tool.
-OPTIONS = {"check_branch": [], "analyze_branch": ["--analyze"]}
+OPTIONS = {"merge_ready": [], "scan": ["--scan"]}
 
 class Server:
     def __init__(self, data_folder, output):

@@ -1,4 +1,4 @@
-"""The gate skill's SonarQube step, with a small web server in place of SonarQube and a stand-in for Docker."""
+"""The merge-ready skill's SonarQube step, with a small web server in place of SonarQube and a stand-in for Docker."""
 
 import json
 import threading

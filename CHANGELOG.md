@@ -5,11 +5,11 @@ Refinery is still in development, so its versions start with 0: `0.features.fixe
 ## Unreleased
 
 ### Added
-- **`analyze`:** the same check without tests, coverage and start, for a quick look at the new code with SonarQube. Its answer is PASSED or NOT PASSED, never READY.
+- **`scan`:** the same check without tests, coverage and start, for a quick look at the new code with SonarQube. Its answer is PASSED or NOT PASSED, never READY.
 - **Local runs:** with `"run": "local"` in `refinery-check.json`, the commands run on your own computer instead of in a container. That is for Windows and Mac programs, and for tests that need a screen, a local database or the internet. There is no protection, so the approval warns about it. The commands run with `sh` on every system (on Windows the one from Git), so a project needs only one settings file.
 
 ### Changed
-- The `check` skill is now called `gate`: type `/refinery:gate`, or ask as before.
+- The `check` skill is now called `merge-ready`: type `/refinery:merge-ready`, or ask as before. Its tool is called `merge_ready`.
 
 ### Fixed
 - With Docker Desktop on Linux or under WSL, the scanner looks for a SonarQube on `localhost` in the right place.

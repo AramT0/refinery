@@ -1,4 +1,4 @@
-"""The gate skill's scripts, with real Git repositories and a stand-in for Docker."""
+"""The merge-ready skill's scripts, with real Git repositories and a stand-in for Docker."""
 
 import json
 import shutil
@@ -379,7 +379,7 @@ def judged(monkeypatch):
 def test_an_analysis_runs_no_tests(project, run_check, docker, judged):
     sonar = {"sonar": {"sonar.sources": "."}, "coverage": {"sonar.python.coverage.reportPaths": "coverage.xml"}}
     commit(project, {"refinery-check.json": json.dumps({**SETTINGS, **sonar})})
-    code, output = run_check("--analyze")
+    code, output = run_check("--scan")
 
     assert code == 0
     assert output.startswith("PASSED\n") and "No tests ran" in output and "READY" not in output
@@ -393,21 +393,21 @@ def test_an_analysis_runs_no_tests(project, run_check, docker, judged):
 
 def test_an_analysis_that_finds_something(with_sonar, run_check, judged):
     judged.gate = Gate(False, ["issues on new code: 1"], ["app.py:1 Unused."])
-    code, output = run_check("--analyze")
+    code, output = run_check("--scan")
 
     assert code == 1
     assert output.startswith("NOT PASSED\n") and "app.py:1 Unused." in output
 
 def test_an_analysis_of_code_that_does_not_build(with_sonar, run_check, docker, judged):
     docker.failing["make"] = 2
-    code, output = run_check("--analyze")
+    code, output = run_check("--scan")
 
     assert code == 1
     assert output.startswith("NOT PASSED\n") and "fails on origin/main alone too" in output
     assert docker.commands() == ["make", "make"]
 
 def test_an_analysis_needs_sonarqube(run_check, docker):
-    code, output = run_check("--analyze")
+    code, output = run_check("--scan")
 
     assert code == 2
     assert "has no sonar" in output
