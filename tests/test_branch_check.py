@@ -1,0 +1,416 @@
+"""The check skill's scripts, with real Git repositories and a stand-in for Docker."""
+
+import json
+import shutil
+import subprocess
+import sys
+from contextlib import contextmanager
+import pytest
+import check
+import prepare
+import run
+from prepare import CouldNotCheck
+from run import Step
+
+SETTINGS = {"image": "python:3.12", "install": "pip install x", "build": "make", "test": "pytest", "start": "serve"}
+
+def git(folder, *arguments):
+    return subprocess.run(
+        ["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", *arguments],
+        cwd=folder, check=True, capture_output=True, text=True, encoding="utf-8"
+    ).stdout.strip()
+
+def commit(folder, files):
+    for name, content in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(content.encode())
+
+    git(folder, "add", "--all")
+    git(folder, "commit", "--quiet", "-m", "change")
+
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    # Made once and then copied: Git is slow to start on Windows.
+    folder = tmp_path_factory.mktemp("template")
+    remote = folder / "remote"
+    remote.mkdir()
+    git(remote, "init", "--quiet", "-b", "main")
+    commit(remote, {"app.py": "a = 1\n", "other.py": "b = 1\n", "refinery-check.json": json.dumps(SETTINGS)})
+    # A relative address, so that a copied project uses the copied remote.
+    git(folder, "clone", "--quiet", str(remote), "project")
+    git(folder / "project", "remote", "set-url", "origin", "../remote")
+    git(folder / "project", "switch", "--quiet", "-c", "feature")
+    commit(folder / "project", {"app.py": "a = 2\n"})
+    commit(remote, {"other.py": "b = 2\n"})
+
+    return folder
+
+@pytest.fixture
+def project(template, tmp_path):
+    """A clone on branch "feature"; main has moved on in the remote since."""
+
+    for name in ("remote", "project"):
+        shutil.copytree(template / name, tmp_path / name)
+
+    return tmp_path / "project"
+
+class FakeDocker:
+    """Answers docker commands. failing: command → exit code, None for "still running"."""
+
+    def __init__(self):
+        self.failing = {}
+        self.calls = []
+        self.copies = []
+        self.is_running = True
+
+    def __call__(self, *arguments, timeout=None):
+        self.calls.append(arguments)
+
+        if arguments[0] == "build":
+            self.copies.append(arguments[-1])
+
+        if arguments[0] == "inspect":
+            return 0, str(self.is_running).lower()
+
+        code = self.failing.get(arguments[-1] if arguments[0] == "exec" else arguments[0], 0)
+
+        return code(self) if callable(code) else code, f"output of {arguments[0]}"
+
+    @contextmanager
+    def open_container(self, name):
+        code, output = self("run", name)
+
+        if code != 0:
+            raise CouldNotCheck(output)
+
+        yield
+
+    def names(self):
+        return [call[0] for call in self.calls]
+
+    def commands(self):
+        return [call[-1] for call in self.calls if call[0] == "exec"]
+
+@pytest.fixture
+def docker(monkeypatch):
+    fake = FakeDocker()
+    monkeypatch.setattr(run, "run_docker", fake)
+    monkeypatch.setattr(run, "open_container", fake.open_container)
+
+    return fake
+
+@pytest.fixture
+def run_check(project, docker, tmp_path, capsys):
+    data = tmp_path / "approvals"
+
+    def start(*arguments, approved=True):
+        code = check.main([str(project), "--data", str(data), *arguments])
+        output = capsys.readouterr().out
+
+        if approved and code == 3:
+            return start("--approve", output.split()[-1], *arguments)
+
+        return code, output
+
+    return start
+
+# ---------------------------------------------------------------------
+# prepare: the combined copy
+# ---------------------------------------------------------------------
+
+def test_the_copy_holds_the_branch_and_the_newest_main(project, tmp_path):
+    branch = prepare.combine(project)
+    prepare.write_copy(branch.root, branch.tree, tmp_path / "copy")
+
+    assert (tmp_path / "copy/app.py").read_text() == "a = 2\n"
+    assert (tmp_path / "copy/other.py").read_text() == "b = 2\n"
+    assert branch.main_name == "origin/main"
+
+def test_the_users_files_and_staged_changes_stay(project, tmp_path):
+    (project / "app.py").write_text("a = 3\n")
+    git(project, "add", "app.py")
+    (project / "new.py").write_text("")
+    before = git(project, "status", "--porcelain"), git(project, "rev-parse", "HEAD"), git(project, "branch")
+
+    branch = prepare.combine(project)
+    prepare.write_copy(branch.root, branch.tree, tmp_path / "copy")
+
+    assert (git(project, "status", "--porcelain"), git(project, "rev-parse", "HEAD"), git(project, "branch")) == before
+    assert (tmp_path / "copy/app.py").read_text() == "a = 2\n"
+    assert branch.notes == ["Uncommitted changes were not checked, only commits."]
+
+def test_the_copy_keeps_the_line_endings_of_git(project, tmp_path):
+    commit(project, {".gitattributes": "* text=auto\n*.cmd text eol=crlf\n", "run.sh": "echo a\n", "run.cmd": "echo a\n"})
+    git(project, "config", "core.autocrlf", "true")
+    branch = prepare.combine(project)
+    prepare.write_copy(branch.root, branch.tree, tmp_path / "copy")
+
+    assert (tmp_path / "copy/run.sh").read_bytes() == b"echo a\n"
+    assert (tmp_path / "copy/run.cmd").read_bytes() == b"echo a\r\n"
+
+def test_a_folder_inside_the_project_checks_the_whole_project(project):
+    commit(project, {"sub/x.py": ""})
+
+    assert prepare.combine(project / "sub").root.resolve() == project.resolve()
+
+def test_another_target_branch(project, tmp_path):
+    git(tmp_path / "remote", "switch", "--quiet", "-c", "develop")
+
+    assert prepare.combine(project, "develop").main_name == "origin/develop"
+
+    with pytest.raises(CouldNotCheck, match="fetch failed"):
+        prepare.combine(project, "missing")
+
+def test_without_a_remote_the_local_main_counts(project):
+    git(project, "remote", "remove", "origin")
+
+    assert prepare.combine(project).main_name == "main"
+
+def test_nothing_to_merge(project):
+    git(project, "switch", "--quiet", "main")
+
+    with pytest.raises(CouldNotCheck, match="nothing to merge"):
+        prepare.combine(project)
+
+def test_main_that_cannot_be_downloaded_is_no_verdict(project, tmp_path, run_check):
+    git(project, "remote", "set-url", "origin", str(tmp_path / "gone"))
+    code, output = run_check()
+
+    assert code == 2
+    assert output.startswith("COULD NOT CHECK\n")
+
+def test_a_folder_without_git(tmp_path, capsys):
+    assert check.main([str(tmp_path / "nothing"), "--data", str(tmp_path)]) == 2
+
+# ---------------------------------------------------------------------
+# The whole check
+# ---------------------------------------------------------------------
+
+def test_ready(run_check, docker):
+    code, output = run_check()
+
+    assert code == 0
+    assert output.startswith("READY\n")
+    assert docker.commands() == ["make", "pytest", "serve"]
+    assert "output of exec" in output
+
+def test_a_conflict_needs_no_docker(project, tmp_path, run_check, docker):
+    commit(tmp_path / "remote", {"app.py": "a = 9\n"})
+    code, output = run_check()
+
+    assert code == 1
+    assert "conflicts with origin/main in: app.py" in output
+    assert docker.calls == []
+
+def test_a_failed_test_that_main_does_not_have(run_check, docker):
+    # Only the first of the two copies fails.
+    docker.failing["pytest"] = lambda fake: 1 if len(fake.copies) == 1 else 0
+    code, output = run_check()
+
+    assert code == 1
+    assert "The test step failed with exit code 1." in output
+    assert "passes on origin/main alone" in output
+    assert docker.commands() == ["make", "pytest", "make", "pytest", "serve"]
+
+def test_a_failed_test_that_main_has_too_is_still_not_ready(run_check, docker):
+    docker.failing["pytest"] = 1
+    code, output = run_check()
+
+    assert code == 1
+    assert "fails on origin/main alone too" in output
+    assert "--- main, test: end of the output ---" in output
+
+@pytest.mark.parametrize("step, command", [("build", "make"), ("start", "serve")])
+def test_every_step_counts(run_check, docker, step, command):
+    docker.failing[command] = 3
+    code, output = run_check()
+
+    assert code == 1
+    assert f"The {step} step failed with exit code 3." in output
+
+def test_a_failed_install(run_check, docker):
+    docker.failing["build"] = 1
+    code, output = run_check()
+
+    assert code == 1
+    assert "The install step failed" in output
+    assert docker.commands() == []
+
+def test_a_server_that_keeps_running_has_started(run_check, docker):
+    docker.failing["serve"] = None
+
+    assert run_check()[0] == 0
+
+def test_tests_that_take_too_long(run_check, docker):
+    docker.failing["pytest"] = None
+    code, output = run_check()
+
+    assert code == 1
+    assert "The test step was stopped" in output
+
+@pytest.mark.parametrize("command", ["version", "run"])
+def test_docker_problems_are_no_verdict(run_check, docker, command):
+    docker.failing[command] = 1
+
+    assert run_check()[0] == 2
+
+def test_an_image_that_cannot_be_downloaded_is_no_verdict(run_check, docker):
+    docker.failing.update({"image": 1, "pull": 1})
+
+    assert run_check()[0] == 2
+
+def test_a_container_that_died_is_no_verdict(run_check, docker):
+    docker.failing["pytest"] = 137
+    docker.is_running = False
+
+    assert run_check()[0] == 2
+
+def test_an_error_in_the_check_is_no_verdict(run_check, monkeypatch):
+    monkeypatch.setattr(check, "decide", lambda *arguments: 1 / 0)
+    code, output = run_check()
+
+    assert code == 2
+    assert "ZeroDivisionError" in output
+
+@pytest.mark.parametrize("failing", [{}, {"pytest": 1}, {"build": 1}, {"run": 1}])
+def test_the_image_is_always_removed(run_check, docker, failing):
+    docker.failing.update(failing)
+    run_check()
+
+    assert docker.names().count("rmi") == docker.names().count("build")
+
+# ---------------------------------------------------------------------
+# Settings and approval
+# ---------------------------------------------------------------------
+
+def test_nothing_runs_without_approval(run_check, docker):
+    code, output = run_check(approved=False)
+
+    assert code == 3
+    assert output.startswith("NEEDS APPROVAL\n")
+    assert all(f"- {name}: {value}" in output for name, value in SETTINGS.items())
+    assert docker.calls == []
+
+def test_an_approval_lasts_until_a_command_changes(project, run_check):
+    run_check()
+    assert run_check(approved=False)[0] == 0
+
+    commit(project, {"refinery-check.json": json.dumps({**SETTINGS, "test": "true"})})
+    assert run_check(approved=False)[0] == 3
+
+def test_settings_that_are_not_committed_are_used(project, run_check, docker):
+    (project / "refinery-check.json").write_text(json.dumps({**SETTINGS, "test": "tox"}))
+    code, output = run_check()
+
+    assert code == 0
+    assert "tox" in docker.commands()
+    assert "Uncommitted" not in output
+
+def test_new_settings_on_main_are_used(tmp_path, run_check, docker):
+    commit(tmp_path / "remote", {"refinery-check.json": json.dumps({**SETTINGS, "test": "tox"})})
+    run_check()
+
+    assert "tox" in docker.commands()
+
+@pytest.mark.parametrize("content", [
+    "{", "[]", json.dumps({**SETTINGS, "test": None}), json.dumps({**SETTINGS, "test": " "}),
+    json.dumps({**SETTINGS, "tset": "x"}), json.dumps({**SETTINGS, "image": "a\nRUN x"}),
+    json.dumps({**SETTINGS, "image": "--x"}), json.dumps({**SETTINGS, "build": ["make"]})
+])
+def test_invalid_settings(project, run_check, docker, content):
+    (project / "refinery-check.json").write_text(content)
+
+    assert run_check()[0] == 2
+    assert docker.calls == []
+
+def test_missing_settings(project, run_check):
+    commit(project, {"refinery-check.json": "{}"})
+    git(project, "rm", "--quiet", "refinery-check.json")
+    git(project, "commit", "--quiet", "-m", "x")
+
+    assert "has no refinery-check.json yet" in run_check()[1]
+
+# ---------------------------------------------------------------------
+# run: Docker commands
+# ---------------------------------------------------------------------
+
+def test_a_command_cannot_add_lines_to_the_dockerfile():
+    dockerfile = run.create_dockerfile({**SETTINGS, "install": 'a "b"\nUSER x'}, "project")
+
+    assert dockerfile.splitlines()[-1] == r'RUN ["sh", "-c", "a \"b\"\nUSER x"]'
+
+def fake_docker_program(monkeypatch, script):
+    """Runs a Python script in place of docker."""
+
+    popen = subprocess.Popen
+    monkeypatch.setattr(run.subprocess, "Popen", lambda command, **options: popen(
+        [sys.executable, "-c", script] if command[0] == "docker" else command, **options
+    ))
+
+def test_only_the_end_of_a_long_output_is_kept(monkeypatch):
+    fake_docker_program(monkeypatch, "print('x' * 100000 + 'end'); raise SystemExit(5)")
+    code, output = run.run_docker("build")
+
+    assert code == 5
+    assert output.endswith("end") and len(output) <= run.OUTPUT_BYTES
+
+def test_a_program_and_its_helpers_are_stopped_at_the_limit(monkeypatch):
+    fake_docker_program(monkeypatch, (
+        "import subprocess, sys, time; print('hello', flush=True); "
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); time.sleep(60)"
+    ))
+
+    assert run.run_docker("build", timeout=2) == (None, "hello")
+
+# Stands for "docker run": it ends when its input ends.
+CONTAINER = "import sys; print(' '.join(sys.argv[1:]), flush=True); sys.stdin.read()"
+
+def fake_container(monkeypatch, script, is_running):
+    """Returns (docker's other calls, the started "docker run" programs)."""
+
+    popen, calls, started = subprocess.Popen, [], []
+
+    def start(command, **options):
+        if command[0] != "docker":
+            return popen(command, **options)
+
+        started.append((command, popen([sys.executable, "-c", script], **options)))
+        return started[-1][1]
+
+    monkeypatch.setattr(run.subprocess, "Popen", start)
+    monkeypatch.setattr(run, "run_docker", lambda *arguments, **options: calls.append(arguments) or (0, ""))
+    monkeypatch.setattr(run, "is_running", lambda name: is_running)
+
+    return calls, started
+
+def test_the_container_has_no_internet_and_is_removed(monkeypatch):
+    calls, started = fake_container(monkeypatch, CONTAINER, True)
+
+    with pytest.raises(ZeroDivisionError), run.open_container("box"):
+        assert started[0][1].poll() is None
+        1 / 0
+
+    command, process = started[0]
+    assert command[command.index("--network") + 1] == "none"
+    assert ("rm", "--force", "box") in calls
+    assert process.poll() is not None
+
+def test_a_container_that_does_not_start_says_why(monkeypatch):
+    fake_container(monkeypatch, "print('no space left'); raise SystemExit(125)", False)
+
+    with pytest.raises(CouldNotCheck, match="no space left"), run.open_container("box"):
+        pass
+
+def test_a_missing_docker(monkeypatch):
+    def fail(*arguments, **options):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(run.subprocess, "Popen", fail)
+
+    with pytest.raises(CouldNotCheck, match="Docker was not found"):
+        run.ensure_docker()
+
+def test_without_a_test_step_the_answer_is_never_ready():
+    branch = prepare.Branch(None, "main", "a", "b", "tree")
+
+    assert check.decide(branch, [Step("install", "x", True, 0, "", 1)])[0] == "COULD NOT CHECK"

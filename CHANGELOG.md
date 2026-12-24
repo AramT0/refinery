@@ -2,6 +2,11 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
+## Unreleased
+
+### Added
+- **The check Skill: is my branch ready to merge?** It merges the branch with the newest main in a temporary copy, and installs, builds, tests and starts the project in a Docker container, for any programming language. The project's commands are in `refinery-check.json` and run only after you approved them. It is the first step of a smaller Refinery (see [docs/BRANCH_CHECK.md](docs/BRANCH_CHECK.md)); analyzing and improving work as before.
+
 ## 0.51.0 (2026-12-23)
 
 Refinery can analyze four more languages.

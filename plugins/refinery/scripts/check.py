@@ -1,0 +1,155 @@
+"""
+Is the current branch ready to merge? Runs prepare, run and verdict.
+
+    python check.py <project> --data <folder> [--into <branch>]
+    python check.py <project> --data <folder> --approve <code>
+
+Exit codes: 0 READY, 1 NOT READY, 2 COULD NOT CHECK, 3 NEEDS APPROVAL.
+"""
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+import tempfile
+from pathlib import Path
+from prepare import CouldNotCheck, combine, read_git, write_copy
+from run import run_steps
+from verdict import COULD_NOT_CHECK, NOT_READY, READY, compare_with_main, decide, write_answer
+
+SETTINGS_FILE = "refinery-check.json"
+COMMANDS = ("install", "build", "test", "start")
+IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]*")
+NEEDS_APPROVAL = "NEEDS APPROVAL"
+EXIT_CODES = {READY: 0, NOT_READY: 1, COULD_NOT_CHECK: 2, NEEDS_APPROVAL: 3}
+
+def read_settings(root, copy):
+    """
+    The settings of the combined copy, so that a change on main counts.
+    An edit the user has not committed yet comes first: that is how new
+    settings are tried.
+    """
+
+    own, combined = Path(root) / SETTINGS_FILE, Path(copy) / SETTINGS_FILE
+    is_edited = own.is_file() and read_git(root, "status", "--porcelain", "--", SETTINGS_FILE)
+    path = combined if combined.is_file() and not is_edited else own
+
+    if not path.is_file():
+        raise CouldNotCheck(f"The project has no {SETTINGS_FILE} yet.")
+
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8-sig"))
+    except ValueError as error:
+        raise CouldNotCheck(f"{SETTINGS_FILE} is not valid JSON: {error}") from error
+
+    if not isinstance(settings, dict) or not settings.keys() <= {"image", *COMMANDS}:
+        raise CouldNotCheck(f"{SETTINGS_FILE} may only hold image, {', '.join(COMMANDS)}.")
+
+    settings = {name: settings.get(name) for name in ("image", *COMMANDS)}
+
+    if any(value is not None and (not isinstance(value, str) or not value.strip()) for value in settings.values()):
+        raise CouldNotCheck(f"Every value in {SETTINGS_FILE} must be a text or null.")
+
+    if not settings["test"] or not IMAGE_NAME.fullmatch(settings["image"] or ""):
+        raise CouldNotCheck(f"{SETTINGS_FILE} needs a test command and the name of a Docker image.")
+
+    return settings
+
+def get_approval_code(root, settings):
+    # For this project and exactly these commands.
+    content = json.dumps([str(Path(root).resolve()), settings], sort_keys=True)
+
+    return hashlib.sha256(content.encode()).hexdigest()
+
+def get_approvals_path(data_folder):
+    # Outside of the project, so nothing that comes with it is an approval.
+    return Path(data_folder) / "check-approved.txt"
+
+def is_approved(data_folder, code):
+    path = get_approvals_path(data_folder)
+
+    return path.is_file() and code in path.read_text(encoding="utf-8").split()
+
+def approve(data_folder, code):
+    path = get_approvals_path(data_folder)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    with path.open("a", encoding="utf-8") as file:
+        file.write(f"{code}\n")
+
+def ask_for_approval(settings, code):
+    return "\n".join([
+        NEEDS_APPROVAL,
+        "The user has not approved these commands for this project yet:",
+        "",
+        *(f"- {name}: {value or '(none)'}" for name, value in settings.items()),
+        "",
+        f"After a yes, run check.py again with: --approve {code}"
+    ])
+
+def check_main(branch, settings, steps, folder):
+    """Runs the same commands on main alone. Returns (its steps, what that says)."""
+
+    try:
+        write_copy(branch.root, branch.main, folder / "main")
+        main_steps = run_steps(settings, folder / "main")
+    except CouldNotCheck as error:
+        return [], f"Whether {branch.main_name} has the same problem is not known: {error}"
+
+    return main_steps, compare_with_main(branch.main_name, steps, main_steps)
+
+def check(project, data_folder, main_branch=None):
+    """Returns (verdict, the answer as text)."""
+
+    branch = combine(project, main_branch)
+
+    # Something that is still open for a moment must not hide the answer.
+    with tempfile.TemporaryDirectory(prefix="refinery-check-", ignore_cleanup_errors=True) as folder:
+        folder = Path(folder).resolve()
+        steps, main_steps = [], []
+
+        if branch.tree:
+            write_copy(branch.root, branch.tree, folder / "project")
+            settings = read_settings(branch.root, folder / "project")
+            code = get_approval_code(branch.root, settings)
+
+            if not is_approved(data_folder, code):
+                return NEEDS_APPROVAL, ask_for_approval(settings, code)
+
+            steps = run_steps(settings, folder / "project")
+
+            if not steps[-1].passed:
+                main_steps, note = check_main(branch, settings, steps, folder)
+                branch.notes.append(note)
+
+    verdict, reason = decide(branch, steps)
+
+    return verdict, write_answer(verdict, reason, branch, steps, main_steps, branch.notes)
+
+def main(arguments=None):
+    parser = argparse.ArgumentParser(description="Is the current branch ready to merge?")
+    parser.add_argument("project", help="a folder of the project")
+    parser.add_argument("--data", required=True, help="the folder that keeps the approvals")
+    parser.add_argument("--into", help="the branch to merge into (default: the main branch)")
+    parser.add_argument("--approve", metavar="CODE", help="remember that the user approved the shown commands")
+    options = parser.parse_args(arguments)
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    try:
+        if options.approve:
+            approve(options.data, options.approve)
+
+        verdict, answer = check(options.project, options.data, options.into)
+    except CouldNotCheck as error:
+        verdict, answer = COULD_NOT_CHECK, write_answer(COULD_NOT_CHECK, str(error))
+    # An error in the check itself must not look like a verdict.
+    except Exception as error:
+        verdict, answer = COULD_NOT_CHECK, write_answer(COULD_NOT_CHECK, f"{type(error).__name__}: {error}")
+
+    print(answer)
+
+    return EXIT_CODES[verdict]
+
+if __name__ == "__main__":
+    sys.exit(main())
