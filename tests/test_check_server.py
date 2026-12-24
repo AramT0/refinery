@@ -48,7 +48,8 @@ def client(tmp_path):
     client = Client(tmp_path)
     yield client
     client.process.kill()
-    client.process.communicate()
+    # Closes the pipes too; a test may have closed one already.
+    client.process.__exit__(None, None, None)
 
 def test_the_start_of_a_session(client):
     assert client.ask("initialize", protocolVersion="2025-06-18")["result"]["protocolVersion"] == "2025-06-18"
