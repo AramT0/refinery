@@ -2,7 +2,7 @@
 
 **Is my branch ready to merge?** Refinery is a Claude Code plugin that answers this question before you merge. It does on your own computer what a company's CI and SonarQube do together, for any language that runs in a Linux container.
 
-> Status: 0.81.0, an early version that is still in development. Developed and tested on Windows 11; its tests also run on Linux. It has not been tried on many projects yet. See [Limitations](#limitations).
+> Status: 0.82.0, an early version that is still in development. Developed and tested on Windows 11; its tests also run on Linux. It has not been tried on many projects yet. See [Limitations](#limitations).
 
 ## How it works
 
