@@ -82,6 +82,8 @@ If Python is not found, set `REFINERY_PYTHON` to its full path before you start 
 
 `refinery-check.json` in the root of your repository holds the project's commands. Claude writes it, and nothing in it runs before you approve it. Any change to it needs your approval again.
 
+The file stays on your computer: Claude lists it in `.git/info/exclude`, a private ignore list, so it never gets into a commit by accident. If your team wants to share it, ask Claude to commit it.
+
 ```json
 {
     "image": "python:3.12",

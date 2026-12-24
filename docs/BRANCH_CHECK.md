@@ -51,7 +51,7 @@ The commands run in a container, unless the settings say `"run": "local"`. That 
 
 ## The project's settings file
 
-Claude writes it, you approve it, and it is saved with the project as `refinery-check.json`:
+Claude writes it, you approve it, and it is saved in the project's folder as `refinery-check.json`. Git ignores it on your computer only, so it is not committed unless you want to share it:
 
 ```json
 {

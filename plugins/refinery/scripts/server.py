@@ -7,6 +7,7 @@ Model Context Protocol (JSON lines) itself, without any package.
 """
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -135,8 +136,14 @@ class Server:
     def cancel(self, request_id):
         process = self.running.pop(request_id, None)
 
-        if process:
-            process.kill()
+        if process and os.name == "nt":
+            # With the programs it started, such as docker.
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)], stdin=subprocess.DEVNULL, capture_output=True
+            )
+        elif process:
+            # check.py then stops them and cleans up.
+            process.terminate()
 
     def stop(self):
         for request_id in list(self.running):

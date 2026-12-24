@@ -2,6 +2,18 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
+## Unreleased
+
+### Changed
+- `refinery-check.json` stays on your computer. Claude tells Git to ignore it there, and no longer suggests committing it. Files that are already committed keep working.
+
+### Fixed
+- **On Windows, a project can no longer run its own `git.exe`** or `docker.exe` in place of the real one, before you approved anything.
+- A check keeps its answer when SonarQube fails to delete the temporary project afterwards.
+- A cancelled check also stops the programs it started. Copies that a Docker check left behind are removed after a day.
+- When SonarQube finds more issues than the answer lists, the answer says so.
+- `https://localhost` as the SonarQube address uses port 443, not 80.
+
 ## 0.83.0 (2026-12-25)
 
 ### Added

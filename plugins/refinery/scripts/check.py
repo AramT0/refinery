@@ -16,6 +16,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -36,6 +37,7 @@ ALLOWED = ("image", *COMMANDS, *PROPERTIES)
 # The copies of local runs: a place the user can find, and a short path.
 LOCAL_FOLDER = Path.home() / "refinery-checks"
 LOCAL_PREFIX = "check-"
+DOCKER_PREFIX = "refinery-check-"
 DAY = 24 * 60 * 60
 IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]*")
 # In the order they run. The start comes last, so a server never takes a
@@ -157,10 +159,10 @@ def ask_for_approval(settings, code):
         f"After a yes, call the tool again with approve set to: {code}"
     ])
 
-def remove_old_copies():
+def remove_old_copies(parent, prefix):
     """Copies of checks that were stopped halfway, a day or more ago."""
 
-    for path in LOCAL_FOLDER.glob(f"{LOCAL_PREFIX}*"):
+    for path in parent.glob(f"{prefix}*"):
         if path.is_dir() and time.time() - path.stat().st_mtime > DAY:
             shutil.rmtree(path, ignore_errors=True)
 
@@ -168,15 +170,12 @@ def remove_old_copies():
 def open_folder(is_local, notes):
     """A folder for the copies, which is deleted afterwards."""
 
-    if is_local:
-        LOCAL_FOLDER.mkdir(exist_ok=True)
-        remove_old_copies()
+    parent, prefix = (LOCAL_FOLDER, LOCAL_PREFIX) if is_local else (Path(tempfile.gettempdir()), DOCKER_PREFIX)
+    parent.mkdir(exist_ok=True)
+    remove_old_copies(parent, prefix)
 
     # Something that is still open for a moment must not hide the answer.
-    with tempfile.TemporaryDirectory(
-        prefix=LOCAL_PREFIX if is_local else "refinery-check-", dir=LOCAL_FOLDER if is_local else None,
-        ignore_cleanup_errors=True
-    ) as name:
+    with tempfile.TemporaryDirectory(prefix=prefix, dir=parent, ignore_cleanup_errors=True) as name:
         yield Path(name).resolve()
 
     if Path(name).exists():
@@ -268,6 +267,8 @@ def main(arguments=None):
     # The scanner is another user in its container, and must be able to read
     # the copy. The folder around the copy stays closed to others.
     os.umask(0o022)
+    # A cancelled check cleans up. Windows has no such signal: there, server.py ends every program.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
 
     try:
         if options.approve:

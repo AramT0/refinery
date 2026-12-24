@@ -27,8 +27,9 @@ MEMORY = "4g"
 LABEL = "refinery.check=1"
 OUTPUT_BYTES = 6000
 
-# What the commands of a local run have no business with.
-PRIVATE_VARIABLES = ("SONAR_", "CLAUDE", "ANTHROPIC_")
+# What the commands of a local run have no business with. The last one is
+# set by refinery-server.cmd and would change how they find programs.
+PRIVATE_VARIABLES = ("SONAR_", "CLAUDE", "ANTHROPIC_", "NODEFAULTCURRENTDIRECTORYINEXEPATH")
 
 LIMITS = (
     "--network", "none", "--memory", MEMORY, "--memory-swap", MEMORY, "--pids-limit", "2048",
