@@ -208,6 +208,14 @@ def test_only_old_projects_of_the_check_are_removed(server, fake):
         "refinery-check-0123456789ab"
     ]
 
+def test_a_project_that_cannot_be_deleted_does_not_hide_the_answer(server, fake):
+    fake.answers["projects/delete"] = 500
+
+    with sonar.open_project(server) as key:
+        assert key
+
+    assert "projects/delete" in fake.names()
+
 def test_a_user_who_may_not_list_projects(server, fake):
     fake.answers["projects/search"] = 403
     sonar.remove_old_projects(server)
@@ -257,6 +265,13 @@ def test_a_small_change_is_mentioned(server, fake):
     fake.answers["qualitygates/project_status"]["projectStatus"]["ignoredConditions"] = True
 
     assert "did not judge its coverage" in sonar.read_gate(server, "key").notes[-1]
+
+def test_a_list_that_is_cut_off_says_so(server, fake):
+    issue = {"component": "key:a.py", "message": "x", "rule": "r"}
+    fake.answers["issues/search"] = {"paging": {"total": 120}, "issues": [issue] * 50}
+    fake.answers["hotspots/search"] = {"paging": {"total": 1}, "hotspots": [issue]}
+
+    assert "found 121 issues in the new code; only 51" in sonar.read_gate(server, "key").notes[-1]
 
 def test_the_gate_decides_only_after_the_steps():
     branch = prepare.Branch(None, "main", "a", "b", "tree")
@@ -313,6 +328,7 @@ def test_sonarqube_that_is_off():
     # Also Linux inside of Windows (WSL).
     ("http://localhost:9000", "linux", "Docker Desktop", ("http://host.docker.internal:9000", ())),
     ("http://localhost:9000", "linux", "Ubuntu 24.04 LTS", ("http://localhost:9000", ("--network", "host"))),
+    ("https://localhost", "win32", "Docker Desktop", ("https://host.docker.internal:443", ())),
     ("https://sonar.example.com", "win32", "Docker Desktop", ("https://sonar.example.com", ()))
 ])
 def test_the_address_inside_a_container(monkeypatch, url, platform, docker, expected):

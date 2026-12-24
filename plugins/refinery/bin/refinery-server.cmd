@@ -2,6 +2,8 @@
 rem Starts the plugin's MCP server, scripts\server.py, with REFINERY_PYTHON
 rem or the first Python 3.12+ found.
 setlocal
+rem Or Windows would start a git.exe or py.exe of the project instead of the real one.
+set "NoDefaultCurrentDirectoryInExePath=1"
 set "SERVER=%~dp0..\scripts\server.py"
 set "CHECK=import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)"
 

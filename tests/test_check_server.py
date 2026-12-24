@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 import pytest
+from test_local_run import is_alive, wait_for
 
 PLUGIN = Path(__file__).parent.parent / "plugins/refinery"
 
@@ -16,6 +17,13 @@ import os, sys, time
 if "slow" in sys.argv[1]:
     open(os.path.join(os.path.dirname(__file__), "started"), "w").close()
     time.sleep(60)
+if "helper" in sys.argv[1]:
+    # The real program, with a helper that writes every moment in place of docker.
+    sys.path.insert(0, os.environ["SCRIPTS"])
+    import check, run
+    helper = "import time\\nwhile True: open('alive', 'a').write('x'); time.sleep(0.05)"
+    check.check = lambda project, *_: run.run_program([sys.executable, "-c", helper], 60, cwd=project)
+    sys.exit(check.main())
 print("READY\\n\\u00e7", sys.argv[2:], os.environ.get("SONAR_TOKEN"))
 """
 
@@ -25,7 +33,7 @@ class Client:
         (folder / "check.py").write_text(CHECK, encoding="utf-8")
         self.process = subprocess.Popen(
             [sys.executable, str(folder / "server.py"), "the data"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            encoding="utf-8", env={**os.environ, "SONAR_TOKEN": "secret"}
+            encoding="utf-8", env={**os.environ, "SONAR_TOKEN": "secret", "SCRIPTS": str(PLUGIN / "scripts")}
         )
 
     def send(self, method, request_id=None, **parameters):
@@ -89,6 +97,31 @@ def test_the_server_answers_during_a_check_and_ends_with_its_input(client, tmp_p
     assert client.ask("ping")["id"] == 1
     client.process.stdin.close()
     assert client.process.wait(10) == 0
+
+def test_a_cancelled_check_leaves_nothing_running(client, tmp_path):
+    project = tmp_path / "helper"
+    project.mkdir()
+    client.send("tools/call", 7, name="merge_ready", arguments={"project": str(project)})
+    wait_for(project / "alive")
+    assert is_alive(project)
+
+    client.send("notifications/cancelled", requestId=7)
+    assert client.ask("ping")["id"] == 1
+    time.sleep(1)
+    assert not is_alive(project)
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows looks in the current folder")
+def test_the_start_script_runs_no_program_of_the_project(tmp_path):
+    for name in ("py", "python"):
+        (tmp_path / f"{name}.cmd").write_text("@echo x > ran\n")
+
+    env = {key: value for key, value in os.environ.items() if key.upper() != "NODEFAULTCURRENTDIRECTORYINEXEPATH"}
+    subprocess.run(
+        [str(PLUGIN / "bin/refinery-server.cmd"), "the data"], stdin=subprocess.DEVNULL, capture_output=True,
+        env={**env, "REFINERY_PYTHON": ""}, cwd=tmp_path, timeout=60
+    )
+
+    assert not (tmp_path / "ran").exists()
 
 def test_the_plugin_gives_it_the_token():
     server = json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["check"]

@@ -15,7 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from prepare import CouldNotCheck
 from run import STEP_TIMEOUT, ensure_image, run_docker, run_steps
@@ -142,7 +142,9 @@ def open_project(server):
 
         yield key
     finally:
-        server.request("projects/delete", "POST", project=key)
+        # The answer counts more; a later check removes what is left.
+        with suppress(CouldNotCheck):
+            server.request("projects/delete", "POST", project=key)
 
 def shares_network():
     """Whether a container can use this computer's own network. Docker Desktop, also under WSL, has a virtual one."""
@@ -161,7 +163,9 @@ def get_address(url):
         return url, ("--network", "host")
 
     # Docker's name for this computer.
-    return parts._replace(netloc=f"host.docker.internal:{parts.port or 80}").geturl(), ()
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+
+    return parts._replace(netloc=f"host.docker.internal:{port}").geturl(), ()
 
 def scan(server, key, place, properties):
     """Scans the files of a Container or Folder and waits until SonarQube has processed them."""
@@ -252,6 +256,11 @@ def read_gate(server, key):
         ],
         [describe_rules(server, key)]
     )
+
+    total = sum(answer.get("paging", {}).get("total", 0) for answer in (issues, hotspots))
+
+    if total > len(found):
+        gate.notes.append(f"SonarQube found {total} issues in the new code; only {len(found)} of them are listed.")
 
     if status.get("ignoredConditions"):
         gate.notes.append("The change is small, so SonarQube did not judge its coverage and duplication.")
