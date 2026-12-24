@@ -307,14 +307,19 @@ def test_sonarqube_that_is_off():
     with pytest.raises(CouldNotCheck, match="does not answer"):
         sonar.SonarQube("http://127.0.0.1:9", "x").request("x")
 
-@pytest.mark.parametrize("url, platform, expected", [
-    ("http://localhost:9000", "win32", ("http://host.docker.internal:9000", ())),
-    ("http://127.0.0.1:9000", "darwin", ("http://host.docker.internal:9000", ())),
-    ("http://localhost:9000", "linux", ("http://localhost:9000", ("--network", "host"))),
-    ("https://sonar.example.com", "win32", ("https://sonar.example.com", ()))
+@pytest.mark.parametrize("url, platform, docker, expected", [
+    ("http://localhost:9000", "win32", "Docker Desktop", ("http://host.docker.internal:9000", ())),
+    ("http://127.0.0.1:9000", "darwin", "Docker Desktop", ("http://host.docker.internal:9000", ())),
+    # Also Linux inside of Windows (WSL).
+    ("http://localhost:9000", "linux", "Docker Desktop", ("http://host.docker.internal:9000", ())),
+    ("http://localhost:9000", "linux", "Ubuntu 24.04 LTS", ("http://localhost:9000", ("--network", "host"))),
+    ("https://sonar.example.com", "win32", "Docker Desktop", ("https://sonar.example.com", ()))
 ])
-def test_the_address_inside_a_container(url, platform, expected):
-    assert sonar.get_address(url, platform) == expected
+def test_the_address_inside_a_container(monkeypatch, url, platform, docker, expected):
+    monkeypatch.setattr(sonar.sys, "platform", platform)
+    monkeypatch.setattr(sonar, "run_docker", lambda *arguments: (0, docker))
+
+    assert sonar.get_address(url) == expected
 
 # ---------------------------------------------------------------------
 # Settings, and the steps before the scans

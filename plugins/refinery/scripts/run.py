@@ -7,6 +7,7 @@ else failed.
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -16,7 +17,7 @@ import uuid
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from prepare import CouldNotCheck
+from prepare import CouldNotCheck, read_git
 
 STEP_TIMEOUT = 15 * 60
 DOCKER_TIMEOUT = 60
@@ -77,19 +78,34 @@ class Folder:
     def adapt(self, pattern):
         """
         Coverage files can name the code by its full path on this
-        computer. The scanner finds the same files under /app.
+        computer. The scanner finds the same files under /app, and knows
+        no backslashes.
         """
 
-        # Windows accepts both slashes, and any upper and lower case.
-        parts = r"[\\/]".join(re.escape(part) for part in re.split(r"[\\/]", str(self.path)))
+        # Windows accepts both slashes, and any upper and lower case. JSON doubles the backslashes.
+        parts = r"[\\/]+".join(re.escape(part) for part in re.split(r"[\\/]", str(self.path)))
         full_path = re.compile(parts + r"""((?:[\\/][^\\/<>"'|:*?\r\n]*)*)""", re.IGNORECASE if os.name == "nt" else 0)
 
         for path in self.path.glob(pattern):
             # Never a file outside of the copy.
             if path.is_file() and path.resolve().is_relative_to(self.path):
                 text = path.read_bytes().decode("utf-8", errors="surrogateescape")
-                text = full_path.sub(lambda match: "/app" + match[1].replace("\\", "/"), text)
+                text = full_path.sub(lambda match: "/app" + use_slashes(match[1]), text)
+
+                if os.name == "nt":
+                    text = re.sub(r"""[^<>"'|:*?\r\n]+""", self.adapt_short_path, text)
+
                 path.write_bytes(text.encode("utf-8", errors="surrogateescape"))
+
+    def adapt_short_path(self, match):
+        # Other text can hold backslashes too, so only what is a file.
+        path = match[0].strip()
+        is_file = "\\" in path and not path.startswith("\\") and os.path.isfile(self.path / path)
+
+        return use_slashes(match[0]) if is_file else match[0]
+
+def use_slashes(path):
+    return re.sub(r"\\+", "/", path)
 
 def stop(process):
     # With the helper programs it started.
@@ -108,7 +124,7 @@ def run_docker(*arguments, timeout=DOCKER_TIMEOUT, env=None):
     try:
         return run_program(["docker", *arguments], timeout, env=env, stdin=subprocess.DEVNULL)
     except FileNotFoundError as error:
-        raise CouldNotCheck("Docker was not found. Install Docker Desktop first.") from error
+        raise CouldNotCheck("Docker was not found. Install it first.") from error
 
 def run_program(command, timeout, **options):
     """Returns (exit code, end of the output); the exit code is None after the time limit."""
@@ -223,9 +239,25 @@ def run_in_container(container, name, command):
 
     return step
 
+def find_shell():
+    """sh, on every system, so that a project's commands are the same everywhere. Git for Windows brings its own."""
+
+    if os.name != "nt":
+        return "sh"
+
+    # C:/Program Files/Git/mingw64/libexec/git-core
+    git_folders = Path(read_git(None, "--exec-path")).parents
+    own = git_folders[2] / "bin/sh.exe" if len(git_folders) > 2 else None
+    shell = str(own) if own and own.is_file() else shutil.which("sh")
+
+    if not shell:
+        raise CouldNotCheck("A local run needs the sh that comes with Git for Windows, and it was not found.")
+
+    return shell
+
 def run_locally(name, command, folder):
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith(PRIVATE_VARIABLES)}
-    program = [sys.executable, "-B", str(Path(__file__).with_name("local.py")), command]
+    program = [sys.executable, "-B", str(Path(__file__).with_name("local.py")), find_shell(), command]
 
     # Its input stays open for as long as this program runs.
     return run_step(name, command, lambda limit: run_program(

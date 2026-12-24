@@ -68,8 +68,9 @@ The commands run in a Docker container, unless the settings have `"run": "local"
 
 - Use Docker when the project can run on Linux. It protects the user's computer and is closer to a company's CI.
 - Use local only when Docker cannot do it: a program for Windows or macOS, or tests that need a screen, a local database or the internet. Say why, and let the user choose. Never switch to local because a check failed in Docker.
-- A local run has no `image`. The commands are for the user's own shell: `cmd` on Windows, `sh` elsewhere. They start in the root of a copy of the repository, in `refinery-checks` in the user's home folder, which is deleted afterwards.
-- Install only into the copy, never for the whole computer. For Python on Windows: `python -m venv .venv && .venv\\Scripts\\python -m pip install -r requirements.txt pytest`, and `.venv\\Scripts\\python -m pytest` for the tests.
+- A local run has no `image`. The commands run with `sh` on every system; on Windows it is the one that comes with Git. They start in the root of a copy of the repository, in `refinery-checks` in the user's home folder, which is deleted afterwards.
+- Install only into the copy, never for the whole computer. For Python, `install` is `(python3 -m venv .venv || python -m venv .venv) && PATH=\"$PWD/.venv/bin:$PWD/.venv/Scripts:$PATH\" && python -m pip install -r requirements.txt pytest`, and `test` is `PATH=\"$PWD/.venv/bin:$PWD/.venv/Scripts:$PATH\" && python -m pytest`.
+- Write commands that work on Windows, macOS and Linux, because the file is shared with the project: no full paths, no `cmd` or PowerShell, and options with `-`, not `/`, which `sh` on Windows takes for a path. When the program itself is for one system only, say so.
 - No command may change anything outside of the copy, such as a real database, an account or a server.
 - `start` opens the program on the user's screen for 10 seconds. Tell them before.
 

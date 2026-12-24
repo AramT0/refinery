@@ -16,7 +16,7 @@ from test_branch_check import commit, git, project, template  # noqa: F401
 LOCAL = Path(run.__file__).with_name("local.py")
 
 def python(code):
-    """A command for cmd and for sh. code must not hold double quotes."""
+    """A command. code must not hold double quotes."""
 
     return f'"{sys.executable}" -c "{code}"'
 
@@ -62,6 +62,35 @@ def test_a_failed_test(run_local, checks):
     assert code == 1
     assert "The test step failed with exit code 3." in output and "fails on origin/main alone too" in output
     assert not checks.exists()
+
+def test_the_commands_mean_the_same_on_every_system(run_local):
+    code, output = run_local(test=(
+        """export A='a  "b" *'; test -f app.py && (exit 3) || echo "$A" 'c\\d' "$REFINERY_COMMAND"; """
+        'for i in 1 2; do echo "line $i" | sed s/line/row/; done; echo *.json'
+    ))
+
+    assert code == 0
+    assert 'a  "b" * c\\d \n' in output and "row 1\n" in output and "row 2\n" in output
+    assert "\nrefinery-check.json" in output
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such rights")
+def test_the_scanner_may_read_the_copy(run_local):
+    before = os.umask(0o077)
+
+    try:
+        output = run_local(test="touch new && ls -l app.py new && ls -ld ..")[1]
+    finally:
+        os.umask(before)
+
+    assert output.count("-rw-r--r--") == 2 and "drwx------" in output
+
+@pytest.mark.skipif(os.name != "nt", reason="every other system has sh")
+def test_windows_without_sh(monkeypatch):
+    monkeypatch.setattr(run, "read_git", lambda *arguments: "/nowhere/mingw64/libexec/git-core")
+    monkeypatch.setattr(run.shutil, "which", lambda name: None)
+
+    with pytest.raises(run.CouldNotCheck, match="Git for Windows"):
+        run.find_shell()
 
 def test_the_users_project_is_not_the_place_where_it_runs(run_local, project):  # noqa: F811
     run_local(test=python("open('app.py', 'w'); open('new', 'w')"))
@@ -109,7 +138,7 @@ def test_helpers_end_with_the_step(tmp_path, monkeypatch, ending):
 def test_a_check_that_is_stopped_halfway_leaves_nothing_running(tmp_path):
     (tmp_path / "helper.py").write_text(HELPER)
     process = subprocess.Popen(
-        [sys.executable, str(LOCAL), f'"{sys.executable}" helper.py'], cwd=tmp_path, stdin=subprocess.PIPE,
+        [sys.executable, str(LOCAL), run.find_shell(), f'"{sys.executable}" helper.py'], cwd=tmp_path, stdin=subprocess.PIPE,
         start_new_session=os.name != "nt"
     )
     wait_for(tmp_path / "alive")
@@ -181,6 +210,22 @@ def test_full_paths_in_coverage_files(tmp_path, before, after):
     file = folder / "out/coverage"
     file.write_text(before.format(path=folder, s=os.sep), newline="\n")
     Folder(folder).adapt("out/*")
+
+    assert file.read_text() == after
+
+@pytest.mark.skipif(os.name != "nt", reason="elsewhere a backslash is a part of a name")
+@pytest.mark.parametrize("before, after", [
+    ("SF:src\\a b.ts\nDA:1,1", "SF:src/a b.ts\nDA:1,1"), ('filename="src\\a b.ts"', 'filename="src/a b.ts"'),
+    ('"src\\\\a b.ts": 1', '"src/a b.ts": 1'), ("SF:src/a b.ts", "SF:src/a b.ts"),
+    ("FN:1,a\\d", "FN:1,a\\d"), ('"{path}\\\\src\\\\a b.ts"', '"/app/src/a b.ts"')
+])
+def test_backslashes_in_coverage_files(tmp_path, before, after):
+    folder = tmp_path.resolve() / "copy"
+    (folder / "src").mkdir(parents=True)
+    (folder / "src/a b.ts").write_text("")
+    file = folder / "coverage"
+    file.write_text(before.replace("{path}", str(folder).replace("\\", "\\\\")), newline="\n")
+    Folder(folder).adapt("coverage")
 
     assert file.read_text() == after
 

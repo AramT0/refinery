@@ -12,6 +12,7 @@ Exit codes: 0 READY or PASSED, 1 NOT READY or NOT PASSED, 2 COULD NOT CHECK, 3 N
 import argparse
 import hashlib
 import json
+import os
 import platform
 import re
 import shutil
@@ -264,6 +265,9 @@ def main(arguments=None):
     parser.add_argument("--analyze", action="store_true", help="run no tests; SonarQube alone judges the new code")
     options = parser.parse_args(arguments)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    # The scanner is another user in its container, and must be able to read
+    # the copy. The folder around the copy stays closed to others.
+    os.umask(0o022)
 
     try:
         if options.approve:

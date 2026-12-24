@@ -2,7 +2,7 @@
 
 **Is my branch ready to merge?** Refinery is a Claude Code plugin that answers this question before you merge. It does on your own computer what a company's CI and SonarQube do together, for any language that runs in a Linux container.
 
-> Status: 0.82.0, an early version that is still in development. Developed and tested on Windows 11; its tests also run on Linux. So far it has been tried on small Python, TypeScript and Go projects and on Refinery itself, not on a large project yet. See [Limitations](#limitations).
+> Status: 0.82.0, an early version that is still in development. Developed and tested on Windows 11; its tests also run on Linux. It is written for macOS too, but has not been tried there. So far it has been tried on small Python, TypeScript and Go projects and on Refinery itself, not on a large project yet. See [Limitations](#limitations).
 
 ## How it works
 
@@ -28,7 +28,7 @@ Small scripts decide the answer, not Claude. Claude works out the project's comm
 
 - [Claude Code](https://claude.com/claude-code)
 - Python 3.12 or newer. The plugin needs no packages.
-- Git 2.38 or newer
+- Git 2.38 or newer. On Windows, [Git for Windows](https://git-scm.com/download/win), whose `sh` local runs use
 - Docker, for the container and for SonarQube's scanner
 - SonarQube (the free Community Build works). A project can leave it out.
 
@@ -107,11 +107,11 @@ If Python is not found, set `REFINERY_PYTHON` to its full path before you start 
 
 | | Docker | Local |
 |---|---|---|
-| The commands run | In a clean Linux container | On your own computer, in your own shell |
+| The commands run | In a clean Linux container | On your own computer, with `sh` (on Windows the one from Git) |
 | For | Everything that runs on Linux | Windows and Mac programs, tests that need a screen, a local database or the internet |
 | Protection | They cannot reach your files, and have no internet after the install | **None.** They can do everything that you can do. |
 
-Choose local only for projects you trust. A local run works in a copy in `refinery-checks` in your home folder, which is deleted afterwards. The approval and the answer both say when a run is local.
+Choose local only for projects you trust. A local run works in a copy in `refinery-checks` in your home folder, which is deleted afterwards. The same settings work on Windows, macOS and Linux, as long as the project's own tools do. The approval and the answer both say when a run is local.
 
 ## Safety
 
@@ -139,6 +139,8 @@ py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python -m pytest -q
 ```
+
+On macOS and Linux, use `python3 -m venv .venv` and `.venv/bin/python`.
 
 The tests need Git, but no Docker and no SonarQube. To try the plugin from your clone, start Claude Code with `claude --plugin-dir plugins/refinery`. `claude plugin validate plugins/refinery` checks the plugin.
 

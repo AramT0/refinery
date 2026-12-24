@@ -144,7 +144,12 @@ def open_project(server):
     finally:
         server.request("projects/delete", "POST", project=key)
 
-def get_address(url, platform=sys.platform):
+def shares_network():
+    """Whether a container can use this computer's own network. Docker Desktop, also under WSL, has a virtual one."""
+
+    return sys.platform == "linux" and run_docker("info", "--format", "{{.OperatingSystem}}")[1] != "Docker Desktop"
+
+def get_address(url):
     """(address, docker options) with which a container reaches the server."""
 
     parts = urllib.parse.urlsplit(url)
@@ -152,10 +157,10 @@ def get_address(url, platform=sys.platform):
     if parts.hostname not in ("localhost", "127.0.0.1", "::1"):
         return url, ()
 
-    if platform == "linux":
+    if shares_network():
         return url, ("--network", "host")
 
-    # Docker Desktop's name for this computer.
+    # Docker's name for this computer.
     return parts._replace(netloc=f"host.docker.internal:{parts.port or 80}").geturl(), ()
 
 def scan(server, key, place, properties):
@@ -174,7 +179,9 @@ def scan(server, key, place, properties):
     }
     code, output = run_docker(
         "run", "--rm", *place.mount, "--volume", f"{CACHE_VOLUME}:/opt/sonar-scanner/.sonar",
-        "--cap-drop", "ALL", "--security-opt", "no-new-privileges", *network, "--env", "SONAR_TOKEN", SCANNER_IMAGE,
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        # Some Linux systems (SELinux) would hide the folder of a local run.
+        "--security-opt", "label=disable", *network, "--env", "SONAR_TOKEN", SCANNER_IMAGE,
         *(f"-D{name}={value}" for name, value in {**properties, **fixed}.items()),
         timeout=STEP_TIMEOUT, env={"SONAR_TOKEN": server.token}
     )

@@ -44,9 +44,10 @@ The commands run in a container, unless the settings say `"run": "local"`. That 
 
 - **Same check, other place.** The copy, the steps, the time limits and SonarQube are the same. Only `run` knows the difference.
 - **No protection.** The commands have all the user's rights. So local is part of what the user approves, the approval warns about it, and Docker never becomes local by itself.
+- **One settings file for every system.** The commands run with `sh` everywhere. Windows has it from Git.
 - **Nothing stays.** The copy is in `refinery-checks` in the home folder and is deleted. Every program a command started ends with it, also when the check is stopped halfway.
 - **No token.** The commands do not get the variables that hold the plugin's settings.
-- **Coverage files** can hold full Windows paths. They are translated in the copy, because the scanner runs in a Linux container.
+- **Coverage files** can hold full paths, and Windows ones. They are translated in the copy, because the scanner runs in a Linux container.
 
 ## The project's settings file
 
