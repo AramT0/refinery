@@ -1,0 +1,7 @@
+{
+    "image": "python:3.12",
+    "install": "python -m pip install -r requirements-dev.txt",
+    "build": null,
+    "test": "python -m pytest -q",
+    "start": null
+}
