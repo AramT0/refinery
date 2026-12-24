@@ -91,7 +91,9 @@ function getValues(check: Check): Value[] {
     const values = [describeTests(check), describeSonar(check)]
 
     if (check.head) {
-        values.push({ label: 'Checked', value: `${check.head.slice(0, 7)} → ${check.main}`, color: 'suggestion' })
+        // Only a scan answers PASSED or NOT PASSED.
+        const label = check.verdict.endsWith('PASSED') ? 'Scanned' : 'Checked'
+        values.push({ label, value: `${check.head.slice(0, 7)} → ${check.main}`, color: 'suggestion' })
     }
 
     return values

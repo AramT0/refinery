@@ -135,6 +135,25 @@ test('the details are drawn on every surface', async ($, on) => {
     }
 })
 
+test('the commit was checked or scanned', async ($, on) => {
+    const current = setUp(on, READY)
+    const answers = [
+        [READY, 'Checked'], [FAILED_TEST, 'Checked'],
+        [READY.replace('READY', 'PASSED'), 'Scanned'], [FAILED_GATE.replace('NOT READY', 'NOT PASSED'), 'Scanned']
+    ] as const
+    await call($)
+    const ui = await $.ui.mount(BAND)
+    await ui.press({ key: 'details' })
+
+    for (const [text, label] of answers) {
+        current.text = text
+        await call($)
+        expect((await ui.find({ type: 'Text', text: /^(Checked|Scanned)$/ }))?.text).toBe(label)
+    }
+
+    await ui.unmount()
+})
+
 test('SonarQube did not run after a failed test', async ($, on) => {
     setUp(on, FAILED_TEST)
     await call($)
