@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 import pytest
+from server import Server
 from test_local_run import is_alive, wait_for
 
 PLUGIN = Path(__file__).parent.parent / "plugins/refinery"
@@ -109,6 +110,15 @@ def test_a_cancelled_check_leaves_nothing_running(client, tmp_path):
     assert client.ask("ping")["id"] == 1
     time.sleep(1)
     assert not is_alive(project)
+
+def test_cancel_ends_the_program():
+    # In this program, unlike the test above, so that the coverage counts it.
+    server = Server("the data", None)
+    server.running[7] = process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    server.cancel(7)
+
+    assert process.wait(10) != 0
+    assert not server.running
 
 @pytest.mark.skipif(os.name != "nt", reason="only Windows looks in the current folder")
 def test_the_start_script_runs_no_program_of_the_project(tmp_path):
