@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 import sys
+from contextlib import contextmanager
 import pytest
 import check
 import prepare
@@ -75,6 +76,15 @@ class FakeDocker:
 
         return code(self) if callable(code) else code, f"output of {arguments[0]}"
 
+    @contextmanager
+    def open_container(self, name):
+        code, output = self("run", name)
+
+        if code != 0:
+            raise CouldNotCheck(output)
+
+        yield
+
     def names(self):
         return [call[0] for call in self.calls]
 
@@ -85,6 +95,7 @@ class FakeDocker:
 def docker(monkeypatch):
     fake = FakeDocker()
     monkeypatch.setattr(run, "run_docker", fake)
+    monkeypatch.setattr(run, "open_container", fake.open_container)
 
     return fake
 
@@ -262,17 +273,11 @@ def test_an_error_in_the_check_is_no_verdict(run_check, monkeypatch):
     assert "ZeroDivisionError" in output
 
 @pytest.mark.parametrize("failing", [{}, {"pytest": 1}, {"build": 1}, {"run": 1}])
-def test_container_and_image_are_always_removed(run_check, docker, failing):
+def test_the_image_is_always_removed(run_check, docker, failing):
     docker.failing.update(failing)
     run_check()
 
-    assert docker.names().count("rm") == docker.names().count("rmi") == docker.names().count("build")
-
-def test_only_the_install_has_internet(run_check, docker):
-    run_check()
-    start = next(call for call in docker.calls if call[0] == "run")
-
-    assert start[start.index("--network") + 1] == "none"
+    assert docker.names().count("rmi") == docker.names().count("build")
 
 # ---------------------------------------------------------------------
 # Settings and approval
@@ -356,6 +361,45 @@ def test_a_program_and_its_helpers_are_stopped_at_the_limit(monkeypatch):
     ))
 
     assert run.run_docker("build", timeout=2) == (None, "hello")
+
+# Stands for "docker run": it ends when its input ends.
+CONTAINER = "import sys; print(' '.join(sys.argv[1:]), flush=True); sys.stdin.read()"
+
+def fake_container(monkeypatch, script, is_running):
+    """Returns (docker's other calls, the started "docker run" programs)."""
+
+    popen, calls, started = subprocess.Popen, [], []
+
+    def start(command, **options):
+        if command[0] != "docker":
+            return popen(command, **options)
+
+        started.append((command, popen([sys.executable, "-c", script], **options)))
+        return started[-1][1]
+
+    monkeypatch.setattr(run.subprocess, "Popen", start)
+    monkeypatch.setattr(run, "run_docker", lambda *arguments, **options: calls.append(arguments) or (0, ""))
+    monkeypatch.setattr(run, "is_running", lambda name: is_running)
+
+    return calls, started
+
+def test_the_container_has_no_internet_and_is_removed(monkeypatch):
+    calls, started = fake_container(monkeypatch, CONTAINER, True)
+
+    with pytest.raises(ZeroDivisionError), run.open_container("box"):
+        assert started[0][1].poll() is None
+        1 / 0
+
+    command, process = started[0]
+    assert command[command.index("--network") + 1] == "none"
+    assert ("rm", "--force", "box") in calls
+    assert process.poll() is not None
+
+def test_a_container_that_does_not_start_says_why(monkeypatch):
+    fake_container(monkeypatch, "print('no space left'); raise SystemExit(125)", False)
+
+    with pytest.raises(CouldNotCheck, match="no space left"), run.open_container("box"):
+        pass
 
 def test_a_missing_docker(monkeypatch):
     def fail(*arguments, **options):

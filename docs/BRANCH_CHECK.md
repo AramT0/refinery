@@ -1,6 +1,6 @@
 # Is my branch ready to merge? One-page design
 
-**Status: approved on 24 December 2026. Step 1 is written, but not yet tried with a real Docker container.** When all steps are done, it replaces the current engine.
+**Status: approved on 24 December 2026. Steps 1 and 2 are done: the scripts gave the right answer on small Python, TypeScript and Go projects in real containers.** When all steps are done, it replaces the current engine.
 
 ## Goal
 
@@ -58,6 +58,7 @@ This file is the only place that knows the language. Any change to it needs your
 
 ## Known limits
 
+- Docker keeps the packages it downloaded in its build cache. That makes the next check faster, but takes disk space.
 - Code that no test runs can still be broken. Claude points out changed code without tests and changed or removed tests, but this does not change the verdict.
 - Tests that need a database or the internet do not work in the first version.
 
