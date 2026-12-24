@@ -146,7 +146,7 @@ py -3.12 -m venv .venv
 
 On macOS and Linux, use `python3 -m venv .venv` and `.venv/bin/python`.
 
-The tests need Git, but no Docker and no SonarQube. To try the plugin from your clone, start Claude Code with `claude --plugin-dir plugins/refinery`. `claude plugin validate plugins/refinery` checks the plugin, and `claude plugin test plugins/refinery` tests its bar.
+The tests need Git, but no Docker and no SonarQube. To try the plugin from your clone, start Claude Code with `claude --plugin-dir plugins/refinery`. `claude plugin validate plugins/refinery` checks the plugin, and `claude plugin test plugins/refinery` tests its bar. The merge check has no Claude Code, so there the same tests run with the small stand-in in `tests/bar`, which also measures their coverage: `npm ci --prefix tests/bar`, then `npm test --prefix tests/bar`.
 
 ```
 plugins/refinery/             The plugin: everything a user installs
@@ -166,6 +166,7 @@ plugins/refinery/             The plugin: everything a user installs
     sonar.py                  The two scans and the quality gate
     verdict.py                Gives the answer
 tests/                        Tests (pytest)
+  bar/                        Runs the bar's tests without Claude Code
 docs/BRANCH_CHECK.md          The design, and why
 compose.yaml                  SonarQube + PostgreSQL
 ```

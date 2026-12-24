@@ -10,6 +10,10 @@ __pycache__/
 .coverage.*
 coverage.xml
 
+# The bar's tests
+node_modules/
+tests/bar/coverage/
+
 # SonarScanner
 .scannerwork/
 

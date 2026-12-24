@@ -1,15 +1,19 @@
 {
     "image": "python:3.12",
-    "install": "python -m pip install -r requirements-dev.txt",
+    "install": "python -m pip install -r requirements-dev.txt && if [ -f tests/bar/package.json ]; then npm ci --prefix tests/bar; fi",
     "build": null,
-    "test": "python -m coverage run --branch --source=plugins/refinery/scripts -m pytest -q && python -m coverage xml",
+    "test": "python -m coverage run --branch --source=plugins/refinery/scripts -m pytest -q && python -m coverage xml && npm test --prefix tests/bar",
     "start": null,
     "sonar": {
-        "sonar.sources": "plugins/refinery/scripts",
-        "sonar.tests": "tests",
+        "sonar.sources": "plugins/refinery",
+        "sonar.tests": "tests,plugins/refinery",
+        "sonar.test.inclusions": "tests/**,plugins/refinery/tests/**",
+        "sonar.test.exclusions": "**/node_modules/**,tests/bar/coverage/**",
+        "sonar.exclusions": "plugins/refinery/tests/**",
         "sonar.python.version": "3.12"
     },
     "coverage": {
-        "sonar.python.coverage.reportPaths": "coverage.xml"
+        "sonar.python.coverage.reportPaths": "coverage.xml",
+        "sonar.javascript.lcov.reportPaths": "tests/bar/coverage/lcov.info"
     }
 }
