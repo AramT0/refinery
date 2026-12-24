@@ -1,6 +1,6 @@
 {
     "name": "refinery",
-    "version": "0.80.0",
+    "version": "0.81.0",
     "description": "Refinery: Check whether a branch is ready to merge, in any language. Analyze Python, JavaScript, TypeScript, Java, Kotlin, Go and PHP code with SonarQube, and improve Python, JavaScript and TypeScript with Claude, checked by the project's tests in a Docker sandbox, for a single file or a whole project with its linked files.",
     "author": {
         "name": "AramT0"
