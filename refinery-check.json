@@ -2,6 +2,14 @@
     "image": "python:3.12",
     "install": "python -m pip install -r requirements-dev.txt",
     "build": null,
-    "test": "python -m pytest -q",
-    "start": null
+    "test": "python -m coverage run --branch --source=plugins/refinery/engine,plugins/refinery/scripts -m pytest -q && python -m coverage xml",
+    "start": null,
+    "sonar": {
+        "sonar.sources": "plugins/refinery/engine,plugins/refinery/scripts",
+        "sonar.tests": "tests",
+        "sonar.python.version": "3.12"
+    },
+    "coverage": {
+        "sonar.python.coverage.reportPaths": "coverage.xml"
+    }
 }
