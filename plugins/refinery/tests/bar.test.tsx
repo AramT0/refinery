@@ -15,9 +15,9 @@ const READY = [
     '- install: passed in 3 s: pip install x', '- test: passed in 94 s: pytest', "- SonarQube's quality gate: passed", '', END, '',
     '--- test: end of the output ---', '3 passed', 'NOT READY', '- test: FAILED in 1 s: x', '140 passed, 1 skipped'
 ].join('\n')
-const issues = Array.from({ length: 7 }, (_, i) => `  - a.py:${i + 1} Unused.`)
+const issues = Array.from({ length: 7 }, (_, i) => `  - shop/a.py:${i + 1} Unused ${i} \`x\`. (python:S1481)`)
 const FAILED_GATE = [
-    'NOT READY', "SonarQube's quality gate failed: issues on new code: 7.", '',
+    'NOT READY', "SonarQube's quality gate failed: issues on new code: 7 (at most 0 allowed).", '',
     '- test: passed in 5 s: go test', "- SonarQube's quality gate: FAILED", ...issues, '', END
 ].join('\n')
 const FAILED_TEST = [
@@ -57,8 +57,8 @@ test('READY, on every surface, whatever the tests printed', async ($, on) => {
     for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
         const ui = await $.ui.mount({ ...BAND, surface } as any)
 
-        expect(await has(ui, /● READY$/)).toBe(true)
-        expect(await has(ui, /140 passed in 94 s.*quality gate passed/)).toBe(true)
+        expect(await has(ui, /● Ready$/)).toBe(true)
+        expect(await has(ui, /140 passed.*Quality gate passed/)).toBe(true)
         await ui.unmount()
     }
 })
@@ -67,14 +67,29 @@ test('a failed gate lists the first issues in the details', async ($, on) => {
     setUp(on, FAILED_GATE)
     await call($)
     const ui = await $.ui.mount(BAND)
-    expect(await has(ui, /a\.py:1 /)).toBe(false)
+    expect(await has(ui, /a\.py/)).toBe(false)
     await ui.press({ key: 'details' })
 
-    expect(await has(ui, /● NOT READY$/)).toBe(true)
-    expect(await has(ui, /✗ quality gate failed, 7 issues/)).toBe(true)
-    expect(await has(ui, /a\.py:5 /)).toBe(true)
-    expect(await has(ui, /a\.py:6 /)).toBe(false)
+    expect(await has(ui, /● Not ready$/)).toBe(true)
+    expect(await has(ui, /^Issues on new code: 7$/)).toBe(true)
+    expect(await has(ui, /quality gate failed/)).toBe(false)
+    expect(await has(ui, /^Unused 4 x\.$/)).toBe(true)
+    expect(await has(ui, /^a\.py:5$/)).toBe(true)
+    expect(await has(ui, /^a\.py:6$/)).toBe(false)
     expect(await has(ui, /\+2 more/)).toBe(true)
+    await ui.unmount()
+})
+
+test('the same problem on several lines is one entry', async ($, on) => {
+    const lines = [70, 76, 87, 130, 140].map(line => `  - hooks/b.tsx:${line} Rename \`$\`. (typescript:S7718)`)
+    setUp(on, FAILED_GATE.replace(issues.join('\n'), () => lines.join('\n')))
+    await call($)
+    const ui = await $.ui.mount(BAND)
+    await ui.press({ key: 'details' })
+
+    expect(await has(ui, /^Rename \$\.$/)).toBe(true)
+    expect(await has(ui, /^b\.tsx:70, 76, 87, 130, …$/)).toBe(true)
+    expect(await has(ui, /more in the chat/)).toBe(false)
     await ui.unmount()
 })
 
@@ -84,8 +99,9 @@ test('SonarQube did not run after a failed test', async ($, on) => {
     const ui = await $.ui.mount(BAND)
     await ui.press({ key: 'details' })
 
-    expect(await has(ui, /Tests: ✗ failed/)).toBe(true)
-    expect(await has(ui, /SonarQube: – not run/)).toBe(true)
+    expect(await has(ui, /^✗ Failed$/)).toBe(true)
+    expect(await has(ui, /^Not run$/)).toBe(true)
+    expect(await has(ui, /^The test step failed with exit code 1\.$/)).toBe(true)
     await ui.unmount()
 })
 
@@ -94,7 +110,7 @@ test('an approval is no result of the tests', async ($, on) => {
     await call($)
     const ui = await $.ui.mount(BAND)
 
-    expect(await has(ui, /● NEEDS APPROVAL$/)).toBe(true)
+    expect(await has(ui, /● Needs approval$/)).toBe(true)
     await ui.unmount()
 })
 
@@ -103,11 +119,11 @@ test('another commit makes the answer outdated', async ($, on) => {
     await call($)
     const ui = await $.ui.mount(BAND)
     await submit($)
-    expect(await has(ui, /outdated/)).toBe(false)
+    expect(await has(ui, /Outdated/)).toBe(false)
 
     current.head = 'ffffffffffffffff'
     await submit($)
-    expect(await has(ui, /READY \(outdated/)).toBe(true)
+    expect(await has(ui, /Outdated/)).toBe(true)
     await ui.unmount()
 })
 

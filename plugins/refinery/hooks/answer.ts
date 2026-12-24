@@ -30,3 +30,22 @@ export function readAnswer(text: string, project: string): Check | null {
         project
     }
 }
+
+export type IssueGroup = { message: string; file: string; lines: string[] }
+
+/** The same problem in the same file becomes one entry. issues: "shop/a.py:3 Unused. (python:S1481)" */
+export function groupIssues(issues: string[]): IssueGroup[] {
+    const groups = new Map<string, IssueGroup>()
+
+    for (const issue of issues) {
+        const [, file = '', line = '', text = issue] = /^(.+?):(\d+) (.*)$/.exec(issue) ?? []
+        // Without the rule's name, which the chat shows.
+        const message = text.replace(/ \([\w-]+:\w+\)$/, '').replaceAll('`', '')
+        const key = `${file} ${message}`
+        const group = groups.get(key) ?? { message, file, lines: [] }
+        group.lines.push(line)
+        groups.set(key, group)
+    }
+
+    return [...groups.values()]
+}
