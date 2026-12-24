@@ -2,7 +2,7 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
-## Unreleased
+## 0.83.0 (2026-12-25)
 
 ### Added
 - **`scan-only`:** the same check without tests, coverage and start, for a quick look at the new code with SonarQube. Its answer is PASSED or NOT PASSED, never READY.
