@@ -4,7 +4,7 @@
 
 ## Goal
 
-The skill `merge-ready` answers one question: **is this branch ready to merge?** It works for any language. A second skill, `scan`, is the same check without tests, coverage and start, for a quick look. It says PASSED or NOT PASSED, never READY.
+The skill `merge-ready` answers one question: **is this branch ready to merge?** It works for any language. A second skill, `scan-only`, is the same check without tests, coverage and start, for a quick look. It says PASSED or NOT PASSED, never READY.
 
 **Claude does the thinking. Small scripts do what must happen the same way every time.**
 

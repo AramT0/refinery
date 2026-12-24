@@ -55,7 +55,7 @@ def test_the_start_of_a_session(client):
     assert client.ask("initialize", protocolVersion="2025-06-18")["result"]["protocolVersion"] == "2025-06-18"
     client.send("notifications/initialized")
     assert [tool["name"] for tool in client.ask("tools/list")["result"]["tools"]] == [
-        "merge_ready", "scan"
+        "merge_ready", "scan_only"
     ]
     assert client.ask("ping")["result"] == {}
     assert client.ask("resources/list")["error"]["code"] == -32601
@@ -68,7 +68,7 @@ def test_a_check(client, tmp_path):
     assert "['--data=the data', '--into=--data=x', '--approve=abc'] secret" in text
 
 def test_an_analysis(client, tmp_path):
-    assert "['--data=the data', '--scan']" in client.check("scan", project=str(tmp_path))[1]
+    assert "['--data=the data', '--scan-only']" in client.check("scan_only", project=str(tmp_path))[1]
 
 @pytest.mark.parametrize("project", [None, "shop", "--data=x", 5])
 def test_a_project_without_a_full_path(client, project):

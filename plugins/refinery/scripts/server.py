@@ -40,7 +40,7 @@ TOOLS = [
         "inputSchema": INPUT
     },
     {
-        "name": "scan",
+        "name": "scan_only",
         "description": (
             "Let SonarQube judge the new code of the current Git branch, like merge_ready but without tests, "
             "coverage and start. The first line of the answer is PASSED, NOT PASSED, COULD NOT CHECK or NEEDS "
@@ -51,7 +51,7 @@ TOOLS = [
 ]
 
 # More options of check.py per tool.
-OPTIONS = {"merge_ready": [], "scan": ["--scan"]}
+OPTIONS = {"merge_ready": [], "scan_only": ["--scan-only"]}
 
 class Server:
     def __init__(self, data_folder, output):
