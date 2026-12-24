@@ -163,9 +163,6 @@ export const register: Register = on => {
                         <Button key="details" plain dimColor label={open ? 'Hide' : 'Details'} onPress={() => update($, isOpen, now => !now)} />
                     </Box>
                 </Box>
-                {open && (isTerminal
-                    ? <Text dimColor>{'─'.repeat(e.props.bodyColumns)}</Text>
-                    : <Box width="100%" height={LINE} backgroundColor="promptBorder" />)}
                 {open && (
                     <Box flexDirection="row" alignItems="stretch" width="100%">
                         {values.flatMap(({ label, value, color }, index) => [
