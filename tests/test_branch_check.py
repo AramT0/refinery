@@ -447,8 +447,12 @@ def test_main_gets_the_new_paths_of_the_branch(project, run_check, docker, monke
     monkeypatch.setattr(check, "connect", lambda: "server")
     monkeypatch.setattr(check, "judge", judge)
 
-    assert run_check()[0] == 0
+    code, output = run_check()
+
+    assert code == 0
     assert found == ["new.py", "src", "src/shop", "tests"]
+    assert "Note: Main has no src/shop," in output
+    assert "Main has no app.py" not in output
 
 def test_no_test_runs_when_sonarqube_cannot_be_used(with_sonar, run_check, docker, monkeypatch):
     monkeypatch.delenv("SONAR_TOKEN")

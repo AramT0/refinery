@@ -27,6 +27,7 @@ REQUEST_TIMEOUT = 30
 ANALYSIS_TIMEOUT = 5 * 60
 MAX_ISSUES = 50
 KEY_PREFIX = "refinery-check-"
+THIS_COMPUTER = ("localhost", "127.0.0.1", "::1")
 PROJECT_KEY = re.compile(KEY_PREFIX + "[0-9a-f]{12}")
 
 # Where the scan goes and how it is compared is not up to the project.
@@ -56,7 +57,10 @@ class SonarQube:
     def __init__(self, url, token):
         self.url = url.rstrip("/")
         self.token = token
-        self.opener = urllib.request.build_opener(NoRedirects)
+        # A proxy cannot reach this computer, and would see the token.
+        is_here = urllib.parse.urlsplit(url).hostname in THIS_COMPUTER
+        proxies = [urllib.request.ProxyHandler({})] if is_here else []
+        self.opener = urllib.request.build_opener(NoRedirects, *proxies)
 
     def request(self, path, method="GET", **parameters):
         """Returns the answer as a dict."""
@@ -173,7 +177,7 @@ def get_address(url):
 
     parts = urllib.parse.urlsplit(url)
 
-    if parts.hostname not in ("localhost", "127.0.0.1", "::1"):
+    if parts.hostname not in THIS_COMPUTER:
         return url, ()
 
     if shares_network():

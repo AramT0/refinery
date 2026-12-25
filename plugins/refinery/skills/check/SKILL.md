@@ -98,9 +98,10 @@ When the project has no `refinery-check.json`, write it in the root of the Git r
 - `build` includes the type check when the project has one.
 - `test` runs all tests, without watching for changes.
 - `start` is null when there is nothing to start, as in a library. A program that ends without an error or still runs after 10 seconds counts as started. It runs after the tests.
+- The copy has no Git history. When a tool asks Git for the version, as setuptools-scm does, give it one in every command that needs it: `SETUPTOOLS_SCM_PRETEND_VERSION=0 pip install .`
 - Never write a command that hides a failure, such as `|| true`, or that leaves out failing tests.
 - Do not put passwords or tokens in the file.
-- `sonar` holds SonarQube's own properties for the scan. Take them from the project's `sonar-project.properties` or build files when there are any. `sonar.sources` must hold all of the project's own code, `sonar.tests` the tests. When both are in the same folder, name it in both and separate them with `sonar.test.inclusions` and `sonar.exclusions` (the same pattern in both, such as `**/*_test.go`). Compiled languages need their build output, such as `sonar.java.binaries`. Where the server is and which project is used are not set here.
+- `sonar` holds SonarQube's own properties for the scan. Take them from the project's `sonar-project.properties` or build files when there are any. `sonar.sources` must hold all of the project's own code, `sonar.tests` the tests. When both are in the same folder, name it in both and separate them with `sonar.test.inclusions` and `sonar.exclusions` (the same pattern in both, such as `**/*_test.go`). SonarQube also sees what the tests write, such as an HTML coverage report, and does not know `.gitignore`. So name the code folders instead of `.`, or list what the tests write in `sonar.exclusions`. Compiled languages need their build output, such as `sonar.java.binaries`. Where the server is and which project is used are not set here.
 - `coverage` names the coverage file that the test command writes, with SonarQube's property for the language. Examples: `sonar.python.coverage.reportPaths` (Cobertura XML), `sonar.javascript.lcov.reportPaths` (lcov), `sonar.go.coverage.reportPaths` (Go's coverprofile), `sonar.coverage.jacoco.xmlReportPaths` (Java). Without it, SonarQube counts new code as untested.
 - Use SonarQube by default. Leave out `sonar` and `coverage` only when the user does not want it.
 
@@ -155,7 +156,7 @@ After the report of every `NOT READY`, end with a question that offers two to fo
 | Security hotspot | Change the code; or the user reviews it, and say that the answer stays `NOT READY` |
 
 - With several kinds of problems, the first option is to fix all of them.
-- Never offer to make the check easier: no skipped tests, no `# noqa` or `# NOSONAR`, no exclusions, no lower limits.
+- Never offer to make the check easier: no skipped tests, no `# noqa` or `# NOSONAR`, no exclusions of the project's own code, no lower limits.
 - After `READY`, offer something only when your own reading above found a real problem. After `COULD NOT CHECK`, say what the user can do so that the check can run.
 
 ## Fixing

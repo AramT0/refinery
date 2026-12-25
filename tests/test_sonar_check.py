@@ -4,6 +4,7 @@ import json
 import threading
 import time
 import urllib.parse
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 import check
@@ -356,6 +357,17 @@ def test_the_token_never_follows_a_redirect(server, fake):
 
     assert "elsewhere" not in fake.names()
     assert fake.tokens == {"Bearer secret-token"}
+
+@pytest.mark.parametrize("url, sees_it", [("http://localhost:9", False), ("http://sonar.invalid", True)])
+def test_a_proxy_never_sees_requests_to_this_computer(fake, monkeypatch, url, sees_it):
+    monkeypatch.setenv("http_proxy", fake.url)
+    monkeypatch.delenv("no_proxy", raising=False)
+    server = sonar.SonarQube(url, "secret-token")
+
+    with suppress(CouldNotCheck):
+        server.request("x")
+
+    assert bool(fake.calls) == sees_it
 
 def test_sonarqube_that_is_off():
     with pytest.raises(CouldNotCheck, match="does not answer"):

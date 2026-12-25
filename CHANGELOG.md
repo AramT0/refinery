@@ -2,6 +2,14 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
+## Unreleased
+
+### Fixed
+- **The SonarQube token could go to a proxy,** when `HTTP_PROXY` was set without an exception for the user's own computer. SonarQube on the same computer is now always reached directly.
+- Files that the tests write, such as a coverage report, could count as the branch's own code. The skill now leaves them out when it writes the settings.
+- Projects whose tools ask Git for the version failed, because the copy has no Git history. The skill now gives them a version.
+- When main does not have a code folder of the settings, for example because the branch renamed it, the answer now says that all of its code counts as new.
+
 ## 0.93.1 (2026-12-25)
 
 ### Fixed
