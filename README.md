@@ -2,7 +2,7 @@
 
 **Is my branch ready to merge?** Refinery is a Claude Code plugin that answers this question before you merge. It does on your own computer what a company's CI and SonarQube do together, for any language that runs in a Linux container.
 
-> Status: 0.90.0, an early version that is still in development. Developed and tested on Windows 11; its tests also run on Linux. It is written for macOS too, but has not been tried there. So far it has been tried on small Python, TypeScript and Go projects and on Refinery itself, not on a large project yet. See [Limitations](#limitations).
+> Status: 0.90.0, an early version that is still in development. Developed and tested on Windows 11; its tests also run on Linux. It is written for macOS too, but has not been tried there. So far it has been tried on small Python, TypeScript and Go projects on one small open source library and on Refinery itself, not on a large project yet. See [Limitations](#limitations).
 
 ## How it works
 
@@ -38,6 +38,8 @@ Small scripts decide the answer, not Claude. Claude works out the project's comm
 
 ### 1. Start SonarQube
 
+Does your company have a SonarQube server? Then you can use that one and go on with [step 3](#3-create-a-token). Your account must be allowed to create projects there: each check makes a temporary one and deletes it afterwards.
+
 **Quick start (one container).** SonarQube on its built-in database, which is meant for trying it out:
 
 ```powershell
@@ -58,9 +60,19 @@ If port 9000 is taken, add another one, for example `SONAR_PORT=9100`.
 docker compose up -d
 ```
 
-SonarQube then runs on <http://localhost:9000> and is only reachable from your computer. The first start takes a minute or two. Sign in (the first login is `admin` / `admin`, and you will be asked to change the password), and create a token under **My Account → Security** with the type **User Token**. Its user must be allowed to create projects.
+SonarQube then runs on <http://localhost:9000> and is only reachable from your computer. The first start takes a minute or two. Sign in: the first login is `admin` / `admin`, and you will be asked to change the password.
 
-### 2. Install the plugin
+### 2. Choose the rules
+
+A new SonarQube judges with a small set of rules, "Sonar way core", which misses a lot. For each language you use, open **Quality Profiles**, find **Sonar way comprehensive** and choose **Set as Default**. Every answer of Refinery names the rule set that judged the code.
+
+### 3. Create a token
+
+With the token, Refinery signs in to SonarQube as you. Create it under **My Account → Security** with the type **User Token**, and copy it at once, because SonarQube shows it only once.
+
+The token can have an end date. After that day, every check answers `COULD NOT CHECK` and says that SonarQube does not accept the token. Then create a new one and set it in the plugin.
+
+### 4. Install the plugin
 
 In Claude Code:
 
@@ -73,12 +85,23 @@ Claude Code asks for two settings:
 
 | Setting | Value |
 |---|---|
-| SonarQube token | The token from step 1. Claude Code keeps it in your system's secure credential store. |
+| SonarQube token | The token from step 3. Claude Code keeps it in your system's secure credential store. |
 | SonarQube URL | `http://localhost:9000`, or the address of your server |
 
 To change them later, run `/plugin`, open **refinery** and choose **Configure**.
 
 If Python is not found, set `REFINERY_PYTHON` to its full path before you start Claude Code.
+
+### 5. Try it
+
+Open one of your projects on a branch with a commit that main does not have, and type `/refinery:scan`. Claude works out the project's commands and shows them to you; after your yes, the scan runs. When the first line of the answer is `PASSED` or `NOT PASSED`, everything works. `COULD NOT CHECK` says what is missing:
+
+| It says | What to do |
+|---|---|
+| Docker is not running | Start Docker |
+| SonarQube does not answer | Start SonarQube, and check the address in the plugin's settings |
+| There is no token, or SonarQube does not accept it | Set a new token in the plugin's settings |
+| There is nothing to merge | Commit your change on a branch first |
 
 ## The project's settings
 

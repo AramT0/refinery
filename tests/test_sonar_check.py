@@ -11,7 +11,7 @@ import run
 import sonar
 import verdict
 from prepare import CouldNotCheck
-from run import Container, Folder, Step
+from run import Container, Step
 
 SETTINGS = {
     "image": "python:3.12", "install": None, "build": None, "test": "pytest", "start": None,
