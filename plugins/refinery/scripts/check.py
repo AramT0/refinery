@@ -214,7 +214,7 @@ def leave_out_coverage(settings):
 
     return {**settings, "sonar": {**settings["sonar"], "sonar.coverage.exclusions": "**/*"}, "coverage": None}
 
-def add_new_folders(properties, project, main):
+def add_new_folders(properties, project, main, notes):
     """
     The scanner refuses a path that does not exist, so main gets the
     branch's new ones as empty folders. Also for a file: an empty file
@@ -227,6 +227,9 @@ def add_new_folders(properties, project, main):
 
             if (project / path.strip()).exists() and not new.exists() and new.resolve().is_relative_to(main):
                 new.mkdir(parents=True)
+                notes.append(
+                    f"Main has no {path.strip()}, so SonarQube counts all of it as new, also code that only moved."
+                )
 
 def check_main(branch, settings, names, steps, folder):
     """Runs the same commands on main alone. Returns (its steps, what that says)."""
@@ -276,7 +279,7 @@ def check(project, data_folder, main_branch=None, has_tests=True):
                 write_copy(branch.root, branch.main, folder / "main")
 
                 def finish(place):
-                    add_new_folders(settings["sonar"], folder / "project", folder / "main")
+                    add_new_folders(settings["sonar"], folder / "project", folder / "main", branch.notes)
                     gates.append(judge(server, settings, place, folder / "main"))
 
             steps = run_steps(settings, folder / "project", names, finish)
