@@ -169,12 +169,21 @@ def ask_for_approval(settings):
         json.dumps(settings, ensure_ascii=False)
     ])
 
+def delete_folder(path):
+    path = str(Path(path).resolve())
+
+    # Without this prefix, Windows does not find files whose path is longer than 260 characters.
+    if os.name == "nt" and not path.startswith("\\\\"):
+        path = f"\\\\?\\{path}"
+
+    shutil.rmtree(path, ignore_errors=True)
+
 def remove_old_copies(parent, prefix):
     """Copies of checks that were stopped halfway, a day or more ago."""
 
     for path in parent.glob(f"{prefix}*"):
         if path.is_dir() and time.time() - path.stat().st_mtime > DAY:
-            shutil.rmtree(path, ignore_errors=True)
+            delete_folder(path)
 
 @contextmanager
 def open_folder(is_local, notes):
@@ -190,7 +199,7 @@ def open_folder(is_local, notes):
 
     if Path(name).exists():
         time.sleep(2)
-        shutil.rmtree(name, ignore_errors=True)
+        delete_folder(name)
 
     if Path(name).exists():
         notes.append(f"The copy in {name} could not be deleted completely. Delete that folder by hand.")

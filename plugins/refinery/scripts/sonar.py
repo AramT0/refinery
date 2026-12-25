@@ -83,10 +83,16 @@ def explain(error):
     if error.code == 401:
         return "The token is not valid. Set a User Token in the plugin's settings."
 
-    if error.code == 403:
-        return "The token's user may not do that. It must be able to create, scan and delete projects."
+    text = error.read(500).decode("utf-8", errors="replace")
 
-    return error.read(500).decode("utf-8", errors="replace")
+    # To a user without rights on it, SonarQube says that the new project does not exist.
+    if error.code == 403 or error.code == 404 and KEY_PREFIX in text:
+        return (
+            "The token's user may not do that. It must be allowed to create projects and to administer the ones it "
+            "creates. An administrator of SonarQube sets that, see step 1 of Refinery's README."
+        )
+
+    return text
 
 def connect():
     """The server and token of the plugin's settings. The token is never printed or written to a file."""

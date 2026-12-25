@@ -106,9 +106,13 @@ def fetch_main(root, main_branch=None):
             raise CouldNotCheck(f"{remote} does not say which branch is its main one. Name it with --into.")
 
     target = f"refs/remotes/{remote}/{main_branch}"
-    run_git(
-        root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", remote, f"+refs/heads/{main_branch}:{target}"
+    fetch = (
+        "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", remote, f"+refs/heads/{main_branch}:{target}"
     )
+
+    # 1: another fetch, of a second check or an editor, changed the same branch at that moment.
+    if run_git(root, *fetch, accepted=(0, 1))[0] == 1:
+        run_git(root, *fetch)
 
     return f"{remote}/{main_branch}", read_git(root, "rev-parse", "--verify", target)
 

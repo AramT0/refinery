@@ -109,7 +109,10 @@ When you make a new commit or switch to another branch, the answer turns grey an
 
 ### 1. Start SonarQube
 
-Does your team already have a SonarQube server? Then you can use that one and go on with [step 3](#3-create-a-token). Your account must be allowed to create projects there: each check makes a temporary one and deletes it afterwards.
+Does your team already have a SonarQube server? Then you can use that one and go on with [step 3](#3-create-a-token). Each check makes a temporary project there and deletes it afterwards. If you are not an administrator of that server, ask one to set two things:
+
+- **Administration → Security → Global Permissions:** your account may create projects and execute analysis.
+- **Administration → Security → Permission Templates:** a new template with the project key pattern `refinery-check-.*`, in which the row **Creators** has **Administer**, **Browse** and **See Source Code**. Without it, SonarQube does not let you use the project you have just made. The pattern makes sure that this counts only for Refinery's temporary projects.
 
 Otherwise, choose one of these two ways.
 
@@ -174,6 +177,7 @@ Open one of your projects on a branch with a commit that main does not have, and
 | Docker is not running | Start Docker |
 | SonarQube does not answer | Start SonarQube, and check the address in the plugin's settings |
 | There is no token, or SonarQube does not accept it | Set a new token in the plugin's settings |
+| The token's user may not do that | Ask an administrator of SonarQube for the rights in [step 1](#1-start-sonarqube) |
 | There is nothing to merge | Commit your change on a branch first |
 
 ## The project's settings
