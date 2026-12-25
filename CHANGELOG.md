@@ -2,7 +2,7 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
-## Unreleased
+## 0.92.0 (2026-12-25)
 
 ### Changed
 - **Claude Code itself asks you to approve a project's commands,** and shows them. Before, only an instruction told Claude to wait for your yes. Your earlier approvals stay valid.
