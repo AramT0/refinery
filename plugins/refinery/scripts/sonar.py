@@ -218,7 +218,7 @@ def describe_condition(condition):
     return f"{name} on new code: {condition.get('actualValue')} ({rule})"
 
 def describe_rules(server, key):
-    """Which rules judged the code: a small set finds less, and the company's server may use others."""
+    """Which rules judged the code: a small set finds less, and the team's server may use others."""
 
     measures = server.request("measures/component", component=key, metricKeys="ncloc_language_distribution")
     # "py=48;ts=12"

@@ -5,7 +5,7 @@ Refinery is still in development, so its versions start with 0: `0.features.fixe
 ## Unreleased
 
 ### Changed
-- The README leads a new user through the whole setup, with the choice of SonarQube's rules, a company's own server, and a first try.
+- The README leads a new user through the whole setup, with the choice of SonarQube's rules, a server that your team already has, and a first try.
 
 ## 0.90.0 (2026-12-25)
 
@@ -55,7 +55,7 @@ Refinery now does one thing: it checks whether a branch is ready to merge.
 
 ## 0.81.0 (2026-12-24)
 
-The branch check does what a company's CI and SonarQube do together.
+The branch check does what a CI server and SonarQube do together.
 
 ### Added
 - **SonarQube is part of the branch check.** After the tests, it scans main and then main with the branch in a temporary project, so the quality gate judges only the code that the branch changes, with the free SonarQube too. The test coverage goes with it. The answer lists the new issues and names the quality gate and rule sets. Set `sonar` and `coverage` in `refinery-check.json`; without them, the check runs without SonarQube and says so.

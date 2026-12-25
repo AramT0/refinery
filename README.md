@@ -1,6 +1,6 @@
 # Refinery
 
-**Is my branch ready to merge?** Refinery is a Claude Code plugin that answers this question before you merge. It does on your own computer what a company's CI and SonarQube do together, for any language that runs in a Linux container.
+**Is my branch ready to merge?** Refinery is a Claude Code plugin that answers this question before you merge. It combines your branch with the newest main in a temporary copy, builds and tests it, and lets SonarQube look for problems in the new code. Many teams do this on a server after you push; Refinery does it on your own computer, for any programming language.
 
 > Status: 0.90.0, an early version that is still in development. Developed and tested on Windows 11; its tests also run on Linux. It is written for macOS too, but has not been tried there. So far it has been tried on small Python, TypeScript and Go projects, on one small open source library and on Refinery itself, not on a large project yet. See [Limitations](#limitations).
 
@@ -38,7 +38,7 @@ Small scripts decide the answer, not Claude. Claude works out the project's comm
 
 ### 1. Start SonarQube
 
-Does your company have a SonarQube server? Then you can use that one and go on with [step 3](#3-create-a-token). Your account must be allowed to create projects there: each check makes a temporary one and deletes it afterwards.
+Does your team already have a SonarQube server? Then you can use that one and go on with [step 3](#3-create-a-token). Your account must be allowed to create projects there: each check makes a temporary one and deletes it afterwards.
 
 **Quick start (one container).** SonarQube on its built-in database, which is meant for trying it out:
 
@@ -150,11 +150,11 @@ Choose local only for projects you trust. A local run works in a copy in `refine
 
 - Only commits are checked, not changes you have not committed yet.
 - Code that no test runs can still be broken. For fewer than 20 new lines, SonarQube does not judge the coverage; the answer says so.
-- The answer is only as strict as the rules and the quality gate of your SonarQube. Your company's server may use others.
+- The answer is only as strict as the rules and the quality gate of your SonarQube. Your team's server may use others.
 - A security hotspot in new code fails the usual quality gate, because nobody can review it in a temporary project.
 - Main must build, or there is nothing to compare with.
 - Tests that need a database or the internet do not work in Docker, only locally.
-- A local run uses the tools and settings of your computer, so its answer can differ from your company's CI.
+- A local run uses the tools and settings of your computer, so its answer can differ from your team's CI.
 - Docker keeps the packages it downloaded. `docker builder prune` frees the space.
 
 ## Development
