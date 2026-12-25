@@ -1,6 +1,6 @@
 {
     "name": "refinery",
-    "version": "0.93.1",
+    "version": "0.93.2",
     "description": "Is my branch ready to merge? Merges it with the newest main in a temporary copy, builds and tests it in a Docker container or on your computer, and lets SonarQube judge the new code. For any language.",
     "author": {
         "name": "AramT0"

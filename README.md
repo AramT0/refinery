@@ -2,7 +2,7 @@
 
 **Is my branch ready to merge?** Refinery is a Claude Code plugin that answers this question before you merge. It combines your branch with the newest main in a temporary copy, builds and tests it, and lets SonarQube look for problems in the new code. Many teams do this on a server after you push; Refinery does it on your own computer, for any programming language.
 
-> Status: 0.93.1, an early version that is still in development. Developed and tested on Windows 11; its tests also run on Linux. It is written for macOS too, but has not been tried there. So far it has been tried on small Python, TypeScript and Go projects, on one small open source library and on Refinery itself, not on a large project yet. See [Limitations](#limitations).
+> Status: 0.93.2, an early version that is still in development. Developed and tested on Windows 11; its tests also run on Linux. It is written for macOS too, but has not been tried there. So far it has been tried on small Python, TypeScript and Go projects, on one small open source library and on Refinery itself, not on a large project yet. See [Limitations](#limitations).
 
 ## How it works
 

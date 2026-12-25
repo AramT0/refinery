@@ -2,7 +2,7 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
-## Unreleased
+## 0.93.2 (2026-12-25)
 
 ### Fixed
 - **The SonarQube token could go to a proxy,** when `HTTP_PROXY` was set without an exception for the user's own computer. SonarQube on the same computer is now always reached directly.
