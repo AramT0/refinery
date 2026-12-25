@@ -6,6 +6,7 @@ Refinery is still in development, so its versions start with 0: `0.features.fixe
 
 ### Changed
 - The README leads a new user through the whole setup, with the choice of SonarQube's rules, a server that your team already has, and a first try.
+- The README explains both skills step by step, and says many things in plainer words.
 
 ## 0.90.0 (2026-12-25)
 

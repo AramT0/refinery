@@ -6,33 +6,94 @@
 
 ## How it works
 
-Ask Claude: *"Is this branch ready to merge?"*, or type `/refinery:check`.
+1. **Combine.** Refinery makes a temporary copy of your project and merges your branch with the newest main there. Your own files are not touched.
+2. **Run.** In that copy, it installs, builds, tests and starts the project. This happens in Docker, or directly on your computer if you choose so (see [Docker or local](#docker-or-local)).
+3. **Judge the new code.** SonarQube looks at main first, and then at main with your branch. What is new the second time comes from your branch, and only that is judged. This works with the free SonarQube too.
+4. **Answer.** You get a clear answer, such as `READY` or `NOT READY`, with the reason.
 
-1. **Combine.** Your commits are merged with the newest main branch in a temporary copy. Your own files are not touched.
-2. **Run.** The project is installed, built, tested and started in a Docker container, or on your own computer if you choose so (see [Docker or local](#docker-or-local)).
-3. **Judge the new code.** SonarQube scans main, and then main with your branch. Its quality gate judges only what your branch changes, including the test coverage. This works with the free SonarQube too.
-4. **Answer.** One of these, with the reason:
+Small scripts decide the answer, not Claude. Claude finds out which commands your project needs, explains a failure, and offers you ways to fix it. It does not change your code before you choose one.
+
+## The two skills
+
+A skill is something you can ask Claude to do. Refinery has two:
+
+| | `/refinery:check` | `/refinery:scan` |
+|---|---|---|
+| Question | Is my branch ready to merge? | Does SonarQube find problems in my new code? |
+| Use it | When your work is finished | While you are still working |
+| Merges your branch with main, in a copy | Yes | Yes |
+| Installs and builds the project | Yes | Yes |
+| Runs the tests and starts the program | Yes | No |
+| SonarQube judges the new code | Yes, with the test coverage | Yes, without the test coverage |
+| Good answer | `READY` | `PASSED` |
+| Bad answer | `NOT READY` | `NOT PASSED` |
+
+Both look only at commits, so commit your changes first. The first time in a project, Claude shows you the commands and asks whether they may run.
+
+### `/refinery:check`
+
+Type `/refinery:check`, or ask Claude: *"Is this branch ready to merge?"* It goes through these steps and stops at the first one that fails:
+
+| Step | It fails when |
+|---|---|
+| Merge with the newest main | Both changed the same lines, so Git cannot combine them (a conflict) |
+| Install | A package cannot be installed |
+| Build, if the project has one | The code does not build |
+| Test | A test fails |
+| Start, if there is something to start | The program ends with an error within 10 seconds |
+| SonarQube | The new code does not pass the quality gate: SonarQube's list of limits, for example for the number of issues, or for how much of the new code the tests run (the coverage) |
+
+When a command fails, Refinery runs the same commands on main alone. So you know whether your branch caused the problem or main already had it.
+
+The first line is the answer:
+
+| Answer | Meaning | What to do |
+|---|---|---|
+| `READY` | Every step passed | Merge, if you agree. Refinery never merges for you. |
+| `NOT READY` | A step failed | Choose one of the fixes that Claude offers, or none |
+| `COULD NOT CHECK` | The check itself could not run, for example because Docker is off. This says nothing about your branch. | Solve what it names, and check again |
+| `NEEDS APPROVAL` | You have not approved the project's commands yet | Read them, and say yes or no |
+
+For example, this branch passes its tests, but has a variable that nothing uses:
+
+```
+NOT READY
+SonarQube's quality gate failed: issues on new code: 1 (at most 0 allowed).
+
+- install: passed in 14 s: pip install -r requirements.txt pytest pytest-cov
+- test: passed in 3 s: python -m pytest --cov=shop --cov-branch --cov-report=xml
+- SonarQube's quality gate: FAILED
+  - shop/cart.py:12 Remove the unused local variable "total". (python:S1481)
+```
+
+Claude explains this in plain words and offers fixes. After a fix, it asks before it commits, and then checks again.
+
+To merge into another branch than main, say so: *"Is this branch ready to merge into develop?"*
+
+### `/refinery:scan`
+
+Type `/refinery:scan`, or ask Claude to *scan this branch*. It is the quick look for in between: it runs no tests, does not start the program, and lists each issue that SonarQube finds in your new code, with its file and line.
 
 | Answer | Meaning |
 |---|---|
-| `READY` | It merges without conflicts, every step passed, and so did the quality gate. |
-| `NOT READY` | There is a conflict, a step failed, or the quality gate did. |
-| `COULD NOT CHECK` | The check itself could not run, for example because Docker is off. This says nothing about your branch. |
-| `NEEDS APPROVAL` | You have not approved the project's commands yet. |
+| `PASSED` | The new code passes SonarQube's quality gate. No test ran, so this never means that the branch is ready to merge. |
+| `NOT PASSED` | There is a conflict with main, the install or the build failed, or the new code does not pass the quality gate |
 
-For a quick look while you are still working, ask Claude to *scan this branch*, or type `/refinery:scan`. It does the same without tests, coverage and start: SonarQube alone judges the new code. The answer is `PASSED` or `NOT PASSED`, and never means that the branch is ready to merge.
+`COULD NOT CHECK` and `NEEDS APPROVAL` mean the same as above. A yes to the commands counts for both skills. A scan always needs SonarQube; a check can also run without it.
 
-From the first check of a session on, a bar above the message box shows the last answer. **Check** and **Scan** start a new one, and **Details** shows how the tests and SonarQube went. The issues themselves are in the chat. When you commit or switch to another commit, the answer turns grey and is marked as outdated. The bar does not notice new commits on main.
+### The bar
 
-Small scripts decide the answer, not Claude. Claude works out the project's commands, explains a failure, and offers you ways to fix it. It changes nothing before you choose one.
+After the first check or scan of a session, a bar above the message box shows the last answer. It has three buttons: **Check** and **Scan** start a new one, and **Details** shows how the tests and SonarQube went. The issues themselves are in the chat.
+
+When you make a new commit or switch to another branch, the answer turns grey and is marked as outdated. The bar does not notice new commits on main.
 
 ## Requirements
 
 - [Claude Code](https://claude.com/claude-code)
-- Python 3.12 or newer. The plugin needs no packages.
+- Python 3.12 or newer. Refinery itself is written in Python; your project can use any language.
 - Git 2.38 or newer. On Windows, install [Git for Windows](https://git-scm.com/download/win): it also brings `sh`, the program that Refinery uses to run commands on your computer without Docker.
-- Docker, for the container and for SonarQube's scanner
-- SonarQube (the free Community Build works). A project can leave it out.
+- Docker. Your project's commands run in it, and so does the program that sends your code to SonarQube.
+- SonarQube, the program that looks for problems in the code. The free version (Community Build) is enough. If you do not want it for a project, tell Claude; the check then only builds and tests.
 
 ## Setup
 
@@ -40,7 +101,9 @@ Small scripts decide the answer, not Claude. Claude works out the project's comm
 
 Does your team already have a SonarQube server? Then you can use that one and go on with [step 3](#3-create-a-token). Your account must be allowed to create projects there: each check makes a temporary one and deletes it afterwards.
 
-**Quick start (one container).** SonarQube on its built-in database, which is meant for trying it out:
+Otherwise, choose one of these two ways.
+
+**To try it out.** This one command is enough. SonarQube then uses its small built-in database, which its makers do not recommend for long use:
 
 ```powershell
 docker run -d --name sonarqube --restart unless-stopped -p 127.0.0.1:9000:9000 -v sonarqube_data:/opt/sonarqube/data -v sonarqube_extensions:/opt/sonarqube/extensions sonarqube:community
@@ -48,19 +111,19 @@ docker run -d --name sonarqube --restart unless-stopped -p 127.0.0.1:9000:9000 -
 
 If port 9000 is taken, change the first `9000` (for example `127.0.0.1:9100:9000`).
 
-**Lasting setup (SonarQube + PostgreSQL).** Download [`compose.yaml`](compose.yaml) into an empty folder, and create a `.env` file next to it:
+**To keep it.** This runs SonarQube with a real database, PostgreSQL. Download [`compose.yaml`](compose.yaml) into an empty folder, and create a file named `.env` next to it, with a password that you make up:
 
 ```
 SONAR_DB_PASSWORD=<choose a database password>
 ```
 
-If port 9000 is taken, add another one, for example `SONAR_PORT=9100`.
+If port 9000 is taken, add a line with another one, for example `SONAR_PORT=9100`. Then run this in the same folder:
 
 ```powershell
 docker compose up -d
 ```
 
-SonarQube then runs on <http://localhost:9000> and is only reachable from your computer. The first start takes a minute or two. Sign in: the first login is `admin` / `admin`, and you will be asked to change the password.
+**Both ways.** SonarQube then runs on <http://localhost:9000>, or on the port that you chose. Only your own computer can reach it. The first start takes a minute or two. Sign in: the first login is `admin` / `admin`, and you will be asked to change the password.
 
 ### 2. Choose the rules
 
@@ -68,7 +131,7 @@ A new SonarQube judges with a small set of rules, "Sonar way core", which misses
 
 ### 3. Create a token
 
-With the token, Refinery signs in to SonarQube as you. Create it under **My Account → Security** with the type **User Token**, and copy it at once, because SonarQube shows it only once.
+A token is a long password for a program: with it, Refinery signs in to SonarQube as you. Create it under **My Account → Security** with the type **User Token**, and copy it at once, because SonarQube shows it only once.
 
 The token can have an end date. After that day, every check answers `COULD NOT CHECK` and says that SonarQube does not accept the token. Then create a new one and set it in the plugin.
 
@@ -105,9 +168,11 @@ Open one of your projects on a branch with a commit that main does not have, and
 
 ## The project's settings
 
-`refinery-check.json` in the root of your repository holds the project's commands. Claude writes it, and nothing in it runs before you approve it. Any change to it needs your approval again.
+Refinery has to know how your project is installed, built and tested. This is in the file `refinery-check.json`, in the main folder of your project. You do not have to write it: Claude does, and shows you the commands. Nothing runs before you approve them, and any change needs your approval again.
 
 The file stays on your computer: Claude lists it in `.git/info/exclude`, a private ignore list, so it never gets into a commit by accident. If your team wants to share it, ask Claude to commit it.
+
+This is an example for a Python project with its code in `shop` and its tests in `tests`:
 
 ```json
 {
@@ -123,22 +188,23 @@ The file stays on your computer: Claude lists it in `.git/info/exclude`, a priva
 
 | Key | Value |
 |---|---|
-| `run` | `"docker"` (the default) or `"local"` |
-| `image` | The Docker image the commands run in; not for a local run |
-| `install` | Gets everything the other steps need; the only step with internet |
-| `build`, `test`, `start` | The commands, or null when there is nothing to do |
-| `sonar` | SonarQube's properties for the scan. Without them, the check runs without SonarQube, and the answer says so. |
-| `coverage` | SonarQube's property for the coverage file that the tests write |
+| `run` | Where the commands run: `"docker"` (also when you leave it out) or `"local"` |
+| `image` | The Docker image to use: a small Linux system with your language on it. Not for a local run. |
+| `install` | The command that downloads everything the other steps need. In Docker, only this step has internet. |
+| `build`, `start` | The commands that build and start the project, or `null` when there is nothing to build or start |
+| `test` | The command that runs the tests. A project must have one. |
+| `sonar` | SonarQube's own settings, mainly which folders hold the code and the tests. Without `sonar`, the check leaves SonarQube out, and the answer says so. |
+| `coverage` | Where the tests write down which lines they ran. SonarQube reads this file to find new code without tests. |
 
 ### Docker or local
 
 | | Docker | Local |
 |---|---|---|
 | The commands run | In a clean Linux container | On your own computer, with `sh` (on Windows the one from Git) |
-| For | Everything that runs on Linux | Windows and Mac programs, tests that need a screen, a local database or the internet |
+| Good for | Every project that can run on Linux | Windows and Mac programs, tests that need a screen, a local database or the internet |
 | Protection | They cannot reach your files, and have no internet after the install | **None.** They can do everything that you can do. |
 
-Choose local only for projects you trust. A local run works in a copy in `refinery-checks` in your home folder, which is deleted afterwards. The same settings work on Windows, macOS and Linux, as long as the project's own tools do. The approval and the answer both say when a run is local.
+Choose local only for projects you trust. A local run works in a copy in `refinery-checks` in your home folder, which is deleted afterwards. When a run is local, Refinery says so before you approve the commands, and again in the answer.
 
 ## Safety
 
@@ -150,12 +216,12 @@ Choose local only for projects you trust. A local run works in a copy in `refine
 
 - Only commits are checked, not changes you have not committed yet.
 - Code that no test runs can still be broken. For fewer than 20 new lines, SonarQube does not judge the coverage; the answer says so.
-- The answer is only as strict as the rules and the quality gate of your SonarQube. Your team's server may use others.
-- A security hotspot in new code fails the usual quality gate, because nobody can review it in a temporary project.
-- Main must build, or there is nothing to compare with.
+- Another SonarQube server can give another answer, because the rules and limits are set on each server. Your team's server may be stricter than yours.
+- SonarQube marks some code as a "security hotspot": it may be fine, but a person should look at it. In SonarQube you could mark it as reviewed, but not in Refinery's temporary project. So with the usual quality gate, a hotspot in new code always means `NOT READY`.
+- Main itself must install and build. Otherwise SonarQube has nothing to compare your branch with.
 - Tests that need a database or the internet do not work in Docker, only locally.
 - A local run uses the tools and settings of your computer, so its answer can differ from your team's CI.
-- Docker keeps the packages it downloaded. `docker builder prune` frees the space.
+- Docker keeps what the installs downloaded, which takes up space. `docker builder prune` frees it, also that of your other Docker builds.
 
 ## Development
 
@@ -169,7 +235,14 @@ py -3.12 -m venv .venv
 
 On macOS and Linux, use `python3 -m venv .venv` and `.venv/bin/python`.
 
-The tests need Git, but no Docker and no SonarQube. To try the plugin from your clone, start Claude Code with `claude --plugin-dir plugins/refinery`. `claude plugin validate plugins/refinery` checks the plugin, and `claude plugin test plugins/refinery` tests its bar. The merge check has no Claude Code, so there the same tests run with the small stand-in in `tests/bar`, which also measures their coverage: `npm ci --prefix tests/bar`, then `npm test --prefix tests/bar`.
+The tests need Git, but no Docker and no SonarQube.
+
+| Command | What it does |
+|---|---|
+| `claude --plugin-dir plugins/refinery` | Starts Claude Code with the plugin from your clone |
+| `claude plugin validate plugins/refinery` | Checks that the plugin's files are valid |
+| `claude plugin test plugins/refinery` | Tests the bar |
+| `npm ci --prefix tests/bar`, then `npm test --prefix tests/bar` | Tests the bar without Claude Code, and measures the coverage. Refinery's check of itself uses this, because its container has no Claude Code. |
 
 ```
 plugins/refinery/             The plugin: everything a user installs
