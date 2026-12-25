@@ -2,7 +2,7 @@
 
 **Is my branch ready to merge?** Refinery is a Claude Code plugin that answers this question before you merge. It does on your own computer what a company's CI and SonarQube do together, for any language that runs in a Linux container.
 
-> Status: 0.90.0, an early version that is still in development. Developed and tested on Windows 11; its tests also run on Linux. It is written for macOS too, but has not been tried there. So far it has been tried on small Python, TypeScript and Go projects on one small open source library and on Refinery itself, not on a large project yet. See [Limitations](#limitations).
+> Status: 0.90.0, an early version that is still in development. Developed and tested on Windows 11; its tests also run on Linux. It is written for macOS too, but has not been tried there. So far it has been tried on small Python, TypeScript and Go projects, on one small open source library and on Refinery itself, not on a large project yet. See [Limitations](#limitations).
 
 ## How it works
 
@@ -30,7 +30,7 @@ Small scripts decide the answer, not Claude. Claude works out the project's comm
 
 - [Claude Code](https://claude.com/claude-code)
 - Python 3.12 or newer. The plugin needs no packages.
-- Git 2.38 or newer. On Windows, [Git for Windows](https://git-scm.com/download/win), whose `sh` local runs use
+- Git 2.38 or newer. On Windows, install [Git for Windows](https://git-scm.com/download/win): it also brings `sh`, the program that Refinery uses to run commands on your computer without Docker.
 - Docker, for the container and for SonarQube's scanner
 - SonarQube (the free Community Build works). A project can leave it out.
 
