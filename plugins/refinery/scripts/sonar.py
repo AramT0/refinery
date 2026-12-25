@@ -33,7 +33,9 @@ PROJECT_KEY = re.compile(KEY_PREFIX + "[0-9a-f]{12}")
 RESERVED = (
     "sonar.host", "sonar.token", "sonar.login", "sonar.password", "sonar.organization", "sonar.projectKey",
     "sonar.projectBaseDir", "sonar.scanner", "sonar.scm", "sonar.working", "sonar.userHome", "sonar.newCode",
-    "sonar.branch", "sonar.pullrequest", "sonar.qualitygate"
+    "sonar.branch", "sonar.pullrequest", "sonar.qualitygate",
+    # Names a program that the scanner starts, which could read the token.
+    "sonar.nodejs"
 )
 
 @dataclass
@@ -109,15 +111,24 @@ def connect():
 
     return server
 
+def get_date(seconds):
+    return time.strftime("%Y-%m-%d", time.gmtime(seconds))
+
 def remove_old_projects(server):
     """The projects of checks that were stopped halfway, a day or more ago."""
 
-    yesterday = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 24 * 60 * 60))
+    yesterday = get_date(time.time() - 24 * 60 * 60)
 
     try:
         found = server.request("projects/search", q=KEY_PREFIX, analyzedBefore=yesterday, ps=100)
+        # Stopped before the first scan. SonarQube does not say how old these are, but their name does.
+        empty = server.request("projects/search", q=KEY_PREFIX, onProvisionedOnly="true", ps=100)
+        old = [
+            project for project in empty.get("components", [])
+            if "" < project.get("name", "").partition(" ")[2] < yesterday
+        ]
 
-        for project in found.get("components", []):
+        for project in [*found.get("components", []), *old]:
             # Never one that somebody named themselves.
             if PROJECT_KEY.fullmatch(project["key"]):
                 server.request("projects/delete", "POST", project=project["key"])
@@ -135,7 +146,7 @@ def open_project(server):
 
     remove_old_projects(server)
     key = f"{KEY_PREFIX}{uuid.uuid4().hex[:12]}"
-    server.request("projects/create", "POST", project=key, name=key, visibility="private")
+    server.request("projects/create", "POST", project=key, name=f"{key} {get_date(time.time())}", visibility="private")
 
     try:
         server.request("new_code_periods/set", "POST", project=key, type="PREVIOUS_VERSION")

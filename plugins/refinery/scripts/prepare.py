@@ -52,6 +52,27 @@ def run_git(folder, *arguments, accepted=(0,), env=None):
 def read_git(folder, *arguments):
     return run_git(folder, *arguments)[1].strip()
 
+def choose_remote(remotes, main_branch):
+    """Returns (remote, branch). main_branch can name both, such as origin/main."""
+
+    remote, _, name = (main_branch or "").partition("/")
+
+    if name and remote in remotes:
+        return remote, name
+
+    if len(remotes) == 1:
+        return remotes[0], main_branch
+
+    # In a fork, upstream is the project it came from.
+    for usual in ("upstream", "origin"):
+        if usual in remotes:
+            return usual, main_branch
+
+    raise CouldNotCheck(
+        f"The project has several remotes ({', '.join(remotes)}) and none is called upstream or origin. "
+        "Name the branch with its remote, such as remote/main."
+    )
+
 def fetch_main(root, main_branch=None):
     """
     Downloads the newest main. Returns (name for people, commit).
@@ -70,10 +91,7 @@ def fetch_main(root, main_branch=None):
 
         raise CouldNotCheck("The main branch was not found. Name it with --into.")
 
-    if len(remotes) > 1 and "origin" not in remotes:
-        raise CouldNotCheck(f"The project has several remotes ({', '.join(remotes)}) and none is called origin.")
-
-    remote = "origin" if "origin" in remotes else remotes[0]
+    remote, main_branch = choose_remote(remotes, main_branch)
 
     if main_branch is None:
         # "ref: refs/heads/main	HEAD"

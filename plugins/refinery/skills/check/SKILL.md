@@ -12,7 +12,7 @@ The script decides, not you. Your part is to work out the project's commands, ex
 Call the `check` tool of the plugin's `check` server with `project`, the absolute path of the project's folder.
 
 - It needs Git 2.38 or newer, and Docker and SonarQube when the project's settings use them. SonarQube's scanner needs Docker also when the commands run locally.
-- Add `into` when the branch is merged into another branch than the remote's default one.
+- Add `into` when the branch is merged into another branch than the remote's default one. In a fork, the tool takes `upstream`, the project it came from; use `origin/main` when the user merges into the fork itself.
 - It can take many minutes.
 - Do not start Docker or SonarQube yourself. When one is not running, ask the user to start it.
 - Never ask for the SonarQube token or read it. It belongs in the plugin's settings (`/plugin`, refinery, Configure), and only the tool uses it.

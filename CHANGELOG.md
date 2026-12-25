@@ -2,6 +2,15 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
+## Unreleased
+
+### Fixed
+- **A project could read the SonarQube token:** its settings could name a program that the scanner starts, with `sonar.nodejs.executable`. Refinery now refuses this setting.
+- A branch with the project's first tests, or with a new code folder, could not be checked, because SonarQube did not find that folder on main.
+- In a fork, the branch was merged with the fork's own main. Now it is the original project's, when Git knows it as `upstream`.
+- When a download failed, the answer could blame the branch, because Docker remembered an older install of main.
+- Projects of checks that were stopped before the first scan stayed in SonarQube forever. Now a later check removes them after a day or two; those of older versions have to be deleted by hand.
+
 ## 0.91.0 (2026-12-25)
 
 ### Added

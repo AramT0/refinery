@@ -167,6 +167,24 @@ def test_without_a_remote_the_local_main_counts(project):
 
     assert prepare.combine(project).main_name == "main"
 
+def test_in_a_fork_the_original_project_counts(project, tmp_path):
+    shutil.copytree(tmp_path / "remote", tmp_path / "original")
+    commit(tmp_path / "original", {"new.py": "c = 1\n"})
+    git(project, "remote", "add", "upstream", "../original")
+
+    assert prepare.combine(project).main_name == "upstream/main"
+    assert prepare.combine(project).main == git(tmp_path / "original", "rev-parse", "main")
+    assert prepare.combine(project, "origin/main").main == git(tmp_path / "remote", "rev-parse", "main")
+
+def test_several_remotes_without_a_usual_name(project):
+    git(project, "remote", "rename", "origin", "one")
+    git(project, "remote", "add", "two", "../remote")
+
+    with pytest.raises(CouldNotCheck, match="several remotes"):
+        prepare.combine(project)
+
+    assert prepare.combine(project, "one/main").main_name == "one/main"
+
 def test_nothing_to_merge(project):
     git(project, "switch", "--quiet", "main")
 
@@ -236,6 +254,8 @@ def test_a_failed_install(run_check, docker):
     assert code == 1
     assert "The install step failed" in output
     assert docker.commands() == []
+    # Main's install must not come from Docker's memory.
+    assert ["--no-cache" in call for call in docker.calls if call[0] == "build"] == [False, True]
 
 def test_a_server_that_keeps_running_has_started(run_check, docker):
     docker.failing["serve"] = None
@@ -359,6 +379,24 @@ def test_the_quality_gate_decides_too(with_sonar, run_check, docker, monkeypatch
     assert code == expected
     assert copies == ["a = 1\n"]
     assert "quality gate" in output and "not part of this check" not in output
+
+def test_main_gets_the_new_folders_of_the_branch(project, run_check, docker, monkeypatch):
+    properties = {"sonar.sources": "app.py, src/shop", "sonar.tests": "tests,missing,../project"}
+    commit(project, {
+        "src/shop/a.py": "", "tests/test_a.py": "",
+        "refinery-check.json": json.dumps({**SETTINGS, "sonar": properties})
+    })
+    found = []
+
+    def judge(server, settings, container, main_copy):
+        found.extend(sorted(path.relative_to(main_copy).as_posix() for path in main_copy.rglob("*") if path.is_dir()))
+        return Gate(True)
+
+    monkeypatch.setattr(check, "connect", lambda: "server")
+    monkeypatch.setattr(check, "judge", judge)
+
+    assert run_check()[0] == 0
+    assert found == ["src", "src/shop", "tests"]
 
 def test_no_test_runs_when_sonarqube_cannot_be_used(with_sonar, run_check, docker, monkeypatch):
     monkeypatch.delenv("SONAR_TOKEN")

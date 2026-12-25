@@ -265,16 +265,18 @@ def run_locally(name, command, folder):
         program, limit, cwd=folder, env={**env, "CI": "true"}, stdin=subprocess.PIPE
     ))
 
-def run_steps(settings, copy, names, finish=None):
+def run_steps(settings, copy, names, finish=None, is_fresh=False):
     """
     Runs install and the named steps on a copy of the project, up to the
     first that fails. finish: called with the Container or Folder they
-    ran in, while it still exists, when every step passed.
+    ran in, while it still exists, when every step passed. is_fresh: the
+    install really runs, also when Docker remembers the same one.
     """
 
-    run = run_steps_locally if settings.get("run") == "local" else run_steps_in_container
+    if settings.get("run") == "local":
+        return run_steps_locally(settings, Path(copy), names, finish)
 
-    return run(settings, Path(copy), names, finish)
+    return run_steps_in_container(settings, Path(copy), names, finish, is_fresh)
 
 def run_steps_locally(settings, copy, names, finish):
     steps = [] if settings["install"] else [Step("install", "(nothing to install)", True, 0, "", 0)]
@@ -291,7 +293,7 @@ def run_steps_locally(settings, copy, names, finish):
 
     return steps
 
-def run_steps_in_container(settings, copy, names, finish):
+def run_steps_in_container(settings, copy, names, finish, is_fresh):
     ensure_docker()
     ensure_image(settings["image"])
 
@@ -302,7 +304,8 @@ def run_steps_in_container(settings, copy, names, finish):
 
     try:
         install = run_step("install", settings["install"] or "(copy the files)", lambda limit: run_docker(
-            "build", "--label", LABEL, "--tag", name, "--file", str(dockerfile), str(copy.parent), timeout=limit
+            "build", *(["--no-cache"] if is_fresh else []), "--label", LABEL, "--tag", name,
+            "--file", str(dockerfile), str(copy.parent), timeout=limit
         ))
 
         if not install.passed:
