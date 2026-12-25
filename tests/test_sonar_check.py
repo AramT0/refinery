@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
@@ -208,6 +209,30 @@ def test_only_old_projects_of_the_check_are_removed(server, fake):
         "refinery-check-0123456789ab"
     ]
 
+def test_old_projects_without_a_scan_are_removed_too(server, fake, monkeypatch):
+    # An old one, one of today, and one of an older version, which says nothing.
+    ends = {"a": " 2020-01-01", "b": f" {sonar.get_date(time.time())}", "c": ""}
+    keys = {letter: f"refinery-check-{letter * 12}" for letter in ends}
+    empty = [{"key": keys[letter], "name": keys[letter] + end} for letter, end in ends.items()]
+    calls = []
+
+    def request(path, method="GET", **parameters):
+        calls.append((path, parameters))
+        return {"components": empty if "onProvisionedOnly" in parameters else []}
+
+    monkeypatch.setattr(server, "request", request)
+    sonar.remove_old_projects(server)
+
+    assert [values["project"] for path, values in calls if path == "projects/delete"] == ["refinery-check-aaaaaaaaaaaa"]
+
+def test_the_name_of_a_project_says_how_old_it_is(server, fake):
+    with sonar.open_project(server) as key:
+        pass
+
+    created = next(values for path, values in fake.calls if path == "projects/create")
+
+    assert created["name"] == f"{key} {sonar.get_date(time.time())}"
+
 def test_a_project_that_cannot_be_deleted_does_not_hide_the_answer(server, fake):
     fake.answers["projects/delete"] = 500
 
@@ -344,7 +369,7 @@ def test_the_address_inside_a_container(monkeypatch, url, platform, docker, expe
 @pytest.mark.parametrize("changes", [
     {"sonar": []}, {"sonar": {"sonar.sources": 1}}, {"sonar": {"sources": "a"}}, {"sonar": {"sonar.host.url": "http://x"}},
     {"sonar": {"sonar.Token": "x"}}, {"sonar": {"sonar.scanner.proxyHost": "x"}}, {"coverage": {"sonar.login": "x"}},
-    {"sonar": {"sonar.a=b": "x"}}, {"sonar": None}
+    {"sonar": {"sonar.a=b": "x"}}, {"sonar": {"sonar.nodejs.executable": "/app/x"}}, {"sonar": None}
 ])
 def test_invalid_properties(changes):
     with pytest.raises(CouldNotCheck):

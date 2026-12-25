@@ -195,6 +195,16 @@ def leave_out_coverage(settings):
 
     return {**settings, "sonar": {**settings["sonar"], "sonar.coverage.exclusions": "**/*"}, "coverage": None}
 
+def add_new_folders(properties, project, main):
+    """The scanner refuses a folder that does not exist, so main gets the branch's new ones, empty."""
+
+    for name in ("sonar.sources", "sonar.tests"):
+        for path in properties.get(name, "").split(","):
+            new = main / path.strip()
+
+            if (project / path.strip()).is_dir() and not new.exists() and new.resolve().is_relative_to(main):
+                new.mkdir(parents=True)
+
 def check_main(branch, settings, names, steps, folder):
     """Runs the same commands on main alone. Returns (its steps, what that says)."""
 
@@ -202,7 +212,8 @@ def check_main(branch, settings, names, steps, folder):
         if not (folder / "main").exists():
             write_copy(branch.root, branch.main, folder / "main")
 
-        main_steps = run_steps(settings, folder / "main", names)
+        # An install from memory would pass also without internet, and the branch would get the blame.
+        main_steps = run_steps(settings, folder / "main", names, is_fresh=steps[-1].name == "install")
     except CouldNotCheck as error:
         return [], f"Whether {branch.main_name} has the same problem is not known: {error}"
 
@@ -242,6 +253,7 @@ def check(project, data_folder, main_branch=None, has_tests=True):
                 write_copy(branch.root, branch.main, folder / "main")
 
                 def finish(place):
+                    add_new_folders(settings["sonar"], folder / "project", folder / "main")
                     gates.append(judge(server, settings, place, folder / "main"))
 
             steps = run_steps(settings, folder / "project", names, finish)

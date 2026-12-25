@@ -20,7 +20,13 @@ INPUT = {
     "type": "object",
     "properties": {
         "project": {"type": "string", "description": "Absolute path of the project folder."},
-        "into": {"type": "string", "description": "The branch to merge into, when it is not the main branch."},
+        "into": {
+            "type": "string",
+            "description": (
+                "The branch to merge into, when it is not the main branch. With its remote in front, such as "
+                "origin/main, when the project has several."
+            )
+        },
         "approve": {
             "type": "string",
             "description": "The code of a NEEDS APPROVAL answer, only after the user agreed to the shown commands."

@@ -68,7 +68,7 @@ SonarQube's quality gate failed: issues on new code: 1 (at most 0 allowed).
 
 Claude explains this in a [report](#the-report) and offers fixes. After a fix, it asks before it commits, and then checks again.
 
-To merge into another branch than main, say so: *"Is this branch ready to merge into develop?"*
+To merge into another branch than main, say so: *"Is this branch ready to merge into develop?"* In a fork, main is the one of the original project, when Git knows it as `upstream`.
 
 ### `/refinery:scan`
 
