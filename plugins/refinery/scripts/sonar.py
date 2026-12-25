@@ -248,20 +248,27 @@ def describe_rules(server, key):
 
     return f"SonarQube judged with the quality gate {gate} and these rule sets: {', '.join(sorted(used))}."
 
+def get_severity(issue):
+    # Only a hotspot has none.
+    return issue.get("severity") or f"HOTSPOT, {issue.get('vulnerabilityProbability')}"
+
 def read_gate(server, key):
     status = server.request("qualitygates/project_status", projectKey=key)["projectStatus"]
 
     if status["status"] not in ("OK", "ERROR"):
         raise CouldNotCheck("SonarQube's quality gate has no conditions, so it cannot judge the code.")
 
-    issues = server.request("issues/search", components=key, inNewCodePeriod="true", resolved="false", ps=MAX_ISSUES)
+    issues = server.request(
+        "issues/search", components=key, inNewCodePeriod="true", resolved="false", ps=MAX_ISSUES,
+        s="SEVERITY", asc="false"
+    )
     hotspots = server.request("hotspots/search", project=key, inNewCodePeriod="true", ps=MAX_ISSUES)
     found = [*issues.get("issues", []), *hotspots.get("hotspots", [])]
     gate = Gate(
         status["status"] == "OK",
         [describe_condition(condition) for condition in status["conditions"] if condition["status"] == "ERROR"],
         [
-            f"{issue['component'].partition(':')[2]}:{issue.get('line', 1)} {issue['message']} "
+            f"{issue['component'].partition(':')[2]}:{issue.get('line', 1)} [{get_severity(issue)}] {issue['message']} "
             f"({issue.get('rule') or issue.get('ruleKey')})"
             for issue in found
         ],

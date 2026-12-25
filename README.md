@@ -63,7 +63,7 @@ SonarQube's quality gate failed: issues on new code: 1 (at most 0 allowed).
 - install: passed in 14 s: pip install -r requirements.txt pytest pytest-cov
 - test: passed in 3 s: python -m pytest --cov=shop --cov-branch --cov-report=xml
 - SonarQube's quality gate: FAILED
-  - shop/cart.py:12 Remove the unused local variable "total". (python:S1481)
+  - shop/cart.py:12 [MINOR] Remove the unused local variable "total". (python:S1481)
 ```
 
 Claude explains this in a [report](#the-report) and offers fixes. After a fix, it asks before it commits, and then checks again.

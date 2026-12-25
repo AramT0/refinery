@@ -26,6 +26,8 @@ START_SECONDS = 10
 MEMORY = "4g"
 LABEL = "refinery.check=1"
 OUTPUT_BYTES = 6000
+# A program that prints without end would fill the disk.
+MAX_OUTPUT_BYTES = 100_000_000
 TERMINAL_CODES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 # What the commands of a local run have no business with. The last one is
@@ -128,8 +130,19 @@ def run_docker(*arguments, timeout=DOCKER_TIMEOUT, env=None):
     except FileNotFoundError as error:
         raise CouldNotCheck("Docker was not found. Install it first.") from error
 
+def wait(process, timeout, output):
+    """Returns the exit code, or None when the time is over or the output too long."""
+
+    deadline = time.monotonic() + timeout
+
+    while (left := deadline - time.monotonic()) > 0 and os.fstat(output.fileno()).st_size <= MAX_OUTPUT_BYTES:
+        with suppress(subprocess.TimeoutExpired):
+            return process.wait(min(left, 1))
+
+    return None
+
 def run_program(command, timeout, **options):
-    """Returns (exit code, end of the output); the exit code is None after the time limit."""
+    """Returns (exit code, end of the output); the exit code is None when it was stopped at a limit."""
 
     # A file, not a pipe: it cannot fill up, and a helper program that is
     # still running does not keep us waiting for its end.
@@ -139,9 +152,7 @@ def run_program(command, timeout, **options):
         )
 
         try:
-            code = process.wait(timeout)
-        except subprocess.TimeoutExpired:
-            code = None
+            code = wait(process, timeout, output)
         finally:
             if process.poll() is None:
                 stop(process)
@@ -158,6 +169,9 @@ def run_program(command, timeout, **options):
         output.seek(max(0, size - OUTPUT_BYTES))
 
         text = output.read().decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+        if code is None and size > MAX_OUTPUT_BYTES:
+            text += f"\n(Stopped, because it printed more than {MAX_OUTPUT_BYTES // 1_000_000} MB.)"
 
         # Colors would hide the number of tests from the bar.
         return code, TERMINAL_CODES.sub("", text).strip()

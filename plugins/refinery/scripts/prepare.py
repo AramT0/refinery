@@ -31,13 +31,17 @@ class Branch:
     notes: list = field(default_factory=list)
 
 def run_git(folder, *arguments, accepted=(0,), env=None):
-    """Returns (exit code, output). Never asks for a password."""
+    """Returns (exit code, output). Never asks for a password, and runs no hooks: a project can bring its own."""
+
+    # The programs that Git starts have no business with the token.
+    variables = {key: value for key, value in os.environ.items() if key != "SONAR_TOKEN"}
 
     try:
         result = subprocess.run(
-            ["git", *arguments], cwd=folder, capture_output=True, stdin=subprocess.DEVNULL,
-            text=True, encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", **(env or {})}
+            ["git", "-c", "core.hooksPath=/dev/null", *arguments], cwd=folder,
+            capture_output=True, stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT,
+            text=True, encoding="utf-8", errors="replace",
+            env={**variables, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", **(env or {})}
         )
     except FileNotFoundError as error:
         raise CouldNotCheck("Git was not found, or the project folder does not exist.") from error

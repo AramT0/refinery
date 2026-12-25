@@ -2,6 +2,17 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
+## Unreleased
+
+### Added
+- Every issue comes with SonarQube's severity, and the most serious ones are listed first.
+
+### Fixed
+- **Git hooks of a project could read the SonarQube token,** when the user had told Git to use a folder of the project for them. A check now runs no hooks, and Git does not get the token.
+- A step that prints without end could fill the disk. It is now stopped after 100 MB.
+- A branch with a new file could not be checked when the settings name that file in `sonar.sources`.
+- The start script for macOS and Linux also finds Python 3.14 and 3.15.
+
 ## 0.92.0 (2026-12-25)
 
 ### Changed

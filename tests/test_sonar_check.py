@@ -256,10 +256,13 @@ def test_a_failed_gate_says_why(server, fake):
         {"status": "OK", "metricKey": "new_duplicated_lines_density", "comparator": "GT", "errorThreshold": "3"}
     ]}}
     fake.answers["issues/search"] = {"issues": [
-        {"component": "key:shop/a.py", "line": 3, "message": "Unused.", "rule": "python:S1481"}
+        {"component": "key:shop/a.py", "line": 3, "message": "Unused.", "rule": "python:S1481", "severity": "MINOR"}
     ]}
     fake.answers["hotspots/search"] = {"hotspots": [
-        {"component": "key:shop/b.py", "line": 9, "message": "Weak.", "ruleKey": "python:S4790"}
+        {
+            "component": "key:shop/b.py", "line": 9, "message": "Weak.", "ruleKey": "python:S4790",
+            "vulnerabilityProbability": "LOW"
+        }
     ]}
     gate = sonar.read_gate(server, "key")
 
@@ -267,7 +270,11 @@ def test_a_failed_gate_says_why(server, fake):
     assert gate.problems == [
         "issues on new code: 2 (at most 0 allowed)", "coverage on new code: 0.0 (at least 80 required)"
     ]
-    assert gate.issues == ["shop/a.py:3 Unused. (python:S1481)", "shop/b.py:9 Weak. (python:S4790)"]
+    assert gate.issues == [
+        "shop/a.py:3 [MINOR] Unused. (python:S1481)", "shop/b.py:9 [HOTSPOT, LOW] Weak. (python:S4790)"
+    ]
+    # Only the first ones are listed, so they must be the most serious.
+    assert dict(fake.calls)["issues/search"].items() >= {"s": "SEVERITY", "asc": "false"}.items()
 
 def test_the_answer_names_the_rules_of_the_projects_languages(server):
     assert sonar.read_gate(server, "key").notes == [
