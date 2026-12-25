@@ -14,9 +14,6 @@ coverage.xml
 node_modules/
 tests/bar/coverage/
 
-# SonarScanner
-.scannerwork/
-
 # Docs
 NEXT_SESSION.md
 WORK_SUMMARY.md

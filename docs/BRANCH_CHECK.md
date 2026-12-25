@@ -1,6 +1,6 @@
-# Is my branch ready to merge? One-page design
+# Is my branch ready to merge? The design
 
-**Status: approved and built on 24 December 2026.** It gave the right answer on small Python, TypeScript and Go projects and on Refinery itself, in real containers and with a real SonarQube. It replaced the old engine.
+This page explains how Refinery works inside, and why. How to use it is in the [README](../README.md).
 
 ## Goal
 
@@ -30,11 +30,11 @@ If the check itself cannot run (Docker or SonarQube is off, main cannot be downl
 | Claude | Scripts |
 |---|---|
 | Works out the project's commands, once | `prepare`: make the combined copy |
-| Explains why something failed | `run`: run the commands in a container |
+| Explains why something failed | `run`: run the commands, in a container or on this computer |
 | Offers ways to fix it, and does the one you choose in the normal session | `verdict`: read the results, give the answer |
 | | `sonar`: the two scans and the quality gate |
 | | `check`: call them in order, after checking your approval |
-| | `server`: gives Claude the check as a tool |
+| | `server`: gives Claude the check and the scan as tools |
 
 Claude never decides the verdict. After a fix, the whole check runs again. After three failed tries, Claude stops and asks you.
 
@@ -51,41 +51,17 @@ The commands run in a container, unless the settings say `"run": "local"`. That 
 
 ## The project's settings file
 
-Claude writes it, you approve it, and it is saved in the project's folder as `refinery-check.json`. Git ignores it on your computer only, so it is not committed unless you want to share it:
+Claude writes it, you approve it, and it is saved in the project's folder as `refinery-check.json`. Git ignores it on your computer only, so it is not committed unless you want to share it.
 
-```json
-{
-    "image": "python:3.12",
-    "install": "pip install -r requirements.txt pytest pytest-cov",
-    "build": null,
-    "test": "python -m pytest --cov=shop --cov-report=xml",
-    "start": null,
-    "sonar": {"sonar.sources": "shop", "sonar.tests": "tests"},
-    "coverage": {"sonar.python.coverage.reportPaths": "coverage.xml"}
-}
-```
-
-This file is the only place that knows the language. Any change to it needs your approval again, so a branch cannot quietly make its own check easier.
+The [README](../README.md#the-projects-settings) shows an example and explains every key. This file is the only place that knows the language. Any change to it needs your approval again, so a branch cannot quietly make its own check easier.
 
 Without `sonar`, the check runs without SonarQube, and the answer says so.
 
 **The SonarQube token** is in the plugin's settings. Claude Code gives it only to the `server` program. It is never in a command, a file or an answer.
 
-## What went, what stayed
+## The bar
 
-- **Gone:** the engine, file scan, import map, scores, reports, backups, score settings, and the `analyze` and `improve` skills. Git does the undoing.
-- **Stayed:** the plugin itself, the SonarQube address and token settings, `compose.yaml`, and the safety limits of the Docker sandbox (no internet during tests, limited memory and time).
-- **The old version** is available under the tag `v0.81.0`, its last release.
-
-## Known limits
-
-- Docker keeps the packages it downloaded in its build cache. That makes the next check faster, but takes disk space.
-- Code that no test runs can still be broken. Claude points out changed code without tests and changed or removed tests, but this does not change the verdict.
-- The answer is only as strict as the rules and the quality gate of the SonarQube server. The answer names them.
-- A security hotspot in new code fails the usual gate, because nobody can review it in a temporary project.
-- For fewer than 20 new lines, SonarQube does not judge coverage. The answer says so.
-- Main must build, or there is nothing to compare with.
-- Tests that need a database or the internet do not work in a container, only locally.
+The bar above the message box is the only part in TypeScript (`hooks/`), because Claude Code asks for that. It only reads the answer that the scripts wrote and shows it, so it cannot change a verdict. Its buttons type `/refinery:check` and `/refinery:scan`.
 
 ## Rules that keep it small
 

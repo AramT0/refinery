@@ -11,7 +11,7 @@ import check
 import run
 from run import Folder
 from sonar import Gate
-from test_branch_check import commit, git, project, template  # noqa: F401
+from test_branch_check import git, project, template  # noqa: F401
 
 LOCAL = Path(run.__file__).with_name("local.py")
 
