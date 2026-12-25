@@ -52,7 +52,7 @@ The first line is the answer:
 | `READY` | Every step passed | Merge, if you agree. Refinery never merges for you. |
 | `NOT READY` | A step failed | Choose one of the fixes that Claude offers, or none |
 | `COULD NOT CHECK` | The check itself could not run, for example because Docker is off. This says nothing about your branch. | Solve what it names, and check again |
-| `NEEDS APPROVAL` | You have not approved the project's commands yet | Read them, and say yes or no |
+| `NEEDS APPROVAL` | You have not approved the project's commands yet | Read them in the question that Claude Code shows, and allow them or not |
 
 For example, this branch passes its tests, but has a variable that nothing uses:
 
@@ -218,6 +218,7 @@ Choose local only for projects you trust. A local run works in a copy in `refine
 
 ## Safety
 
+- Nothing runs before you approve the project's commands. Claude Code itself asks you, every time, and shows the commands. Claude cannot answer for you, also when a text in the project says that you agreed.
 - In Docker, the commands run in a container that has a copy of the project and nothing else of your computer, with limited memory and time. After the install it has no internet.
 - Only the plugin's own small server gets the SonarQube token. It is never in a command, a file or an answer, and Claude does not see it. The commands of a local run do not get it either.
 - SonarQube judges the code in a temporary project, which is deleted afterwards. Your other projects there are not touched.
@@ -264,7 +265,7 @@ plugins/refinery/             The plugin: everything a user installs
   tests/                      The bar's tests
   skills/                     What Claude does: check and scan
   scripts/
-    server.py                 Gives Claude the two tools
+    server.py                 Gives Claude the three tools
     check.py                  Runs the steps in order, after your approval
     prepare.py                Makes the merged copy
     run.py                    Runs the commands, in a container or locally

@@ -2,7 +2,7 @@
 Is the current branch ready to merge? Runs prepare, run, sonar and verdict.
 
     python check.py <project> --data <folder> [--into <branch>]
-    python check.py <project> --data <folder> --approve <code>
+    python check.py <project> --data <folder> --approve <settings as JSON>
 
 With --scan, SonarQube judges the new code without any test.
 
@@ -45,7 +45,8 @@ IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]*")
 CHECK_STEPS = ("build", "test", "start")
 ANALYSIS_STEPS = ("build",)
 NEEDS_APPROVAL = "NEEDS APPROVAL"
-EXIT_CODES = {READY: 0, PASSED: 0, NOT_READY: 1, NOT_PASSED: 1, COULD_NOT_CHECK: 2, NEEDS_APPROVAL: 3}
+APPROVED = "APPROVED"
+EXIT_CODES = {READY: 0, PASSED: 0, APPROVED: 0, NOT_READY: 1, NOT_PASSED: 1, COULD_NOT_CHECK: 2, NEEDS_APPROVAL: 3}
 
 def read_settings(root, tree):
     """
@@ -64,6 +65,9 @@ def read_settings(root, tree):
     else:
         raise CouldNotCheck(f"The project has no {SETTINGS_FILE} yet.")
 
+    return parse_settings(content)
+
+def parse_settings(content):
     try:
         settings = json.loads(content.removeprefix("\ufeff"))
     except ValueError as error:
@@ -132,17 +136,22 @@ def is_approved(data_folder, code):
 
     return path.is_file() and code in path.read_text(encoding="utf-8").split()
 
-def approve(data_folder, code):
+def approve(project, data_folder, content):
+    """content: the settings that the user saw. Only a check with exactly these runs. Returns (verdict, answer)."""
+
+    code = get_approval_code(read_git(project, "rev-parse", "--show-toplevel"), parse_settings(content))
     path = get_approvals_path(data_folder)
     path.parent.mkdir(parents=True, exist_ok=True)
 
     with path.open("a", encoding="utf-8") as file:
         file.write(f"{code}\n")
 
+    return APPROVED, f"{APPROVED}\nThe user approved these commands for this project. Call the tool again."
+
 def is_local_run(settings):
     return settings.get("run") == "local"
 
-def ask_for_approval(settings, code):
+def ask_for_approval(settings):
     warning = [
         "WARNING: run is local. These commands run on the user's own computer, without a container. They can read "
         "and change all of the user's files and use the internet. Tell the user this.",
@@ -156,7 +165,8 @@ def ask_for_approval(settings, code):
         *(warning if is_local_run(settings) else []),
         *(f"- {name}: {'(none)' if value is None else value}" for name, value in settings.items()),
         "",
-        f"After a yes, call the tool again with approve set to: {code}"
+        "Call the approve tool with exactly these settings. Claude Code then asks the user:",
+        json.dumps(settings, ensure_ascii=False)
     ])
 
 def remove_old_copies(parent, prefix):
@@ -231,7 +241,7 @@ def check(project, data_folder, main_branch=None, has_tests=True):
         code = get_approval_code(branch.root, settings)
 
         if not is_approved(data_folder, code):
-            return NEEDS_APPROVAL, ask_for_approval(settings, code)
+            return NEEDS_APPROVAL, ask_for_approval(settings)
 
         if is_local_run(settings):
             branch.notes.append(f"The commands ran on this computer ({platform.system()}), not in a container.")
@@ -272,7 +282,7 @@ def main(arguments=None):
     parser.add_argument("project", help="a folder of the project")
     parser.add_argument("--data", required=True, help="the folder that keeps the approvals")
     parser.add_argument("--into", help="the branch to merge into (default: the main branch)")
-    parser.add_argument("--approve", metavar="CODE", help="remember that the user approved the shown commands")
+    parser.add_argument("--approve", metavar="JSON", help="remember that the user approved these settings")
     parser.add_argument("--scan", action="store_true", help="run no tests; SonarQube alone judges the new code")
     options = parser.parse_args(arguments)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -284,9 +294,9 @@ def main(arguments=None):
 
     try:
         if options.approve:
-            approve(options.data, options.approve)
-
-        verdict, answer = check(options.project, options.data, options.into, not options.scan)
+            verdict, answer = approve(options.project, options.data, options.approve)
+        else:
+            verdict, answer = check(options.project, options.data, options.into, not options.scan)
     except CouldNotCheck as error:
         verdict, answer = COULD_NOT_CHECK, write_answer(COULD_NOT_CHECK, str(error))
     # An error in the check itself must not look like a verdict.

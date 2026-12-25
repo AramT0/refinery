@@ -42,7 +42,11 @@ def run_local(project, checks, tmp_path, capsys):  # noqa: F811
         code = check.main([str(project), "--data", str(tmp_path / "data"), *arguments])
         output = capsys.readouterr().out
 
-        return start("--approve", output.split()[-1]) if approved and code == 3 else (code, output)
+        if approved and code == 3:
+            assert start("--approve", output.splitlines()[-1])[0] == 0
+            return start(*arguments)
+
+        return code, output
 
     return start
 
@@ -163,7 +167,7 @@ def test_docker_never_becomes_local_quietly(run_local, project):  # noqa: F811
         (project / "refinery-check.json").write_text(json.dumps(changed))
         output = run_local(approved=False)[1]
         assert output.startswith("NEEDS APPROVAL")
-        codes.append(output.split()[-1])
+        codes.append(output.splitlines()[-1])
 
     # Naming the default is no change.
     assert codes[0] == codes[1] != codes[2]

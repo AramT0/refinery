@@ -4,7 +4,12 @@ Refinery is still in development, so its versions start with 0: `0.features.fixe
 
 ## Unreleased
 
+### Changed
+- **Claude Code itself asks you to approve a project's commands,** and shows them. Before, only an instruction told Claude to wait for your yes. Your earlier approvals stay valid.
+
 ### Fixed
+- The bar shows the number of tests also when the test tool prints colors, and the largest one when there are several.
+- The answer says so when a project has symlinks and the computer cannot copy them, as is usual on Windows.
 - **A project could read the SonarQube token:** its settings could name a program that the scanner starts, with `sonar.nodejs.executable`. Refinery now refuses this setting.
 - A branch with the project's first tests, or with a new code folder, could not be checked, because SonarQube did not find that folder on main.
 - In a fork, the branch was merged with the fork's own main. Now it is the original project's, when Git knows it as `upstream`.

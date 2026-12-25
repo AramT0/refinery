@@ -65,17 +65,24 @@ def test_the_start_of_a_session(client):
     assert client.ask("initialize", protocolVersion="2025-06-18")["result"]["protocolVersion"] == "2025-06-18"
     client.send("notifications/initialized")
     assert [tool["name"] for tool in client.ask("tools/list")["result"]["tools"]] == [
-        "check", "scan"
+        "check", "scan", "approve"
     ]
     assert client.ask("ping")["result"] == {}
     assert client.ask("resources/list")["error"]["code"] == -32601
 
 def test_a_check(client, tmp_path):
-    is_error, text = client.check(project=str(tmp_path), into="--data=x", approve="abc")
+    is_error, text = client.check(project=str(tmp_path), into="--data=x", approve="abc", settings={"test": "x"})
 
     assert not is_error
     assert text.startswith("READY\n\u00e7")
-    assert "['--data=the data', '--into=--data=x', '--approve=abc'] secret" in text
+    # Only the tool that asks the user can approve.
+    assert "['--data=the data', '--into=--data=x'] secret" in text
+
+def test_claude_code_asks_the_user_before_an_approval(client, tmp_path):
+    tools = {tool["name"]: tool.get("_meta") for tool in client.ask("tools/list")["result"]["tools"]}
+
+    assert tools["approve"] == {"anthropic/requiresUserInteraction": True}
+    assert '--approve={"test": "x"}' in client.check("approve", project=str(tmp_path), settings={"test": "x"})[1]
 
 def test_an_analysis(client, tmp_path):
     assert "['--data=the data', '--scan']" in client.check("scan", project=str(tmp_path))[1]
@@ -139,7 +146,7 @@ def test_the_bar_uses_the_names_of_the_tools_and_skills(client):
     tools = {tool["name"] for tool in client.ask("tools/list")["result"]["tools"]}
 
     # With another name, the bar would stay hidden without any error.
-    assert set(re.findall(r"mcp__plugin_refinery_check__(\w+)", bar)) == tools
+    assert set(re.findall(r"mcp__plugin_refinery_check__(\w+)", bar)) == tools - {"approve"}
     assert set(re.findall(r"'refinery:([\w-]+)'", bar)) == {folder.name for folder in (PLUGIN / "skills").iterdir()}
 
 def test_the_plugin_gives_it_the_token():

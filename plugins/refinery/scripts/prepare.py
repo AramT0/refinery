@@ -127,8 +127,20 @@ def combine(project, main_branch=None):
     if read_git(root, "status", "--porcelain", "--", ".", ":(exclude)refinery-check.json"):
         branch.notes.append("Uncommitted changes were not checked, only commits.")
 
-    if code == 0 and any(line.startswith("160000 ") for line in read_git(root, "ls-tree", "-r", tree).splitlines()):
+    # "120000 blob 1a2b3c	path"
+    kinds = {line[:6] for line in read_git(root, "ls-tree", "-r", tree).splitlines()} if code == 0 else set()
+
+    if "160000" in kinds:
         branch.notes.append("The project has Git submodules. Their files were not in the check.")
+
+    # Git sets this on Windows, unless the user may create symlinks.
+    can_link = run_git(root, "config", "--type=bool", "--get", "core.symlinks", accepted=(0, 1))[1].strip() != "false"
+
+    if "120000" in kinds and not can_link:
+        branch.notes.append(
+            "The project has symlinks. On this computer, the copy has text files in their place, so a step that uses "
+            "them can fail although the code is fine."
+        )
 
     return branch
 
