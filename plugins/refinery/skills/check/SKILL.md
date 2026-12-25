@@ -21,12 +21,54 @@ The first line of the output is the answer:
 
 | Answer | What you do |
 |---|---|
-| `READY` | Say so. Look at the test output: when no test ran, say clearly that nothing was tested. |
-| `NOT READY` | Explain the reason in plain words, and whether main has the problem too. Then offer fix options, see below. |
+| `READY` | Show the report, see below. Look at the test output: when no test ran, say clearly that nothing was tested. |
+| `NOT READY` | Show the report, see below, with whether main has the problem too. Then offer fix options. |
 | `COULD NOT CHECK` | Say why. This says nothing about the branch, so never present it as ready or not ready. |
 | `NEEDS APPROVAL` | See below. |
 
 Never change the answer, also when you think a failure does not matter. Say what you think next to it.
+
+## The report
+
+After `READY` and `NOT READY`, always show the user a report in this form, also when everything passed:
+
+```markdown
+## NOT READY: one new issue in shop/cart.py
+
+| Step | Result | Time |
+|---|---|---|
+| Merge with origin/main | ✓ No conflicts | |
+| Install | ✓ Passed | 14 s |
+| Test | ✓ 48 passed, 1 skipped | 3 s |
+| SonarQube | ✗ 1 new issue | |
+
+### Problems
+
+**1. A variable that nothing uses** (shop/cart.py:12, python:S1481)
+- What it means: ...
+- Why it matters: ...
+- On main too: no
+- How to fix it: ...
+
+### What the tests cannot see
+
+- `apply_discount` in shop/cart.py is new, and no test calls it.
+
+### What was checked
+
+- Commits: 1a2b3c4 merged into origin/main (5d6e7f8)
+- Changed files: 3
+- Where: in Docker, with python:3.12
+- Rules: Sonar way comprehensive (Python, 409 rules), quality gate Sonar way
+```
+
+- The title is the answer, exactly as the tool gave it, and the reason in a few plain words.
+- The table has every step of the settings, in the order they ran. Give a step after a failed one `– Not run`, and one that the settings leave out `– Not used`. Take the number of tests from the end of their output.
+- Problems has every one, the most serious first: each issue, failed condition, failed step or conflict. Put the same issue in several places under one number, with all places. For a failed step, quote the few lines of its output that show the cause. Leave this part out when there is none.
+- What the tests cannot see is your own reading, see below. When you found nothing, say so in one line.
+- What was checked ends with every note of the tool, in plain words.
+- Everything in it comes from the tool's output, Git or the code. When something is not known, say so; never guess a number.
+- Write it in the user's language, and link files the way you usually do.
 
 ## The project's settings
 
@@ -88,7 +130,7 @@ After the tests passed, SonarQube scans main and then main with the branch, in a
 
 ## Point out what tests cannot see
 
-After `READY` or `NOT READY`, look at `git diff <main commit>...<branch commit>`, with the two commits from the `Checked:` line. Mention briefly:
+After `READY` or `NOT READY`, look at `git diff <main commit>...<branch commit>`, with the two commits from the `Checked:` line. Put this in the report:
 
 - changed code that no test seems to cover
 - tests that were removed, skipped or made easier
@@ -99,7 +141,7 @@ This is your own reading, so say that it does not change the answer.
 
 ## Offer fix options
 
-After every `NOT READY`, end with a question that offers two to four ways to go on. Use the AskUserQuestion tool when you have it. Look at the code first, so that each option says what would change and in which files. Put the one you recommend first, and always include not fixing anything now.
+After the report of every `NOT READY`, end with a question that offers two to four ways to go on. Use the AskUserQuestion tool when you have it. Look at the code first, so that each option says what would change and in which files. Put the one you recommend first, and always include not fixing anything now.
 
 | Problem | Options that can fit |
 |---|---|
