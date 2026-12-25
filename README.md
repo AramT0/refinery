@@ -66,7 +66,7 @@ SonarQube's quality gate failed: issues on new code: 1 (at most 0 allowed).
   - shop/cart.py:12 Remove the unused local variable "total". (python:S1481)
 ```
 
-Claude explains this in plain words and offers fixes. After a fix, it asks before it commits, and then checks again.
+Claude explains this in a [report](#the-report) and offers fixes. After a fix, it asks before it commits, and then checks again.
 
 To merge into another branch than main, say so: *"Is this branch ready to merge into develop?"*
 
@@ -80,6 +80,16 @@ Type `/refinery:scan`, or ask Claude to *scan this branch*. It is the quick look
 | `NOT PASSED` | There is a conflict with main, the install or the build failed, or the new code does not pass the quality gate |
 
 `COULD NOT CHECK` and `NEEDS APPROVAL` mean the same as above. A yes to the commands counts for both skills. A scan always needs SonarQube; a check can also run without it.
+
+### The report
+
+After every check or scan that could judge your branch, Claude shows a report:
+
+- **The answer**, with the reason in a few words
+- **A table of the steps**, with the result, the time and the number of tests
+- **Every problem**, with its place in the code, what it means, why it matters, whether main has it too, and how to fix it
+- **What the tests cannot see**, such as new code without a test. This is Claude's own reading, and does not change the answer.
+- **What was checked:** the commits, the number of changed files, and SonarQube's rules
 
 ### The bar
 

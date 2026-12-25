@@ -4,6 +4,9 @@ Refinery is still in development, so its versions start with 0: `0.features.fixe
 
 ## Unreleased
 
+### Added
+- **A detailed report** after every check and scan: the steps with their times, every problem with its meaning and a way to fix it, what the tests cannot see, and what exactly was checked.
+
 ### Changed
 - The README leads a new user through the whole setup, with the choice of SonarQube's rules, a server that your team already has, and a first try.
 - The README explains both skills step by step, and says many things in plainer words.
