@@ -26,6 +26,7 @@ START_SECONDS = 10
 MEMORY = "4g"
 LABEL = "refinery.check=1"
 OUTPUT_BYTES = 6000
+TERMINAL_CODES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 # What the commands of a local run have no business with. The last one is
 # set by refinery-server.cmd and would change how they find programs.
@@ -156,7 +157,10 @@ def run_program(command, timeout, **options):
         size = output.seek(0, os.SEEK_END)
         output.seek(max(0, size - OUTPUT_BYTES))
 
-        return code, output.read().decode("utf-8", errors="replace").replace("\r\n", "\n").strip()
+        text = output.read().decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+        # Colors would hide the number of tests from the bar.
+        return code, TERMINAL_CODES.sub("", text).strip()
 
 def ensure_docker():
     code, output = run_docker("version", "--format", "{{.Server.Version}}")

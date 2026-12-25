@@ -14,14 +14,15 @@ export function readAnswer(text: string, project: string): Check | null {
     const gate = /^- SonarQube's quality gate: (passed|FAILED)$/m.exec(head)
     const checked = /^Checked: (\w+) merged into (.+) \(\w+\)$/m.exec(head)
     const output = outputs.find(part => part.startsWith('--- test:')) ?? ''
+    const counts = Array.from(output.matchAll(/\b(\d+) passed\b/g), match => Number(match[1]))
 
     return {
         verdict,
         reason,
         test: (test?.[1] ?? null) as Check['test'],
         seconds: Number(test?.[2] ?? 0),
-        // The last one: some tools count the files first.
-        count: output.match(/\b\d+ passed\b/g)?.at(-1) ?? '',
+        // The largest one: some tools count the files too, and a project can have several tools.
+        count: counts.length ? `${Math.max(...counts)} passed` : '',
         gate: (gate?.[1] ?? null) as Check['gate'],
         hasSonar: !head.includes('\nNote: SonarQube is not part of this check'),
         issueCount: gate ? (head.match(/^ {2}- /gm)?.length ?? 0) : 0,

@@ -53,7 +53,7 @@ The commands run in a container, unless the settings say `"run": "local"`. That 
 
 Claude writes it, you approve it, and it is saved in the project's folder as `refinery-check.json`. Git ignores it on your computer only, so it is not committed unless you want to share it.
 
-The [README](../README.md#the-projects-settings) shows an example and explains every key. This file is the only place that knows the language. Any change to it needs your approval again, so a branch cannot quietly make its own check easier.
+The [README](../README.md#the-projects-settings) shows an example and explains every key. This file is the only place that knows the language. Any change to it needs your approval again, so a branch cannot quietly make its own check easier. Approving is a tool of its own, because Claude Code can ask the user every time only for a whole tool. The tool gets the settings themselves, so what the user sees in the question is what they approve.
 
 Without `sonar`, the check runs without SonarQube, and the answer says so.
 

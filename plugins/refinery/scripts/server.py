@@ -1,5 +1,5 @@
 """
-The plugin's MCP server: two tools, which run check.py.
+The plugin's MCP server: three tools, which run check.py.
 
 Claude Code gives the SonarQube token of the plugin's settings only to
 this program, so neither Claude nor a file ever holds it. It speaks the
@@ -26,10 +26,6 @@ INPUT = {
                 "The branch to merge into, when it is not the main branch. With its remote in front, such as "
                 "origin/main, when the project has several."
             )
-        },
-        "approve": {
-            "type": "string",
-            "description": "The code of a NEEDS APPROVAL answer, only after the user agreed to the shown commands."
         }
     },
     "required": ["project"]
@@ -54,11 +50,28 @@ TOOLS = [
             "APPROVAL. PASSED does not mean ready to merge. Changes no file of the project."
         ),
         "inputSchema": INPUT
+    },
+    {
+        "name": "approve",
+        "description": (
+            "Ask the user to approve the commands of a NEEDS APPROVAL answer. Claude Code shows them the settings and "
+            "lets them decide. Runs nothing; call check or scan again afterwards."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": INPUT["properties"]["project"],
+                "settings": {"type": "object", "description": "The settings of the answer, exactly as they are there."}
+            },
+            "required": ["project", "settings"]
+        },
+        # Claude Code asks the user every time, whatever they allowed before.
+        "_meta": {"anthropic/requiresUserInteraction": True}
     }
 ]
 
 # More options of check.py per tool.
-OPTIONS = {"check": [], "scan": ["--scan"]}
+OPTIONS = {"check": [], "scan": ["--scan"], "approve": []}
 
 class Server:
     def __init__(self, data_folder, output):
@@ -102,11 +115,15 @@ class Server:
             self.answer(request_id, "project must be the absolute path of a folder.", True)
             return
 
+        # Only the tool that asks the user can approve. In one piece, so that no value can become an option.
+        if parameters["name"] == "approve":
+            options = [f"--approve={json.dumps(arguments.get('settings'))}"]
+        else:
+            options = [f"--into={arguments['into']}"] if arguments.get("into") else []
+
         command = [
             sys.executable, "-B", "-X", "utf8", str(Path(__file__).with_name("check.py")), project,
-            f"--data={self.data_folder}", *OPTIONS[parameters["name"]],
-            # In one piece, so that no value can become an option.
-            *(f"--{name}={arguments[name]}" for name in ("into", "approve") if arguments.get(name))
+            f"--data={self.data_folder}", *OPTIONS[parameters["name"]], *options
         ]
         # A program of its own, which a cancelled call can stop. Its input is
         # closed: the server's own is the protocol.

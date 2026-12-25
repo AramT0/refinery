@@ -16,7 +16,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/check/SKILL.md` first. Its rules for the repo
 | `PASSED` | Show the report, and say that no test ran. |
 | `NOT PASSED` | Show the report. Then offer fix options, as in the `check` skill. |
 | `COULD NOT CHECK` | Say why. This says nothing about the branch. |
-| `NEEDS APPROVAL` | Show the commands and ask, as in the `check` skill. |
+| `NEEDS APPROVAL` | Explain the commands and call `approve`, as in the `check` skill. |
 
 In the report of a scan, Test and Start are `– Not part of a scan`. Say nothing about coverage.
 

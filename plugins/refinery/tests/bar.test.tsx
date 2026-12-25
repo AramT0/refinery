@@ -14,7 +14,7 @@ const END = `Checked: ${HEAD} merged into origin/main (ba9876543210)`
 const READY = [
     'READY', 'It merges with origin/main without conflicts, and every step passed.', '',
     '- install: passed in 3 s: pip install x', '- test: passed in 94 s: pytest', "- SonarQube's quality gate: passed", '', END, '',
-    '--- test: end of the output ---', '3 passed', 'NOT READY', '- test: FAILED in 1 s: x', '140 passed, 1 skipped'
+    '--- test: end of the output ---', '3 passed', 'NOT READY', '- test: FAILED in 1 s: x', '140 passed, 1 skipped', 'Tests  11 passed (11)'
 ].join('\n')
 const issues = Array.from({ length: 7 }, (_, i) => `  - shop/a.py:${i + 1} Unused ${i} \`x\`. (python:S1481)`)
 const FAILED_GATE = [

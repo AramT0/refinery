@@ -109,7 +109,8 @@ def run_check(project, docker, tmp_path, capsys):
         output = capsys.readouterr().out
 
         if approved and code == 3:
-            return start("--approve", output.split()[-1], *arguments)
+            assert start("--approve", output.splitlines()[-1])[0] == 0
+            return start(*arguments)
 
         return code, output
 
@@ -184,6 +185,16 @@ def test_several_remotes_without_a_usual_name(project):
         prepare.combine(project)
 
     assert prepare.combine(project, "one/main").main_name == "one/main"
+
+@pytest.mark.parametrize("can_link, count", [("false", 1), ("true", 0)])
+def test_symlinks_that_cannot_be_copied_are_mentioned(project, can_link, count):
+    git(project, "config", "core.symlinks", can_link)
+    # Any file will do for its target.
+    target = git(project, "rev-parse", "HEAD:app.py")
+    git(project, "update-index", "--add", "--cacheinfo", f"120000,{target},link")
+    git(project, "commit", "--quiet", "-m", "link")
+
+    assert sum("symlinks" in note for note in prepare.combine(project).notes) == count
 
 def test_nothing_to_merge(project):
     git(project, "switch", "--quiet", "main")
@@ -318,6 +329,14 @@ def test_an_approval_lasts_until_a_command_changes(project, run_check):
 
     commit(project, {"refinery-check.json": json.dumps({**SETTINGS, "test": "true"})})
     assert run_check(approved=False)[0] == 3
+
+def test_only_the_settings_that_the_user_saw_are_approved(run_check, docker):
+    other = json.dumps({**SETTINGS, "test": "harmless"})
+
+    assert run_check("--approve", other)[1].startswith("APPROVED\n")
+    assert run_check(approved=False)[0] == 3
+    assert run_check("--approve", "null")[0] == 2
+    assert docker.calls == []
 
 def test_settings_that_are_not_committed_are_used(project, run_check, docker):
     (project / "refinery-check.json").write_text(json.dumps({**SETTINGS, "test": "tox"}))
@@ -475,6 +494,11 @@ def fake_docker_program(monkeypatch, script):
     monkeypatch.setattr(run.subprocess, "Popen", lambda command, **options: popen(
         [sys.executable, "-c", script] if command[0] == "docker" else command, **options
     ))
+
+def test_the_output_has_no_colors(monkeypatch):
+    fake_docker_program(monkeypatch, r"print('\x1b[1m\x1b[32m11 passed\x1b[39m\x1b[22m [ok]')")
+
+    assert run.run_docker("exec") == (0, "11 passed [ok]")
 
 def test_only_the_end_of_a_long_output_is_kept(monkeypatch):
     fake_docker_program(monkeypatch, "print('x' * 100000 + 'end'); raise SystemExit(5)")
