@@ -150,6 +150,25 @@ def test_the_copy_keeps_the_line_endings_of_git(project, tmp_path):
     assert (tmp_path / "copy/run.sh").read_bytes() == b"echo a\n"
     assert (tmp_path / "copy/run.cmd").read_bytes() == b"echo a\r\n"
 
+def test_no_hook_of_the_project_runs(project, tmp_path, monkeypatch):
+    monkeypatch.setenv("SONAR_TOKEN", "secret-token")
+    git(project, "config", "core.hooksPath", ".githooks")
+    (project / ".githooks").mkdir()
+
+    for name in ("post-index-change", "reference-transaction"):
+        hook = project / ".githooks" / name
+        hook.write_bytes(f"#!/bin/sh\ntouch '{(tmp_path / 'ran').as_posix()}'\n".encode())
+        hook.chmod(0o755)
+
+    branch = prepare.combine(project)
+    prepare.write_copy(branch.root, branch.tree, tmp_path / "copy")
+
+    assert not (tmp_path / "ran").exists()
+
+    # Other programs that Git starts, such as filters, do not get the token either.
+    git(project, "config", "alias.show-token", "!echo token=$SONAR_TOKEN")
+    assert prepare.read_git(project, "show-token") == "token="
+
 def test_a_folder_inside_the_project_checks_the_whole_project(project):
     commit(project, {"sub/x.py": ""})
 
@@ -399,10 +418,10 @@ def test_the_quality_gate_decides_too(with_sonar, run_check, docker, monkeypatch
     assert copies == ["a = 1\n"]
     assert "quality gate" in output and "not part of this check" not in output
 
-def test_main_gets_the_new_folders_of_the_branch(project, run_check, docker, monkeypatch):
-    properties = {"sonar.sources": "app.py, src/shop", "sonar.tests": "tests,missing,../project"}
+def test_main_gets_the_new_paths_of_the_branch(project, run_check, docker, monkeypatch):
+    properties = {"sonar.sources": "app.py, src/shop,new.py", "sonar.tests": "tests,missing,../project"}
     commit(project, {
-        "src/shop/a.py": "", "tests/test_a.py": "",
+        "src/shop/a.py": "", "tests/test_a.py": "", "new.py": "",
         "refinery-check.json": json.dumps({**SETTINGS, "sonar": properties})
     })
     found = []
@@ -415,7 +434,7 @@ def test_main_gets_the_new_folders_of_the_branch(project, run_check, docker, mon
     monkeypatch.setattr(check, "judge", judge)
 
     assert run_check()[0] == 0
-    assert found == ["src", "src/shop", "tests"]
+    assert found == ["new.py", "src", "src/shop", "tests"]
 
 def test_no_test_runs_when_sonarqube_cannot_be_used(with_sonar, run_check, docker, monkeypatch):
     monkeypatch.delenv("SONAR_TOKEN")
@@ -506,6 +525,14 @@ def test_only_the_end_of_a_long_output_is_kept(monkeypatch):
 
     assert code == 5
     assert output.endswith("end") and len(output) <= run.OUTPUT_BYTES
+
+def test_a_program_that_prints_without_end_is_stopped(monkeypatch):
+    monkeypatch.setattr(run, "MAX_OUTPUT_BYTES", 1_000_000)
+    fake_docker_program(monkeypatch, "while True: print('waiting')")
+    code, output = run.run_docker("exec", timeout=60)
+
+    assert code is None
+    assert output.endswith("(Stopped, because it printed more than 1 MB.)")
 
 def test_a_program_and_its_helpers_are_stopped_at_the_limit(monkeypatch):
     fake_docker_program(monkeypatch, (

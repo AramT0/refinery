@@ -44,7 +44,7 @@ After `READY` and `NOT READY`, always show the user a report in this form, also 
 
 ### Problems
 
-**1. A variable that nothing uses** (shop/cart.py:12, python:S1481)
+**1. A variable that nothing uses** (shop/cart.py:12, python:S1481, minor)
 - What it means: ...
 - Why it matters: ...
 - On main too: no
@@ -64,7 +64,7 @@ After `READY` and `NOT READY`, always show the user a report in this form, also 
 
 - The title is the answer, exactly as the tool gave it, and the reason in a few plain words.
 - The table has every step of the settings, in the order they ran. Give a step after a failed one `– Not run`, and one that the settings leave out `– Not used`. Take the number of tests from the end of their output.
-- Problems has every one, the most serious first: each issue, failed condition, failed step or conflict. Put the same issue in several places under one number, with all places. For a failed step, quote the few lines of its output that show the cause. Leave this part out when there is none.
+- Problems has every one, the most serious first, with SonarQube's severity (`BLOCKER`, `CRITICAL`, `MAJOR`, `MINOR`, `INFO`): each issue, failed condition, failed step or conflict. Put the same issue in several places under one number, with all places. For a failed step, quote the few lines of its output that show the cause. Leave this part out when there is none.
 - What the tests cannot see is your own reading, see below. When you found nothing, say so in one line.
 - What was checked ends with every note of the tool, in plain words.
 - Everything in it comes from the tool's output, Git or the code. When something is not known, say so; never guess a number.

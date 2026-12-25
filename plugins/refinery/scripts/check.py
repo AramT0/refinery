@@ -206,13 +206,17 @@ def leave_out_coverage(settings):
     return {**settings, "sonar": {**settings["sonar"], "sonar.coverage.exclusions": "**/*"}, "coverage": None}
 
 def add_new_folders(properties, project, main):
-    """The scanner refuses a folder that does not exist, so main gets the branch's new ones, empty."""
+    """
+    The scanner refuses a path that does not exist, so main gets the
+    branch's new ones as empty folders. Also for a file: an empty file
+    could break main's build.
+    """
 
     for name in ("sonar.sources", "sonar.tests"):
         for path in properties.get(name, "").split(","):
             new = main / path.strip()
 
-            if (project / path.strip()).is_dir() and not new.exists() and new.resolve().is_relative_to(main):
+            if (project / path.strip()).exists() and not new.exists() and new.resolve().is_relative_to(main):
                 new.mkdir(parents=True)
 
 def check_main(branch, settings, names, steps, folder):
