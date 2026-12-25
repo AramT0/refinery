@@ -20,7 +20,7 @@ SETTINGS = {
 }
 
 class FakeSonarQube:
-    """answers: path → a dict, or a number for an HTTP error."""
+    """answers: path → a dict, or a number for an HTTP error, whose text names the project."""
 
     def __init__(self):
         self.calls = []
@@ -52,7 +52,7 @@ class FakeSonarQube:
             handler.send_header("Location", "/api/elsewhere")
 
         handler.end_headers()
-        handler.wfile.write(b"" if is_error else json.dumps(answer).encode())
+        handler.wfile.write(parameters.encode() if is_error else json.dumps(answer).encode())
 
 @pytest.fixture
 def fake():
@@ -240,6 +240,13 @@ def test_a_project_that_cannot_be_deleted_does_not_hide_the_answer(server, fake)
         assert key
 
     assert "projects/delete" in fake.names()
+
+@pytest.mark.parametrize("path, code", [("projects/create", 403), ("new_code_periods/set", 404)])
+def test_a_user_without_rights_on_the_project(server, fake, path, code):
+    fake.answers[path] = code
+
+    with pytest.raises(CouldNotCheck, match="must be allowed to create projects"), sonar.open_project(server):
+        pass
 
 def test_a_user_who_may_not_list_projects(server, fake):
     fake.answers["projects/search"] = 403

@@ -195,6 +195,17 @@ def test_old_copies_of_docker_runs_are_removed_too(tmp_path, monkeypatch):
     with check.open_folder(False, []) as folder:
         assert [path.name for path in tmp_path.iterdir()] == [folder.name]
 
+def test_long_paths_are_deleted_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(check.tempfile, "gettempdir", lambda: str(tmp_path))
+    notes = []
+
+    with check.open_folder(False, notes) as folder:
+        prefix = "\\\\?\\" if os.name == "nt" else ""
+        os.makedirs(prefix + os.path.join(folder, *["a_long_folder_name"] * 15))
+
+    assert not folder.exists()
+    assert notes == []
+
 def test_an_analysis_that_has_nothing_to_run(run_local, monkeypatch):
     monkeypatch.setattr(check, "connect", lambda: "server")
     monkeypatch.setattr(check, "ensure_docker", lambda: None)

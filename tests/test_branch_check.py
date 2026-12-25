@@ -182,6 +182,20 @@ def test_another_target_branch(project, tmp_path):
     with pytest.raises(CouldNotCheck, match="fetch failed"):
         prepare.combine(project, "missing")
 
+def test_another_fetch_at_the_same_moment(project, monkeypatch):
+    run_git, codes = prepare.run_git, [1, 0]
+
+    def busy_once(folder, *arguments, **options):
+        if arguments[0] == "fetch":
+            return codes.pop(0), ""
+
+        return run_git(folder, *arguments, **options)
+
+    monkeypatch.setattr(prepare, "run_git", busy_once)
+
+    assert prepare.combine(project).main_name == "origin/main"
+    assert codes == []
+
 def test_without_a_remote_the_local_main_counts(project):
     git(project, "remote", "remove", "origin")
 

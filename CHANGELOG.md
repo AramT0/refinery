@@ -2,6 +2,13 @@
 
 Refinery is still in development, so its versions start with 0: `0.features.fixes`. A higher middle number brings new features or changes how something works, a higher last number only fixes. Until 23 December 2026 the versions were written without the 0 in front: 5.0.0 is now 0.50.0, and 4.6.1 is 0.46.1.
 
+## Unreleased
+
+### Fixed
+- On a team's SonarQube server, an account that is not an administrator got only "Project not found". The answer now says which rights are missing, and the README says how an administrator sets them.
+- Two checks of the same project at the same moment could stop each other while they downloaded main.
+- On Windows, copies with very long file paths were not deleted.
+
 ## 0.93.0 (2026-12-25)
 
 ### Added
