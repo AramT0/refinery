@@ -278,7 +278,6 @@ plugins/refinery/             The plugin: everything a user installs
     verdict.py                Gives the answer
 tests/                        Tests (pytest)
   bar/                        Runs the bar's tests without Claude Code
-docs/BRANCH_CHECK.md          The design, and why
 compose.yaml                  SonarQube + PostgreSQL
 ```
 

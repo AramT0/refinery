@@ -113,7 +113,7 @@ The branch check does what a CI server and SonarQube do together.
 A new, much smaller way to check code starts here: is my branch ready to merge? The versions 0.52 to 0.79 were skipped.
 
 ### Added
-- **The check Skill: is my branch ready to merge?** It merges the branch with the newest main in a temporary copy, and installs, builds, tests and starts the project in a Docker container, for any programming language. The project's commands are in `refinery-check.json` and run only after you approved them. It is the first step of a smaller Refinery (see [docs/BRANCH_CHECK.md](docs/BRANCH_CHECK.md)); analyzing and improving work as before.
+- **The check Skill: is my branch ready to merge?** It merges the branch with the newest main in a temporary copy, and installs, builds, tests and starts the project in a Docker container, for any programming language. The project's commands are in `refinery-check.json` and run only after you approved them. It is the first step of a smaller Refinery; analyzing and improving work as before.
 
 ## 0.51.0 (2026-12-23)
 
